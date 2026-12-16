@@ -17,6 +17,11 @@ import { staticThumb } from './thumbStatic';
 import { rankEmblem } from './landing';
 import {
   apiBase,
+  loginWithPassword,
+  registerWithPassword,
+  resetStart,
+  resetFinish,
+  changePassword,
   checkName,
   createAccount,
   emailStart,
@@ -487,216 +492,365 @@ function emailFlow(box: HTMLElement, mode: 'link' | 'login', done: () => void, o
   if (x.prefill && x.autoSend) box.querySelector<HTMLButtonElement>('.em-send')?.click();
 }
 
+/** password rule shared with the server: 8+ chars, a letter and a digit */
+const pwProblem = (v: string) => (v.length < 8 ? 'At least 8 characters' : !/[A-Za-z]/.test(v) ? 'Add a letter' : !/\d/.test(v) ? 'Add a number' : '');
+const pwStrength = (v: string) => {
+  if (pwProblem(v)) return 0;
+  let n = 1;
+  if (v.length >= 12) n++;
+  if (/[^A-Za-z0-9]/.test(v) || (/[a-z]/.test(v) && /[A-Z]/.test(v))) n++;
+  return n; // 1 ok, 2 good, 3 strong
+};
+const AUTH_ERR: Record<string, string> = {
+  bad_login: 'Email or password is incorrect',
+  weak_password: 'Password needs 8+ characters with a letter and a number',
+  bad_email: 'Check the email address',
+  email_taken: 'That email already has a pilot. Sign in instead',
+  email_mismatch: 'Use the email already linked to this pilot',
+  has_password: 'This pilot already has a password. Sign in instead',
+  name_taken: 'That pilot name is taken',
+  invalid_name: 'Pilot name: 2-14 letters, numbers, _ . -',
+  reserved: 'That pilot name is reserved',
+  bad_code: 'Wrong code',
+  code_expired: 'Code expired. Send a new one',
+  too_many_attempts: 'Too many tries. Send a new code',
+  email_unavailable: 'Password reset by email arrives soon',
+  email_failed: 'Could not send the email. Try later',
+  rate_limited: 'Too many tries. Wait a few minutes',
+  offline: 'Server is waking up or unreachable. Try again in a moment',
+  accounts_unavailable: 'Online accounts are offline right now',
+  starting: 'Server is starting. Try again in a moment',
+  unauthorized: 'Signed out. Sign in again',
+};
+const authErr = (r: { error: string; retryIn?: number }) =>
+  r.error === 'locked' ? `Too many wrong passwords. Try again in ${r.retryIn ?? 60} s` : (AUTH_ERR[r.error] ?? 'Something failed on the server. Try again');
+
+/** a password input with show/hide + caps-lock hint (and a strength meter when `meter`) */
+const pwField = (cls: string, label: string, auto: string, meter = false) =>
+  `<label class="si-f"><span>${label}</span><span class="si-pw"><input class="si-in ${cls}" type="password" autocomplete="${auto}" maxlength="128" spellcheck="false" autocapitalize="off"/><button type="button" class="si-eye" aria-label="Show password" aria-pressed="false">Show</button></span>${
+    meter ? '<span class="si-meter" data-s="0"><i></i><i></i><i></i><em>8+ characters, a letter and a number</em></span>' : ''
+  }<small class="si-caps" hidden>Caps Lock is on</small></label>`;
+function wirePw(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>('.si-pw').forEach((w) => {
+    const inp = w.querySelector<HTMLInputElement>('input')!;
+    const eye = w.querySelector<HTMLButtonElement>('.si-eye')!;
+    eye.addEventListener('click', () => {
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      eye.textContent = show ? 'Hide' : 'Show';
+      eye.setAttribute('aria-pressed', String(show));
+      eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      inp.focus();
+    });
+    const caps = w.parentElement!.querySelector<HTMLElement>('.si-caps');
+    const meter = w.parentElement!.querySelector<HTMLElement>('.si-meter');
+    const onKey = (e: KeyboardEvent) => {
+      if (caps && typeof e.getModifierState === 'function') caps.hidden = !e.getModifierState('CapsLock');
+    };
+    inp.addEventListener('keydown', onKey);
+    inp.addEventListener('keyup', onKey);
+    inp.addEventListener('blur', () => caps && (caps.hidden = true));
+    if (meter)
+      inp.addEventListener('input', () => {
+        const v = inp.value;
+        const st = pwStrength(v);
+        meter.dataset.s = String(st);
+        meter.querySelector('em')!.textContent = !v ? '8+ characters, a letter and a number' : st === 0 ? pwProblem(v) : ['', 'OK', 'Good', 'Strong'][st];
+      });
+  });
+}
+
 /**
- * SIGN IN: the visible front door. Two big choices: PLAY AS GUEST (name picker creates a guest pilot) or SIGN IN WITH
- * EMAIL (6-digit code). A guest pilot gets LINK EMAIL instead of the guest choice. No email provider on the server ->
- * the email choice stays visible but disabled ("Email sign-in arrives soon"); never fakes success.
+ * SIGN IN: email + password. Tabs SIGN IN / CREATE ACCOUNT, "Forgot password?" (code by email, then a new password),
+ * and PLAY AS GUEST. A guest pilot gets CREATE ACCOUNT pre-selected: it saves THIS pilot (same game ID, friends,
+ * progress). No accounts server -> only guest play is offered; no email provider -> reset says it arrives soon.
  */
 let signInOpen: PopupHandle | null = null;
-export function openSignIn(o: { onGuest(): void; onDone?(name: string): void; first?: boolean }) {
+export function openSignIn(o: { onGuest?(): void; onDone?(name: string): void; first?: boolean; tab?: 'signin' | 'create' } = {}) {
   if (signInOpen) return signInOpen;
   const a = getAccount();
-  const guest = !!a && !a.email;
+  const guest = !!a && !a.hasPassword;
+  let tab: 'signin' | 'create' | 'forgot' = o.tab ?? (guest ? 'create' : 'signin');
+  let busy = false;
+  let canReset = false;
   const p = openPopup({
-    title: guest ? `Keep ${a!.name}` : o.first ? 'Welcome, pilot' : 'Sign in',
+    title: guest ? `Save ${a!.name}` : o.first ? 'Welcome, pilot' : 'Sign in',
     kicker: 'Blastkart Arena',
     icon: I.user,
     size: 'md',
     className: 'np-pop si-pop',
-    body: `<p class="pp-p si-lead">${
-      guest ? `You race as a guest. Link an email to keep <b>${esc(a!.name)}</b> (${esc(a!.gameId)}) and sign in on any device.` : 'Race now as a guest, or sign in to bring your pilot, game ID and friends from another device.'
-    }</p>
-      <div class="si-opts">
-        ${
-          guest
-            ? `<button type="button" class="si-opt" data-si="link"><i>${I.key}</i><span><b>Link email</b><small>Keep this pilot. We email you a 6-digit code</small></span><em class="si-state"></em></button>`
-            : `<button type="button" class="si-opt" data-si="guest"><i>${I.user}</i><span><b>Play as guest</b><small>Pick a name, get a game ID. Progress stays on this device; link email later to keep it</small></span></button>`
-        }
-        <button type="button" class="si-opt" data-si="email"><i>${X.bell}</i><span><b>${guest ? 'Sign in as another pilot' : 'Sign in with email'}</b><small>${guest ? 'Switch to a pilot you linked before' : 'Raced before? We email you a 6-digit code'}</small></span><em class="si-state"></em></button>
-      </div>
-      <div class="si-flow" hidden><div class="si-fh"><button type="button" class="np-link si-back">Back</button><b class="si-ft"></b></div><div class="em-flow"></div></div>`,
+    body: `<div class="si-tabs" role="tablist"><button type="button" role="tab" data-st="signin">Sign in</button><button type="button" role="tab" data-st="create">${guest ? 'Save pilot' : 'Create account'}</button></div>
+      <form class="si-form" novalidate></form>
+      ${o.onGuest && !a ? '<div class="si-or"><span>or</span></div><button type="button" class="si-guest" data-si="guest"><b>Play as guest</b><small>Pick a name and race now. Progress stays on this device; create an account later to keep it</small></button>' : ''}`,
     actions: [{ label: o.first ? 'Not now' : 'Close' }],
     onClose: () => (signInOpen = null),
   });
   signInOpen = p;
-  const opts = p.q('.si-opts');
-  const flow = p.q('.si-flow');
-  const emailBtns = [...p.el.querySelectorAll<HTMLButtonElement>('[data-si=email], [data-si=link]')];
-  emailBtns.forEach((b) => {
-    b.disabled = true;
-    b.querySelector('.si-state')!.textContent = 'Checking…';
+  const form = p.q<HTMLFormElement>('.si-form');
+  const tabs = [...p.el.querySelectorAll<HTMLButtonElement>('[data-st]')];
+  p.el.querySelector('[data-si=guest]')?.addEventListener('click', () => {
+    p.close();
+    o.onGuest?.();
   });
-  void accountsProbe().then(async (st) => {
-    if (!p.el.isConnected) return;
-    const c = st === 'ok' ? await serverConfig() : null;
-    emailBtns.forEach((b) => {
-      b.disabled = !c?.email;
-      b.querySelector('.si-state')!.textContent = c?.email ? '' : st === 'asleep' ? 'Server waking up' : 'Email sign-in arrives soon';
-    });
-  });
-  const open = (mode: 'login' | 'link', title: string) => {
-    opts.hidden = true;
-    p.q('.si-lead').hidden = true;
-    flow.hidden = false;
-    p.q('.si-ft').textContent = title;
-    emailFlow(
-      p.q('.em-flow'),
-      mode,
-      () => {
-        p.close();
-        if (mode === 'link') notify({ kind: 'success', eyebrow: 'Account saved', icon: I.check, title: 'Email linked', body: `${getAccount()?.name ?? ''} is safe. Sign in with ${getAccount()?.email ?? 'it'} anywhere`, important: true });
-        else {
-          signedInNote(false);
-          const n = getAccount()?.name;
-          if (n) o.onDone?.(n);
-        }
-      },
-      undefined,
-      {
-        onNew:
-          mode === 'login' && !getAccount()
-            ? (email) => {
-                p.close();
-                openNamePicker({ why: `Pick a name for your new pilot. We link ${email} right after`, onDone: (n) => (openLinkEmail(email), o.onDone?.(n)) });
-              }
-            : undefined,
-      },
-    );
+  const done = (title: string) => {
+    const acc = getAccount();
+    p.close();
+    notify({ kind: 'success', eyebrow: title, icon: I.user, title: acc?.name ?? 'Pilot', sub: acc?.gameId, copy: acc?.gameId, important: true });
+    if (acc) o.onDone?.(acc.name);
   };
-  p.q('.si-back').addEventListener('click', () => {
-    flow.hidden = true;
-    opts.hidden = false;
-    p.q('.si-lead').hidden = false;
-    p.q('.em-flow').innerHTML = '';
-  });
-  p.el.querySelectorAll<HTMLButtonElement>('[data-si]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const k = b.dataset.si!;
-      if (k === 'guest') {
-        p.close();
-        o.onGuest();
-      } else if (k === 'link') open('link', 'Link email');
-      else open('login', 'Sign in with email');
+  const setBusy = (b: HTMLButtonElement, on: boolean, label: string) => {
+    busy = on;
+    b.disabled = on;
+    b.classList.toggle('busy', on);
+    b.textContent = label;
+  };
+  const draw = (keepEmail = '') => {
+    tabs.forEach((t) => {
+      const on = t.dataset.st === tab || (tab === 'forgot' && t.dataset.st === 'signin');
+      t.classList.toggle('on', on);
+      t.setAttribute('aria-selected', String(on));
+    });
+    const emailIn = (auto = 'email') => `<label class="si-f"><span>Email</span><input class="si-in si-email" type="email" inputmode="email" autocomplete="${auto}" maxlength="254" spellcheck="false" autocapitalize="off" value="${esc(keepEmail)}"/></label>`;
+    if (tab === 'signin') {
+      form.innerHTML = `${emailIn('username')}${pwField('si-pass', 'Password', 'current-password')}
+        <div class="pp-err si-err" aria-live="polite"></div>
+        <div class="si-row"><button type="submit" class="ac-btn primary si-go">Sign in</button><button type="button" class="np-link si-forgot">Forgot password?</button></div>
+        ${guest ? `<p class="si-note">Signing in to another pilot replaces <b>${esc(a!.name)}</b> on this device. Save it first if you want to keep it.</p>` : ''}`;
+    } else if (tab === 'create') {
+      const needName = !a;
+      form.innerHTML = `${needName ? `<label class="si-f"><span>Pilot name</span><span class="si-name"><input class="si-in si-pname" maxlength="14" spellcheck="false" autocomplete="nickname" autocapitalize="off" value="${esc(cleanPilotName(pendingName() ?? '') ?? '')}"/><em class="np-state" aria-live="polite"></em></span></label>` : `<p class="si-note">Keeps <b>${esc(a!.name)}</b> · ${esc(a!.gameId)}, friends and progress. Sign in with this email and password on any device.</p>`}
+        ${emailIn()}${pwField('si-pass', 'Password', 'new-password', true)}
+        <div class="pp-err si-err" aria-live="polite"></div>
+        <div class="si-row"><button type="submit" class="ac-btn primary si-go">${needName ? 'Create account' : 'Save pilot'}</button></div>`;
+      const nameIn = form.querySelector<HTMLInputElement>('.si-pname');
+      if (nameIn) {
+        const st = form.querySelector<HTMLElement>('.np-state')!;
+        let t = 0;
+        let seq = 0;
+        const chk = () => {
+          clearTimeout(t);
+          const v = cleanPilotName(nameIn.value);
+          st.className = 'np-state';
+          if (!nameIn.value.trim()) return void (st.textContent = '');
+          if (!v) return void ((st.className = 'np-state bad'), (st.textContent = '2-14 letters, numbers'));
+          const my = ++seq;
+          st.textContent = '…';
+          t = window.setTimeout(async () => {
+            const r = await checkName(v);
+            if (my !== seq || !p.el.isConnected) return;
+            st.className = `np-state ${r.ok ? 'ok' : 'bad'}`;
+            st.textContent = r.ok ? 'Free' : r.reason === 'taken' ? `Taken${r.suggestions[0] ? ` · try ${r.suggestions[0]}` : ''}` : r.reason === 'offline' ? '' : 'Not allowed';
+          }, 320);
+        };
+        nameIn.addEventListener('input', chk);
+        if (nameIn.value) chk();
+      }
+    } else {
+      form.innerHTML = canReset
+        ? `<p class="si-note">We email you a 6-digit code. Then pick a new password; every other device is signed out.</p>${emailIn()}
+          <div class="si-code" hidden><label class="si-f"><span>Code</span><input class="si-in si-cin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"/></label>${pwField('si-npass', 'New password', 'new-password', true)}</div>
+          <div class="pp-err si-err" aria-live="polite"></div>
+          <div class="si-row"><button type="submit" class="ac-btn primary si-go">Send code</button><button type="button" class="np-link si-back">Back to sign in</button></div>`
+        : `<p class="si-note"><b>Password reset by email arrives soon.</b> Until then, sign in on a device that still has your pilot and change the password from the Account tab.</p><div class="si-row"><button type="button" class="np-link si-back">Back to sign in</button></div>`;
+    }
+    wirePw(form);
+    form.querySelector('.si-forgot')?.addEventListener('click', () => {
+      tab = 'forgot';
+      draw(form.querySelector<HTMLInputElement>('.si-email')?.value ?? '');
+    });
+    form.querySelector('.si-back')?.addEventListener('click', () => {
+      tab = 'signin';
+      draw(form.querySelector<HTMLInputElement>('.si-email')?.value ?? keepEmail);
+    });
+    form.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => e.stopPropagation()));
+    setTimeout(() => (form.querySelector<HTMLInputElement>(keepEmail ? '.si-pass, .si-cin' : 'input') ?? form.querySelector<HTMLInputElement>('input'))?.focus(), 40);
+  };
+  tabs.forEach((t) =>
+    t.addEventListener('click', () => {
+      const em = form.querySelector<HTMLInputElement>('.si-email')?.value ?? '';
+      tab = t.dataset.st as 'signin' | 'create';
+      draw(em);
     }),
   );
-  return p;
-}
-
-/** a fresh pilot made from the sign-in screen: link the email they typed (code goes out at once) */
-function openLinkEmail(email: string) {
-  const p = openPopup({
-    title: 'Link your email',
-    kicker: getAccount()?.name ?? 'Pilot',
-    icon: I.key,
-    size: 'sm',
-    className: 'np-pop',
-    body: '<div class="em-flow"></div>',
-    actions: [{ label: 'Later' }],
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const err = form.querySelector<HTMLElement>('.si-err')!;
+    const go = form.querySelector<HTMLButtonElement>('.si-go')!;
+    const email = (form.querySelector<HTMLInputElement>('.si-email')?.value ?? '').trim();
+    const pass = form.querySelector<HTMLInputElement>('.si-pass')?.value ?? '';
+    err.textContent = '';
+    if (!/^\S+@\S+\.\S+$/.test(email)) return void ((err.textContent = 'Check the email address'), form.querySelector<HTMLInputElement>('.si-email')?.focus());
+    if (tab === 'signin') {
+      if (!pass) return void (err.textContent = 'Enter your password');
+      setBusy(go, true, 'Signing in');
+      const r = await loginWithPassword(email, pass);
+      if (!p.el.isConnected) return;
+      setBusy(go, false, 'Sign in');
+      if (r.ok) return done('Signed in');
+      err.textContent = authErr(r);
+      if (r.error === 'bad_login') form.querySelector<HTMLInputElement>('.si-pass')!.select();
+    } else if (tab === 'create') {
+      const nameIn = form.querySelector<HTMLInputElement>('.si-pname');
+      const name = nameIn ? cleanPilotName(nameIn.value) : null;
+      if (nameIn && !name) return void ((err.textContent = 'Pilot name: 2-14 letters, numbers, _ . -'), nameIn.focus());
+      const pr = pwProblem(pass);
+      if (pr) return void ((err.textContent = `Password: ${pr.toLowerCase()}`), form.querySelector<HTMLInputElement>('.si-pass')!.focus());
+      const label = nameIn ? 'Create account' : 'Save pilot';
+      setBusy(go, true, nameIn ? 'Creating' : 'Saving');
+      const r = await registerWithPassword(email, pass, name ?? undefined);
+      if (!p.el.isConnected) return;
+      setBusy(go, false, label);
+      if (r.ok) {
+        setPending(null);
+        return done(nameIn ? 'Account created' : 'Pilot saved');
+      }
+      err.textContent = authErr(r) + (r.error === 'name_taken' && r.suggestions.length ? `. Try ${r.suggestions.slice(0, 2).join(' or ')}` : '');
+    } else {
+      const codeBox = form.querySelector<HTMLElement>('.si-code')!;
+      if (codeBox.hidden) {
+        setBusy(go, true, 'Sending');
+        const r = await resetStart(email);
+        if (!p.el.isConnected) return;
+        setBusy(go, false, 'Send code');
+        if (!r.ok) return void (err.textContent = authErr(r));
+        codeBox.hidden = false;
+        go.textContent = 'Set password';
+        form.querySelector<HTMLInputElement>('.si-email')!.readOnly = true;
+        form.querySelector<HTMLInputElement>('.si-cin')!.focus();
+        err.textContent = '';
+        form.querySelector('.si-note')!.innerHTML = `If <b>${esc(email)}</b> has a pilot, a code is on its way. It works for 10 minutes.`;
+        return;
+      }
+      const code = (form.querySelector<HTMLInputElement>('.si-cin')!.value || '').replace(/\D/g, '');
+      const np = form.querySelector<HTMLInputElement>('.si-npass')!.value;
+      if (code.length !== 6) return void (err.textContent = 'Enter the 6-digit code');
+      const pr = pwProblem(np);
+      if (pr) return void (err.textContent = `New password: ${pr.toLowerCase()}`);
+      setBusy(go, true, 'Saving');
+      const r = await resetFinish(email, code, np);
+      if (!p.el.isConnected) return;
+      setBusy(go, false, 'Set password');
+      if (r.ok) return done('Password changed');
+      err.textContent = authErr(r);
+    }
   });
-  emailFlow(
-    p.q('.em-flow'),
-    'link',
-    () => {
-      p.close();
-      notify({ kind: 'success', eyebrow: 'Account saved', icon: I.check, title: 'Email linked', body: email, important: true });
-    },
-    undefined,
-    { prefill: email, autoSend: true },
-  );
-}
-
-/** another device: email + code brings the account (name, game ID, friends) to this browser */
-export function openRestore(onDone?: (name: string) => void) {
-  const p = openPopup({
-    title: 'Restore your pilot',
-    kicker: 'Email login',
-    icon: I.key,
-    size: 'sm',
-    className: 'np-pop',
-    body: `<p class="pp-p">Enter the email you linked to your pilot. We send a 6-digit code.</p><div class="em-flow"><p class="pp-p em-wait">Checking…</p></div>`,
-    actions: [{ label: 'Back' }],
-  });
-  void serverConfig().then((c) => {
+  draw(a?.email ?? '');
+  // no accounts server: only guest play (local name) makes sense
+  void accountsProbe().then(async (st) => {
     if (!p.el.isConnected) return;
-    if (!c?.email) {
-      p.q('.em-flow').innerHTML = `<p class="pp-p em-soon"><b>Email login is coming soon.</b> Until then your pilot lives in this browser.</p>`;
+    if (st === 'ok') {
+      canReset = !!(await serverConfig())?.email;
+      if (tab === 'forgot') draw();
       return;
     }
-    emailFlow(p.q('.em-flow'), 'login', () => {
-      const a = getAccount();
-      p.close();
-      notify({ kind: 'success', eyebrow: 'Welcome back', icon: I.user, title: a?.name ?? 'Pilot', sub: a?.gameId, copy: a?.gameId });
-      if (a) onDone?.(a.name);
-    });
+    form.innerHTML = `<div class="fr-state ${st === 'asleep' ? '' : 'bad'}"><b>${st === 'asleep' ? 'Server is waking up' : 'Online accounts are offline right now'}</b><small>${
+      st === 'asleep' ? 'Free hosting sleeps when idle; it can take up to a minute. Try again shortly, or race as a guest now.' : 'Race as a guest now: your name is kept on this device and claimed when accounts are back.'
+    }</small></div>`;
+    tabs.forEach((t) => (t.disabled = true));
   });
   return p;
+}
+
+/** another device: sign in with email + password (forgot password -> code) */
+export function openRestore(onDone?: (name: string) => void) {
+  return openSignIn({ tab: 'signin', onDone });
 }
 
 /**
- * The pilot's ACCOUNT block (pilot sheet + top-bar popup): game ID (copy), linked email or the link-email code
- * flow, sign in with email (restore a pilot onto this device), sign out with a warning. Never fakes an email
- * feature the server does not have: no email provider -> "Email login coming soon", disabled.
+ * The pilot's ACCOUNT block (pilot sheet + top-bar popup): game ID (copy), sign-in state. Guests: SAVE PROGRESS
+ * (create an email + password account for this pilot). Password accounts: email (verify by code when the server
+ * sends email), CHANGE PASSWORD (other devices signed out), sign out. No accounts server: says so, never fakes it.
  */
 export function mountAccountBlock(box: HTMLElement, o: { onPick(): void; onClose?(): void }) {
-  let linking = false;
+  let mode: '' | 'verify' | 'password' = '';
   let cfg: { email: boolean } | null | undefined; // undefined = still asking
   const draw = () => {
     if (!box.isConnected) return;
     const a = getAccount();
-    const emailOk = !!cfg?.email;
-    const soon = cfg === null ? '' : cfg && !cfg.email ? 'Email login coming soon' : '';
-    const restoreBtn =
-      cfg === undefined
-        ? ''
-        : `<button type="button" class="ac-btn" data-ac="restore" ${emailOk ? '' : 'disabled'} title="${emailOk ? 'Restore a pilot from its email' : 'Email login coming soon'}">${I.key}<span>${a ? 'Sign in with email' : 'Restore with email'}</span></button>`;
+    const down = cfg === null;
+    const signInBtn = `<button type="button" class="ac-btn" data-ac="signin" ${down ? 'disabled' : ''}>${I.key}<span>${a ? 'Sign in to another pilot' : 'Sign in'}</span></button>`;
     if (!a) {
-      box.innerHTML = `<div class="ac-row ac-none"><span class="ac-l"><b>No game ID yet</b><small>${pendingName() ? `${esc(pendingName()!)} is saved on this device and claimed when online accounts are back` : 'Create your pilot: a one-of-a-kind name gets a game ID friends can add'}</small></span><button type="button" class="ac-btn primary" data-ac="pick">${I.user}<span>Create pilot</span></button></div>
-        <div class="ac-row ac-foot">${restoreBtn}${soon ? `<small class="ac-soon">${soon}</small>` : ''}</div>`;
-    } else {
-      const mail = a.email
-        ? `<span class="ac-l"><span class="fr-k">Email</span><b class="ac-mail">${esc(a.email)}</b><small class="ac-okline">${I.check}Linked · sign in on any device with it</small></span>`
-        : cfg === undefined
-          ? '<span class="ac-l"><span class="fr-k">Email</span><small>Checking…</small></span>'
-          : cfg === null
-            ? '<span class="ac-l"><span class="fr-k">Email</span><small class="ac-warn">Server unreachable. It may be waking up</small></span><button type="button" class="ac-btn" data-ac="retry"><span>Retry</span></button>'
-            : `<span class="ac-l"><span class="fr-k">Email</span><small class="ac-warn">${emailOk ? 'Link email to keep your account' : 'Not linked'}</small></span>${
-                emailOk ? (linking ? '' : `<button type="button" class="ac-btn" data-ac="link"><span>Link email</span></button>`) : '<button type="button" class="ac-btn" disabled><span>Email login coming soon</span></button>'
-              }`;
+      box.innerHTML = `<div class="ac-row ac-none"><span class="ac-l"><b>Guest · not signed in</b><small>${pendingName() ? `${esc(pendingName()!)} is saved on this device and claimed when online accounts are back` : 'Create a pilot to get a game ID friends can add, or sign in with email + password'}</small></span><button type="button" class="ac-btn primary" data-ac="pick">${I.user}<span>Create pilot</span></button></div>
+        <div class="ac-row ac-foot">${signInBtn}${down ? '<small class="ac-soon">Online accounts are offline right now</small>' : ''}</div>`;
+    } else if (!a.hasPassword) {
       box.innerHTML = `<div class="ac-row ac-idrow"><span class="ac-l"><span class="fr-k">Game ID</span><b class="ac-gid">${esc(a.gameId)}</b></span><button type="button" class="fr-copy" data-ac="copy">Copy</button></div>
-        <div class="ac-row ac-mailrow">${mail}</div>
-        ${linking ? '<div class="em-flow ac-flow"></div>' : ''}
-        <div class="ac-row ac-foot">${restoreBtn}<button type="button" class="ac-btn ac-out" data-ac="out"><span>Sign out</span></button></div>`;
-      bindCopy(box.querySelector('[data-ac=copy]')!, () => a.gameId);
-      if (linking)
+        <div class="ac-row ac-save"><span class="ac-l"><b>Guest pilot</b><small class="ac-warn">${a.email ? `Linked to ${esc(a.email)} · add a password to sign in anywhere` : 'Progress lives on this device only. Save it with an email + password'}</small></span><button type="button" class="ac-btn primary" data-ac="save" ${down ? 'disabled' : ''}><span>Save progress</span></button></div>
+        <div class="ac-row ac-foot">${signInBtn}<button type="button" class="ac-btn ac-out" data-ac="out"><span>Sign out</span></button></div>`;
+    } else {
+      const verifyOk = !!cfg?.email;
+      box.innerHTML = `<div class="ac-row ac-idrow"><span class="ac-l"><span class="fr-k">Game ID</span><b class="ac-gid">${esc(a.gameId)}</b></span><button type="button" class="fr-copy" data-ac="copy">Copy</button></div>
+        <div class="ac-row ac-mailrow"><span class="ac-l"><span class="fr-k">Signed in</span><b class="ac-mail">${esc(a.email ?? '')}</b><small class="${a.emailVerified ? 'ac-okline' : 'ac-warn'}">${a.emailVerified ? `${I.check}Email verified · sign in on any device` : 'Email not verified yet'}</small></span>${
+          !a.emailVerified && verifyOk && mode !== 'verify' ? '<button type="button" class="ac-btn" data-ac="verify"><span>Verify</span></button>' : ''
+        }</div>
+        ${mode === 'verify' ? '<div class="em-flow ac-flow"></div>' : ''}
+        ${
+          mode === 'password'
+            ? `<form class="ac-flow ac-pwf" novalidate>${pwField('ac-cur', 'Current password', 'current-password')}${pwField('ac-new', 'New password', 'new-password', true)}<div class="pp-err ac-err" aria-live="polite"></div><div class="si-row"><button type="submit" class="ac-btn primary ac-pwgo">Change password</button><button type="button" class="np-link" data-ac="cancel">Cancel</button></div><small class="si-note">Every other device gets signed out.</small></form>`
+            : ''
+        }
+        <div class="ac-row ac-foot">${mode === 'password' ? '' : '<button type="button" class="ac-btn" data-ac="password"><span>Change password</span></button>'}<button type="button" class="ac-btn ac-out" data-ac="out"><span>Sign out</span></button></div>`;
+      if (mode === 'verify')
         emailFlow(
           box.querySelector('.ac-flow')!,
           'link',
           () => {
-            linking = false;
-            notify({ kind: 'success', eyebrow: 'Account saved', icon: I.check, title: 'Email linked', body: getAccount()?.email ?? '' });
+            mode = '';
+            notify({ kind: 'success', eyebrow: 'Account', icon: I.check, title: 'Email verified', body: getAccount()?.email ?? '' });
             draw();
           },
           () => {
-            linking = false;
+            mode = '';
             draw();
           },
+          { prefill: a.email ?? '', autoSend: true },
         );
+      const f = box.querySelector<HTMLFormElement>('.ac-pwf');
+      if (f) {
+        wirePw(f);
+        f.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => e.stopPropagation()));
+        setTimeout(() => f.querySelector<HTMLInputElement>('.ac-cur')?.focus(), 40);
+        f.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const err = f.querySelector<HTMLElement>('.ac-err')!;
+          const go = f.querySelector<HTMLButtonElement>('.ac-pwgo')!;
+          if (go.disabled) return;
+          const cur = f.querySelector<HTMLInputElement>('.ac-cur')!.value;
+          const nw = f.querySelector<HTMLInputElement>('.ac-new')!.value;
+          const pr = pwProblem(nw);
+          if (!cur) return void (err.textContent = 'Enter your current password');
+          if (pr) return void (err.textContent = `New password: ${pr.toLowerCase()}`);
+          go.disabled = true;
+          go.textContent = 'Saving';
+          const r = await changePassword(cur, nw);
+          go.disabled = false;
+          go.textContent = 'Change password';
+          if (!r.ok) return void (err.textContent = r.error === 'bad_login' ? 'Current password is incorrect' : authErr(r));
+          mode = '';
+          notify({ kind: 'success', eyebrow: 'Account', icon: I.check, title: 'Password changed', body: 'Other devices were signed out' });
+          draw();
+        });
+      }
     }
+    const cp = box.querySelector<HTMLElement>('[data-ac=copy]');
+    if (cp && a) bindCopy(cp, () => a.gameId);
     box.querySelectorAll<HTMLButtonElement>('[data-ac]').forEach((b) => {
       const k = b.dataset.ac!;
       if (k === 'copy') return;
       b.addEventListener('click', () => {
         if (k === 'pick') o.onPick();
-        else if (k === 'restore') {
+        else if (k === 'signin') {
           o.onClose?.();
-          openRestore();
-        } else if (k === 'link') {
-          linking = true;
+          openSignIn({ tab: 'signin' });
+        } else if (k === 'save') {
+          o.onClose?.();
+          openSignIn({ tab: 'create' });
+        } else if (k === 'verify' || k === 'password') {
+          mode = k;
           draw();
-        } else if (k === 'retry') {
-          cfg = undefined;
+        } else if (k === 'cancel') {
+          mode = '';
           draw();
-          void ask();
         } else if (k === 'out') confirmSignOut();
       });
     });
@@ -723,8 +877,8 @@ export function confirmSignOut() {
     size: 'sm',
     className: 'np-pop',
     body: a.email
-      ? `<p class="pp-p">You can sign back in any time with <b>${esc(a.email)}</b>. Coins and unlocks stay in this browser.</p>`
-      : `<p class="pp-p ac-danger"><b>No email is linked.</b> Signing out loses the name <b>${esc(a.name)}</b>, game ID <b>${esc(a.gameId)}</b> and your friends list for good. Link an email first to keep them.</p><p class="pp-p">Coins and unlocks stay in this browser.</p>`,
+      ? `<p class="pp-p">${a.hasPassword ? `Sign back in any time with <b>${esc(a.email)}</b> and your password.` : `To come back, use <b>Forgot password?</b> with <b>${esc(a.email)}</b>.`} Coins and unlocks stay in this browser.</p>`
+      : `<p class="pp-p ac-danger"><b>No email is linked.</b> Signing out loses the name <b>${esc(a.name)}</b>, game ID <b>${esc(a.gameId)}</b> and your friends list for good. Save progress with an email + password first to keep them.</p><p class="pp-p">Coins and unlocks stay in this browser.</p>`,
     actions: [
       { label: 'Cancel', primary: true },
       {

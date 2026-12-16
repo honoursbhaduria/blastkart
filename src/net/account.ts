@@ -16,6 +16,8 @@ export interface Account {
   name: string;
   email: string | null;
   emailVerified: boolean;
+  /** signs in with email + password */
+  hasPassword?: boolean;
 }
 export interface FriendRow {
   gameId: string;
@@ -128,10 +130,10 @@ async function api<T = Record<string, unknown>>(method: 'GET' | 'POST', path: st
   }
 }
 
-function setAccount(token: string, p: { gameId: string; name: string; email?: string | null; emailVerified?: boolean } | undefined) {
+function setAccount(token: string, p: { gameId: string; name: string; email?: string | null; emailVerified?: boolean; hasPassword?: boolean } | undefined) {
   // a reply without a player (proxy / old server / partial outage) must never wipe or corrupt the stored account
   if (!p || typeof p.gameId !== 'string' || typeof p.name !== 'string') return;
-  acct = { token, gameId: p.gameId, name: p.name, email: p.email ?? null, emailVerified: !!p.emailVerified };
+  acct = { token, gameId: p.gameId, name: p.name, email: p.email ?? null, emailVerified: !!p.emailVerified, hasPassword: !!p.hasPassword };
   writeStore();
   social.start();
 }
@@ -202,6 +204,55 @@ export async function emailVerify(email: string, code: string, mode: 'link' | 'l
     if (mode === 'login') void loadFriends();
   }
   return r;
+}
+
+// ------------------------------------------------------------------ email + password
+type AuthResult = { ok: true } | { ok: false; error: string; suggestions: string[]; retryIn?: number };
+const authFail = (r: ApiResult<Record<string, unknown>>): AuthResult => ({
+  ok: false,
+  error: r.status === 0 ? String(r.data.error ?? 'offline') : String(r.data.error ?? 'server_error'),
+  suggestions: (r.data.suggestions as string[] | undefined) ?? [],
+  retryIn: typeof r.data.retryIn === 'number' ? r.data.retryIn : undefined,
+});
+/**
+ * Create an email + password account. Signed in as a guest -> that pilot is upgraded (same game ID, friends,
+ * progress); otherwise a new pilot named `name` is created and signed in here.
+ */
+export async function registerWithPassword(email: string, password: string, name?: string): Promise<AuthResult> {
+  const r = await api<{ token: string | null; player: Account }>('POST', '/auth/register', { email, password, ...(name ? { name } : {}) }, !!acct);
+  if (!r.ok) return authFail(r as ApiResult<Record<string, unknown>>);
+  setAccount(r.data.token ?? acct?.token ?? '', r.data.player);
+  return { ok: true };
+}
+/** email + password -> this device signs in as that pilot (replaces any guest pilot on this device) */
+export async function loginWithPassword(email: string, password: string): Promise<AuthResult> {
+  const r = await api<{ token: string; player: Account }>('POST', '/auth/login', { email, password }, false);
+  if (!r.ok) return authFail(r as ApiResult<Record<string, unknown>>);
+  friends = { friends: [], incoming: [], outgoing: [], loaded: false };
+  social.stop(); // the presence socket belongs to the previous token
+  setAccount(r.data.token, r.data.player);
+  void loadFriends();
+  return { ok: true };
+}
+export async function changePassword(password: string, newPassword: string): Promise<AuthResult> {
+  const r = await api<{ token: string; player: Account }>('POST', '/auth/change-password', { password, newPassword });
+  if (!r.ok) return authFail(r as ApiResult<Record<string, unknown>>);
+  social.stop();
+  setAccount(r.data.token, r.data.player);
+  return { ok: true };
+}
+export async function resetStart(email: string): Promise<AuthResult> {
+  const r = await api('POST', '/auth/reset/start', { email }, false);
+  return r.ok ? { ok: true } : authFail(r);
+}
+export async function resetFinish(email: string, code: string, newPassword: string): Promise<AuthResult> {
+  const r = await api<{ token: string; player: Account }>('POST', '/auth/reset/finish', { email, code, newPassword }, false);
+  if (!r.ok) return authFail(r as ApiResult<Record<string, unknown>>);
+  friends = { friends: [], incoming: [], outgoing: [], loaded: false };
+  social.stop(); // the presence socket belongs to the previous token
+  setAccount(r.data.token, r.data.player);
+  void loadFriends();
+  return { ok: true };
 }
 
 // ------------------------------------------------------------------ friends

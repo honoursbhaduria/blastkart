@@ -29,9 +29,13 @@ function readEnvFile() {
   return out;
 }
 
-const env = { ...process.env, PORT: String(PORT), ACCOUNT_RATE_PER_HOUR: '1000', SEARCH_RATE_PER_MIN: '1000', FRIEND_RATE_PER_HOUR: '1000', MM_WAIT_MS: '10000', SEAT_GRACE_MS: '15000' };
+const env = { ...process.env, PORT: String(PORT), ACCOUNT_RATE_PER_HOUR: '1000', SEARCH_RATE_PER_MIN: '1000', LOGIN_RATE: '1000', REGISTER_RATE: '1000', FRIEND_RATE_PER_HOUR: '1000', MM_WAIT_MS: '10000', SEAT_GRACE_MS: '15000' };
 delete env.QUIET;
-if (PG) {
+if (PG && process.env.TEST_DATABASE_URL) {
+  // a local / throwaway Postgres (e.g. TEST_DATABASE_URL=postgres://bk@127.0.0.1:54329/bk): console email so every flow runs
+  Object.assign(env, { DATABASE_URL: process.env.TEST_DATABASE_URL, DB_SCHEMA: SCHEMA, EMAIL_PROVIDER: 'console' });
+  delete env.STORE;
+} else if (PG) {
   const e = readEnvFile();
   if (!e.DATABASE_URL) throw new Error('server/.env has no DATABASE_URL');
   Object.assign(env, { DATABASE_URL: e.DATABASE_URL, DB_SCHEMA: SCHEMA });
@@ -426,6 +430,99 @@ async function main() {
     const self = (await api('GET', `/api/players/profile?id=${P.gameId}`, { token: P.token })).body.player;
     assert.equal(self.relation, 'self');
     assert.equal(self.profile, null);
+  });
+
+  await test('password: register, duplicate email, wrong password, login, generic errors, lockout', async () => {
+    const addr = `pw.${tag}@Example.com`;
+    const low = addr.toLowerCase();
+    assert.equal((await api('POST', '/api/auth/register', { body: { email: addr, password: 'short1', name: `Pw${tag}` } })).body.error, 'weak_password');
+    assert.equal((await api('POST', '/api/auth/register', { body: { email: addr, password: 'lettersonly', name: `Pw${tag}` } })).body.error, 'weak_password');
+    assert.equal((await api('POST', '/api/auth/register', { body: { email: 'nope', password: 'abcd1234', name: `Pw${tag}` } })).body.error, 'bad_email');
+    const r = await api('POST', '/api/auth/register', { body: { email: addr, password: 'abcd1234', name: `Pw${tag}` } });
+    assert.equal(r.status, 200);
+    assert.ok(r.body.token);
+    assert.equal(r.body.player.email, low);
+    assert.equal(r.body.player.hasPassword, true);
+    assert.equal(r.body.player.emailVerified, false);
+    const dup = await api('POST', '/api/auth/register', { body: { email: low, password: 'abcd1234', name: `Pw2${tag}` } });
+    assert.equal(dup.status, 409);
+    assert.equal(dup.body.error, 'email_taken');
+    const bad = await api('POST', '/api/auth/login', { body: { email: low, password: 'wrong1234' } });
+    assert.equal(bad.status, 401);
+    assert.equal(bad.body.error, 'bad_login');
+    const none = await api('POST', '/api/auth/login', { body: { email: `nobody.${tag}@example.com`, password: 'abcd1234' } });
+    assert.equal(none.status, 401);
+    assert.equal(none.body.error, 'bad_login'); // same answer: no account discovery
+    const ok = await api('POST', '/api/auth/login', { body: { email: addr.toUpperCase(), password: 'abcd1234' } });
+    assert.equal(ok.status, 200);
+    assert.notEqual(ok.body.token, r.body.token);
+    assert.equal(ok.body.player.gameId, r.body.player.gameId);
+    assert.ok(!logBuf.includes('abcd1234'), 'password never logged');
+    // lockout: 5 wrong in a row -> locked, even the right password waits
+    const lockAddr = `lock.${tag}@example.com`;
+    await api('POST', '/api/auth/register', { body: { email: lockAddr, password: 'abcd1234', name: `Lk${tag}` } });
+    for (let i = 0; i < 5; i++) assert.equal((await api('POST', '/api/auth/login', { body: { email: lockAddr, password: `nope${i}xyz1` } })).status, 401);
+    const locked = await api('POST', '/api/auth/login', { body: { email: lockAddr, password: 'abcd1234' } });
+    assert.equal(locked.status, 429);
+    assert.equal(locked.body.error, 'locked');
+    assert.ok(locked.body.retryIn > 0);
+  });
+
+  await test('password: guest upgrade keeps game ID + friends; change password revokes other sessions', async () => {
+    const G = await newAcct(`Gu${tag}`);
+    const H = await newAcct(`Gh${tag}`);
+    await api('POST', '/api/friends/request', { token: G.token, body: { gameId: H.gameId } });
+    await api('POST', '/api/friends/accept', { token: H.token, body: { gameId: G.gameId } });
+    const addr = `guest.${tag}@example.com`;
+    const up = await api('POST', '/api/auth/register', { token: G.token, body: { email: addr, password: 'race2win' } });
+    assert.equal(up.status, 200);
+    assert.equal(up.body.player.gameId, G.gameId);
+    assert.equal(up.body.player.name, `Gu${tag}`);
+    assert.equal(up.body.player.hasPassword, true);
+    assert.equal((await api('POST', '/api/auth/register', { token: G.token, body: { email: addr, password: 'race2win' } })).body.error, 'has_password');
+    const other = await api('POST', '/api/auth/login', { body: { email: addr, password: 'race2win' } });
+    assert.equal(other.body.player.gameId, G.gameId);
+    assert.ok((await api('GET', '/api/friends', { token: other.body.token })).body.friends.some((f) => f.gameId === H.gameId));
+    assert.equal((await api('POST', '/api/auth/change-password', { token: G.token, body: { password: 'wrong999x', newPassword: 'faster88' } })).status, 401);
+    assert.equal((await api('POST', '/api/auth/change-password', { token: G.token, body: { password: 'race2win', newPassword: 'short' } })).body.error, 'weak_password');
+    const ch = await api('POST', '/api/auth/change-password', { token: G.token, body: { password: 'race2win', newPassword: 'faster88' } });
+    assert.equal(ch.status, 200);
+    assert.ok(ch.body.token);
+    assert.equal((await api('GET', '/api/me', { token: other.body.token })).status, 401); // other device signed out
+    assert.equal((await api('GET', '/api/me', { token: G.token })).status, 401); // old token rotated
+    assert.equal((await api('GET', '/api/me', { token: ch.body.token })).status, 200);
+    assert.equal((await api('POST', '/api/auth/login', { body: { email: addr, password: 'race2win' } })).status, 401);
+    assert.equal((await api('POST', '/api/auth/login', { body: { email: addr, password: 'faster88' } })).status, 200);
+  });
+
+  await test('password: reset via email code (or 503 without a provider)', async () => {
+    const cfg = (await api('GET', '/api/config')).body;
+    const addr = `reset.${tag}@example.com`;
+    const reg = await api('POST', '/api/auth/register', { body: { email: addr, password: 'first1st', name: `Rs${tag}` } });
+    if (!cfg.email) {
+      assert.equal((await api('POST', '/api/auth/reset/start', { body: { email: addr } })).status, 503);
+      return;
+    }
+    logBuf = '';
+    assert.equal((await api('POST', '/api/auth/reset/start', { body: { email: `ghost.${tag}@example.com` } })).body.ok, true); // no discovery
+    assert.equal((await api('POST', '/api/auth/reset/start', { body: { email: addr } })).body.ok, true);
+    let code = null;
+    for (let i = 0; i < 40 && !code; i++) {
+      code = [...logBuf.matchAll(/login code for (\S+): (\d{6})/g)].filter((x) => x[1] === addr).pop()?.[2] ?? null;
+      if (!code) await sleep(50);
+    }
+    assert.ok(code, 'reset code sent');
+    assert.ok(!/ghost\./.test(logBuf));
+    assert.equal((await api('POST', '/api/auth/reset/finish', { body: { email: addr, code, newPassword: 'nope' } })).body.error, 'weak_password');
+    assert.equal((await api('POST', '/api/auth/reset/finish', { body: { email: addr, code: code === '000000' ? '111111' : '000000', newPassword: 'second2nd' } })).body.error, 'bad_code');
+    const fin = await api('POST', '/api/auth/reset/finish', { body: { email: addr, code, newPassword: 'second2nd' } });
+    assert.equal(fin.status, 200);
+    assert.equal(fin.body.player.gameId, reg.body.player.gameId);
+    assert.equal(fin.body.player.emailVerified, true);
+    assert.equal((await api('GET', '/api/me', { token: reg.body.token })).status, 401); // old sessions revoked
+    assert.equal((await api('POST', '/api/auth/login', { body: { email: addr, password: 'first1st' } })).status, 401);
+    assert.equal((await api('POST', '/api/auth/login', { body: { email: addr, password: 'second2nd' } })).status, 200);
+    assert.equal((await api('POST', '/api/auth/reset/finish', { body: { email: addr, code, newPassword: 'third3rd' } })).status, 400); // single use
   });
 
   sB.close();

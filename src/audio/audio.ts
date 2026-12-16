@@ -98,10 +98,24 @@ const MAX_VOICES = 40;
  * Per-sound trim (linear) so every sound lands on its category loudness target. Measured with
  * dev/audio/render-all.mjs (momentary-max LUFS of the dry sound, all volumes 1). 1 = untouched.
  */
-const TRIM: Partial<Record<SfxName, number>> = {};
+// measured 2026-12-17 (targets: ui -26, hud -21, weapon / impact -19, big -12, stinger -16, kart -21; see TARGET_OF
+// in render-all.mjs for the sounds that sit off their category on purpose)
+const TRIM: Partial<Record<SfxName, number>> = {
+  load_whoosh: 0.32, results_stinger: 1.23, count_tick: 7.00, level_up: 0.93, rocket_launch: 0.72, blaster: 1.12,
+  mine_drop: 1.10, mine_beep: 1.04, pulse: 0.72, shield_up: 0.62, shield_hit: 0.75, nitro: 0.83, explosion: 0.65,
+  hit: 0.62, pickup: 0.74, wall_hit: 1.01, kill_confirm: 0.72, eliminated: 0.69, respawn: 0.97, countdown_beep: 0.37,
+  countdown_go: 0.39, ui_click: 2.57, ui_hover: 4.62, match_end: 0.65, win_stinger: 0.54, harpoon: 1.20,
+  reel_hit: 1.41, slick_drop: 0.95, ignite: 0.40, lance_charge: 0.50, lance: 0.66, mortar: 0.70, ram_on: 0.50,
+  ram_hit: 0.78, lock_on: 2.92, incoming: 0.80, item_roll: 3.16, item_slot: 2.37, mount_click: 2.69,
+  drift_tier: 1.95, boost_kick: 1.55, ko_slam: 1.14, heartbeat: 0.75, crate_break: 4.32, carom: 0.95,
+  carom_bounce: 1.82, drone_launch: 1.02, drone_down: 1.86, emp_charge: 1.86, emp: 0.50, magnet: 1.30, steal: 1.35,
+  wreck: 0.73, ko_medal: 1.4,
+};
 
 /** map id -> ambience bed */
 export type AmbienceKind = 'crowd' | 'water' | 'surf' | 'city' | 'wind' | 'industrial' | 'harbor';
+/** per-bed level: every bed lands near -33 LUFS (integrated, all volumes 1), well under the game */
+const AMB_GAIN: Record<AmbienceKind, number> = { crowd: 1.17, water: 0.87, surf: 0.75, city: 0.83, harbor: 1.12, wind: 1.38, industrial: 0.9 };
 const MAP_AMBIENCE: Record<string, AmbienceKind> = {
   stadium: 'crowd', sluice: 'water', tidebreak: 'surf', junction: 'city', harbor: 'harbor', desert: 'wind', foundry: 'industrial', proving: 'wind',
 };
@@ -561,7 +575,7 @@ export class GameAudio {
     // effects keep the old linear-ish feel around the default (0.9 -> 0.86)
     const fx = Math.pow(this.vol.sfx, 1.5);
     set(this.sfxBus.gain, fx);
-    set(this.engineBus.gain, fx * sq(this.vol.engine));
+    set(this.engineBus.gain, fx * sq(this.vol.engine) * 0.67); // engines sit ~4 dB under the weapons
     set(this.ambBus.gain, fx);
     set(this.uiBus.gain, sq(this.vol.ui));
     if (this.post) set((this.post as GainNode).gain, fx);
@@ -1713,7 +1727,7 @@ export class GameAudio {
 
     // boost
     const b = active && boosting ? 1 : 0;
-    e.whoosh.gain.setTargetAtTime(b * 0.24, t, b ? 0.04 : 0.3);
+    e.whoosh.gain.setTargetAtTime(b * 0.19, t, b ? 0.04 : 0.3);
     e.whooshBp.frequency.setTargetAtTime(500 + rpm * 1100, t, 0.1);
     e.whine.frequency.setTargetAtTime(1100 + rpm * 900, t, 0.1);
     e.whineG.gain.setTargetAtTime(b * 0.007, t, 0.12);
@@ -1956,7 +1970,7 @@ export class GameAudio {
     if (!kind) return;
     const out = c.createGain();
     out.gain.setValueAtTime(0.0001, t);
-    out.gain.exponentialRampToValueAtTime(1, t + 2.5);
+    out.gain.exponentialRampToValueAtTime(AMB_GAIN[kind], t + 2.5);
     out.connect(this.ambBus);
     const bed: AmbBed = { kind, out, srcs: [], nodes: [] };
     // noise layer: filtered noise, optionally swelled by a slow LFO (two LFOs at unrelated rates = no audible loop)
@@ -2034,7 +2048,7 @@ export class GameAudio {
       case 'surf':
         // waves rolling in every ~9 s, the hiss riding on them, wind over the walls
         layer('lowpass', 650, 0.6, 0.07, [0.11, 0.8, 0.25]);
-        layer('highpass', 2600, 0.5, 0.009, [0.11, 0.85, 0.2]);
+        layer('highpass', 2600, 0.5, 0.006, [0.11, 0.85, 0.2]);
         layer('bandpass', 420, 1.3, 0.025, [0.06, 0.5], [0.08, 120]);
         break;
       case 'city':

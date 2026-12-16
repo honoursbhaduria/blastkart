@@ -103,6 +103,8 @@ scenarios.push({ id: 'music_game', kind: 'music', mode: 'game', secs: 32 });
 for (const m of ['stadium', 'sluice', 'tidebreak', 'junction', 'harbor', 'desert', 'foundry', 'proving'])
   scenarios.push({ id: 'amb_' + m, kind: 'amb', map: m, secs: 10 });
 scenarios.push({ id: 'stress_60s', kind: 'stress', secs: 60 });
+// DSP cost without suspend() overhead: 40 one-shots at once + engine + 3 remotes + music + ambience, 8 s
+scenarios.push({ id: 'cpu_bench', kind: 'cpu', secs: 8 });
 
 // ---------------------------------------------------------------- page-side renderer
 async function render(sc) {
@@ -155,6 +157,14 @@ async function render(sc) {
     } else if (sc.kind === 'amb') {
       if (typeof a.ambience !== 'function') return null;
       a.ambience(sc.map);
+    } else if (sc.kind === 'cpu') {
+      a.updateListener(new THREE.Vector3(0, 0, 0), 0);
+      a.musicMode('game');
+      if (typeof a.ambience === 'function') a.ambience('stadium');
+      a.setPlayerEngine(20, 1, true, true, true, 2);
+      a.setRemoteEngines([1, 2, 3].map((i) => ({ id: i, pos: new THREE.Vector3(i * 6, 0, 5), speed: 15 })));
+      const w = ['explosion', 'rocket_launch', 'blaster', 'pulse', 'hit', 'ignite', 'emp', 'harpoon'];
+      for (let i = 0; i < 40; i++) a.play(w[i % w.length], new THREE.Vector3(Math.cos(i) * (5 + i), 0, Math.sin(i) * (5 + i)));
     } else if (sc.kind === 'stress') {
       // 12 karts: the player drives a loop, 11 others circle at 8..70 m, weapons + hits + explosions all match long
       a.musicMode('game');
@@ -428,12 +438,19 @@ await browser?.close();
 if (vite) vite.kill();
 
 // suggested per-sound trims: category loudness targets (100 ms-window max, dry, all volumes 1)
-const TARGET = { ui: -30, hud: -24, weapon: -20, impact: -20, big: -13, stinger: -17, kart: -22 };
+const TARGET = { ui: -26, hud: -21, weapon: -19, impact: -19, big: -12, stinger: -16, kart: -21 };
+// sounds that sit off their category on purpose (frequent / warning / transition cues)
+const TARGET_OF = {
+  ui_hover: -32, count_tick: -29, load_whoosh: -21, level_up: -17, results_stinger: -17, mine_beep: -24, lance_charge: -21,
+  emp_charge: -23, crate_break: -22, blaster: -21, pulse: -17, lance: -18, emp: -17, ram_hit: -16, carom_bounce: -22,
+  drone_down: -21, pickup: -20, item_roll: -25, item_slot: -22, lock_on: -23, countdown_beep: -20, countdown_go: -17,
+  drift_tier: -23, ko_slam: -15, heartbeat: -20,
+};
 const sugg = {};
 for (const [id, m] of Object.entries(results)) {
   const sc = scenarios.find((x) => x.id === id);
   if (sc?.kind !== 'sfx' || sc.amt !== undefined || sc.pos || !m.cat) continue;
-  sugg[id] = +(TARGET[m.cat] - m.l100).toFixed(1);
+  sugg[id] = +((TARGET_OF[id] ?? TARGET[m.cat]) - m.l100).toFixed(1);
 }
 if (Object.keys(sugg).length) console.log('trim dB to target:', JSON.stringify(sugg));
 
