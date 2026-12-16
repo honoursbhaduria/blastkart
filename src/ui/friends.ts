@@ -610,6 +610,7 @@ export function openSignIn(o: { onGuest?(): void; onDone?(name: string): void; f
       t.classList.toggle('on', on);
       t.setAttribute('aria-selected', String(on));
     });
+    p.el.classList.toggle('si-forgotmode', tab === 'forgot');
     const emailIn = (auto = 'email') => `<label class="si-f"><span>Email</span><input class="si-in si-email" type="email" inputmode="email" autocomplete="${auto}" maxlength="254" spellcheck="false" autocapitalize="off" value="${esc(keepEmail)}"/></label>`;
     if (tab === 'signin') {
       form.innerHTML = `${emailIn('username')}${pwField('si-pass', 'Password', 'current-password')}
@@ -662,7 +663,14 @@ export function openSignIn(o: { onGuest?(): void; onDone?(name: string): void; f
       tab = 'signin';
       draw(form.querySelector<HTMLInputElement>('.si-email')?.value ?? keepEmail);
     });
-    form.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => e.stopPropagation()));
+    form.querySelectorAll('input').forEach((i) => {
+      i.addEventListener('keydown', (e) => e.stopPropagation());
+      // a stale error goes as soon as the player edits
+      i.addEventListener('input', () => {
+        const er = form.querySelector<HTMLElement>('.si-err');
+        if (er) er.textContent = '';
+      });
+    });
     setTimeout(() => (form.querySelector<HTMLInputElement>(keepEmail ? '.si-pass, .si-cin' : 'input') ?? form.querySelector<HTMLInputElement>('input'))?.focus(), 40);
   };
   tabs.forEach((t) =>
@@ -769,6 +777,7 @@ export function mountAccountBlock(box: HTMLElement, o: { onPick(): void; onClose
     if (!box.isConnected) return;
     const a = getAccount();
     const down = cfg === null;
+    box.classList.toggle('ac-busyform', mode !== '');
     const signInBtn = `<button type="button" class="ac-btn" data-ac="signin" ${down ? 'disabled' : ''}>${I.key}<span>${a ? 'Sign in to another pilot' : 'Sign in'}</span></button>`;
     if (!a) {
       box.innerHTML = `<div class="ac-row ac-none"><span class="ac-l"><b>Guest · not signed in</b><small>${pendingName() ? `${esc(pendingName()!)} is saved on this device and claimed when online accounts are back` : 'Create a pilot to get a game ID friends can add, or sign in with email + password'}</small></span><button type="button" class="ac-btn primary" data-ac="pick">${I.user}<span>Create pilot</span></button></div>
@@ -810,6 +819,7 @@ export function mountAccountBlock(box: HTMLElement, o: { onPick(): void; onClose
         wirePw(f);
         f.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => e.stopPropagation()));
         setTimeout(() => f.querySelector<HTMLInputElement>('.ac-cur')?.focus(), 40);
+        f.addEventListener('input', () => (f.querySelector<HTMLElement>('.ac-err')!.textContent = ''));
         f.addEventListener('submit', async (e) => {
           e.preventDefault();
           const err = f.querySelector<HTMLElement>('.ac-err')!;

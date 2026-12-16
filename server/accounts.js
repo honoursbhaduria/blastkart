@@ -636,7 +636,8 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
       limit(`chpw:${me.id}`, RATE.login, 900000);
       const s = getStore();
       const cur = await s.passwordHash(me.id);
-      if (cur && !(await verifyPassword(body?.password, cur))) throw new HttpError(401, 'bad_login');
+      // 403, not 401: the session itself is fine, and clients treat 401 as "signed out"
+      if (cur && !(await verifyPassword(body?.password, cur))) throw new HttpError(403, 'bad_login');
       if (!cur && !me.email) throw new HttpError(409, 'no_email');
       const p = await s.setPassword(me.id, await hashPassword(body.newPassword));
       await s.deleteSessions(me.id);

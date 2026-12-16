@@ -461,6 +461,12 @@ button.fr-who:focus-visible { outline: none; }
 .si-guest small { font: 400 13px/1.35 var(--font-text); color: var(--text-dim); }
 .si-guest:hover, .si-guest:focus-visible { border-color: rgba(242, 239, 232, 0.3); outline: none; }
 .ac-pwf { display: flex; flex-direction: column; gap: 10px; }
+@media (max-height: 760px) {
+  .si-form { gap: 9px; }
+  .si-tabs { margin-bottom: 10px; }
+  .si-or { margin: 10px 0 8px; }
+  .si-guest small { display: none; }
+}
 @media (max-height: 600px) {
   .si-form { gap: 8px; }
   .si-in { height: 40px; }
@@ -468,3 +474,8 @@ button.fr-who:focus-visible { outline: none; }
   .si-guest { padding: 8px 12px; }
   .si-guest small { display: none; }
 }
+/* account tab: an open form (change password / verify) hides the duplicate ID row; the tab may scroll inside itself */
+.ac-block.ac-busyform .ac-idrow { display: none; }
+.ld-profsheet .ps-pane[data-pane='account'] { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #262c35 transparent; }
+/* forgot-password needs the room: the guest shortcut hides while it is open */
+.si-pop.si-forgotmode .si-or, .si-pop.si-forgotmode .si-guest { display: none; }

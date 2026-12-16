@@ -483,7 +483,7 @@ async function main() {
     const other = await api('POST', '/api/auth/login', { body: { email: addr, password: 'race2win' } });
     assert.equal(other.body.player.gameId, G.gameId);
     assert.ok((await api('GET', '/api/friends', { token: other.body.token })).body.friends.some((f) => f.gameId === H.gameId));
-    assert.equal((await api('POST', '/api/auth/change-password', { token: G.token, body: { password: 'wrong999x', newPassword: 'faster88' } })).status, 401);
+    assert.equal((await api('POST', '/api/auth/change-password', { token: G.token, body: { password: 'wrong999x', newPassword: 'faster88' } })).status, 403);
     assert.equal((await api('POST', '/api/auth/change-password', { token: G.token, body: { password: 'race2win', newPassword: 'short' } })).body.error, 'weak_password');
     const ch = await api('POST', '/api/auth/change-password', { token: G.token, body: { password: 'race2win', newPassword: 'faster88' } });
     assert.equal(ch.status, 200);
