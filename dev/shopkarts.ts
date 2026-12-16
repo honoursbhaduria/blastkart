@@ -74,3 +74,27 @@ const VIEWS: Record<string, [number, number, number]> = { front: [1, 0.55, 1.15]
   scene.remove(m.root);
   return url;
 };
+
+/** Fallback line-up: several shop bodies parked in a staggered grid, seen from a raised chase angle. */
+(window as any).lineup = (ids: number[]) => {
+  const ms = ids.map((b, n) => {
+    const paints = ['#d8261c', '#1565d8', '#f2a20c', '#1f9e5a', '#7a2bd1', '#2fb8c9', '#16181c', '#e8e8e6'];
+    const m = buildKartMesh({ body: b, paint: paints[n % paints.length], helmet: '#f2f2f2', number: 10 + n });
+    m.root.position.set(((n % 4) - 1.5) * 2.1, 0, Math.floor(n / 4) * 3.2 + (n % 2) * 0.8);
+    scene.add(m.root);
+    return m;
+  });
+  Object.assign(sun.shadow.camera, { left: -8, bottom: -8, right: 8, top: 8 });
+  sun.shadow.camera.updateProjectionMatrix();
+  camera.fov = 50;
+  camera.position.set(0.6, 3.4, -5.2);
+  camera.lookAt(0, 0.3, 2.6);
+  camera.updateProjectionMatrix();
+  renderer.setSize(1280, 720);
+  camera.aspect = 1280 / 720;
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  const u = renderer.domElement.toDataURL('image/png');
+  for (const m of ms) scene.remove(m.root);
+  return u;
+};
