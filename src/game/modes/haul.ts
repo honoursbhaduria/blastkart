@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Kart } from '../kart';
+import { SPEED_SCALE, type Kart } from '../kart';
 import type { ItemId } from '../items';
 import type { GameMode, ModeContext } from './types';
 import { C, beamMaterial, clearTeams, esc, fmtSec, hot, pointFree, randomFreePoint, rankByScore, softDisc, widget } from './common';
@@ -210,7 +210,7 @@ export class FuelHaul implements GameMode {
     // dead weight: clamp top speed by load (gently, so boost spikes still feel like boost)
     for (const k of ctx.karts) {
       if (!k.alive || !this.load(k)) continue;
-      const cap = k.spec.maxSpeed * this.loadFactor(k) * (k.boostTime > 0 ? 1.3 : 1);
+      const cap = k.spec.maxSpeed * SPEED_SCALE * this.loadFactor(k) * (k.boostTime > 0 ? 1.3 : 1);
       const sp = k.speed;
       if (sp > cap) k.vel.multiplyScalar(Math.max(cap / sp, 1 - dt * 3));
     }

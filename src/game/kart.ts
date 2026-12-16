@@ -38,6 +38,9 @@ interface BodySpec {
   mass: number;
 }
 
+/** Global pace: every kart's top speed and acceleration are multiplied by this (user: karts felt too fast). */
+export const SPEED_SCALE = 0.88;
+
 export const BODY_SPECS: BodySpec[] = [
   { length: 1.0, width: 1.0, accel: 17.5, maxSpeed: 21.5, turn: 2.5, grip: 9, mass: 1.0 }, // sprint
   { length: 1.05, width: 1.15, accel: 15, maxSpeed: 20, turn: 2.2, grip: 11, mass: 1.4 }, // brute
@@ -163,7 +166,11 @@ export class Kart {
     this.vel.y += z / this.spec.mass;
   }
 
+  /** the look this kart was dressed with (grid strip / podium renders) */
+  readonly look: KartLook;
+
   constructor(look: KartLook) {
+    this.look = look;
     this.mesh = buildKartMesh(look);
   }
 
@@ -251,13 +258,13 @@ export class Kart {
     // longitudinal: punchy launch, same terminal speed (the launch bonus fades to 0 before top speed)
     const boosting = this.boostTime > 0;
     if (!boosting) this.driftBoost = false;
-    const maxF = s.maxSpeed * (boosting ? (this.driftBoost ? T.turboCap : 1.3) : 1);
+    const maxF = (s.maxSpeed * SPEED_SCALE) * (boosting ? (this.driftBoost ? T.turboCap : 1.3) : 1);
     const fwd0 = fwd;
     if (c.throttle > 0) {
       const u = Math.max(0, fwd) / maxF;
-      const ut = s.accel / (s.accel + 0.12 * s.maxSpeed); // terminal fraction of maxSpeed under air drag
+      const ut = (s.accel * SPEED_SCALE) / ((s.accel * SPEED_SCALE) + 0.12 * (s.maxSpeed * SPEED_SCALE)); // terminal fraction of maxSpeed under air drag
       const launch = 1 + T.launch * Math.pow(Math.max(0, 1 - u / ut), 2);
-      const a = s.accel * (1 - u) * launch * (boosting ? (this.driftBoost ? 1.3 : 1.8) : 1);
+      const a = (s.accel * SPEED_SCALE) * (1 - u) * launch * (boosting ? (this.driftBoost ? 1.3 : 1.8) : 1);
       fwd += a * c.throttle * dt;
     } else if (c.throttle < 0) {
       if (fwd > 0.5) fwd -= 38 * dt; // brake
@@ -278,7 +285,7 @@ export class Kart {
 
     // steering: speed-sensitive (fast ramp-in at low speed, calmer at the top end)
     const af = Math.abs(fwd);
-    const speedFactor = Math.min(1, af / T.steerRampSpeed) * (1 - Math.min(T.steerHighCut, (af / s.maxSpeed) * T.steerHighCut));
+    const speedFactor = Math.min(1, af / T.steerRampSpeed) * (1 - Math.min(T.steerHighCut, (af / (s.maxSpeed * SPEED_SCALE)) * T.steerHighCut));
     let steer = c.steer;
     if (this.drifting) steer = this.driftDir * (0.85 + 0.55 * c.steer * this.driftDir);
     let targetRate = -steer * s.turn * speedFactor * Math.sign(fwd || 1) * (this.drifting ? 1.25 : 1);

@@ -7,7 +7,7 @@ import './gfxSettings.css';
 import { BODIES, DEFAULT_RIM_FOR_BODY, RIM_COLORS, bodyShopIds } from '../game/cosmetics';
 import { CATEGORIES, collectionProgress, findCatalogItem, getProfile, itemKey, onProfileChange, owns, priceOf, type Category, type CategoryDef } from './profile';
 import { cancelPendingThumbs, onThumbReady, requestThumb, thumbKey } from './thumbs3d';
-import { BODY_SPECS } from '../game/kart';
+import { BODY_SPECS, SPEED_SCALE } from '../game/kart';
 import { KartPreview } from './preview';
 import { el, esc, stopKeys } from './dom';
 import { renderLanding } from './landing';
@@ -48,7 +48,7 @@ const bodyDesc = (i: number) => BODY_DESC[i] ?? '';
 
 /** Garage stat bars: the numbers that differ between bodies (armour is 100 HP on all of them). */
 const GX_STATS: { k: string; tip: string; get: (i: number) => number; fmt: (v: number) => string; better: boolean | null }[] = [
-  { k: 'Speed', tip: 'Top speed, m/s', get: (i) => BODY_SPECS[i].maxSpeed, fmt: (v) => v.toFixed(1), better: true },
+  { k: 'Speed', tip: 'Top speed, m/s', get: (i) => BODY_SPECS[i].maxSpeed * SPEED_SCALE, fmt: (v) => v.toFixed(1), better: true },
   { k: 'Accel', tip: 'Acceleration, m/s²', get: (i) => BODY_SPECS[i].accel, fmt: (v) => v.toFixed(1), better: true },
   { k: 'Handling', tip: 'Turn rate, rad/s', get: (i) => BODY_SPECS[i].turn, fmt: (v) => v.toFixed(2), better: true },
   { k: 'Weight', tip: 'Mass. Heavier wins kart-to-kart bumps, lighter is nimbler', get: (i) => BODY_SPECS[i].mass, fmt: (v) => v.toFixed(2), better: null },
