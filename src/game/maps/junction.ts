@@ -103,7 +103,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   const r = rng(909);
 
   // ---- materials
-  const asphalt = pbr('asphalt_02', { aniso, color: 0x9a968f });
+  const asphalt = pbr('asphalt_02', { aniso, color: 0xb2aea6 }); // lighter base: reads under moonlight
   const asphaltNew = pbr('asphalt_02', { aniso, color: 0x4a4a4c });
   const concrete = pbr('concrete_floor_worn_001', { aniso, color: 0xb0aca4 });
   const retaining = pbr('concrete_floor_worn_001', { aniso, color: 0xd2cec6 });
@@ -119,7 +119,8 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   const glassLit = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.85, 0.6).multiplyScalar(1.0) });
   // glare pass: lamp heads stay just over the bloom threshold (luminance 1.3); pools, paint, windows stay under it
   const sodium = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.62, 0.25).multiplyScalar(2.4) });
-  const strip = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 0.95, 1).multiplyScalar(2.1) });
+  // tunnel + underpass lamps: below the bloom threshold (luminance ~1.05 < 1.37), so they read as lit panels, not flares
+  const tunnelLamp = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 0.95, 1).multiplyScalar(1.1) });
   const white = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1, 1).multiplyScalar(1.5) });
   blinkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.1, 0.05).multiplyScalar(2.6) });
   const barrier = new THREE.MeshStandardMaterial({ map: concrete.map, normalMap: concrete.normalMap, color: 0xd8d4cc, roughness: 0.8 });
@@ -214,7 +215,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     berm(tx + s * inner, s * HALF, -ARM_W, ARM_W);
     F.tunnel({
       axis: 'z', c: tx, a0: -ARM_W, a1: ARM_W, w: inner * 2, h: 5.6, side: 0.01, top: TOP, wall: tunnelCon, roof: concrete, mass: retaining,
-      portal: concrete, lamp: strip, lights: 2, lightColor: 0xdfefff,
+      portal: concrete, lamp: tunnelLamp, lights: 3, lightColor: 0xdfefff, // 3 soft fills: walls + floor read with no hot spot
     });
     B.box(asphaltNew, tx, TOP + 0.03, 0, inner * 2 + 0.6, 0.06, ARM_W * 2 - 0.4, { uv: 4 });
     const sign = new THREE.MeshStandardMaterial({ map: signTex([{ text: 'TUNNEL 9' + (s < 0 ? 'W' : 'E'), size: 90, color: '#f2efe8' }, { text: 'HEADLIGHTS ON', size: 44, color: '#f2c94c' }], '#123a24'), roughness: 0.5 });
@@ -240,7 +241,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
       B.box(concrete, 0, TOP - 1.25, z, 22, 1.0, 2.4, { cast: true }); // crosshead
     }
     // strip lights under the deck
-    for (let z = 47; z < 80; z += 6) for (const lx of [-5, 5]) B.box(strip, lx, TOP - 1.55, s * z, 2.2, 0.1, 0.3);
+    for (let z = 47; z < 80; z += 6) for (const lx of [-5, 5]) B.box(tunnelLamp, lx, TOP - 1.55, s * z, 2.2, 0.1, 0.3);
     F.vols.push({ minX: -ARM_W, maxX: ARM_W, minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1), roofY: TOP - 1.6 });
     F.light(0xdfefff, 45, 26, 0, TOP - 2.4, s * 62);
   }
@@ -406,7 +407,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     // team light pool on the base apron (additive, no real light)
     {
       const [fx, fz] = P(BASE, BASE);
-      const tp = new THREE.MeshBasicMaterial({ map: pool.map, color: new THREE.Color(k === 0 ? '#ff7a2a' : '#2ad0ff').multiplyScalar(0.12), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4 });
+      const tp = new THREE.MeshBasicMaterial({ map: pool.map, color: new THREE.Color(k === 0 ? '#ff7a2a' : '#2ad0ff').multiplyScalar(k === 0 ? 0.12 : 0.06) /* cyan reads ~2x brighter than orange */, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4 });
       const pg = new THREE.PlaneGeometry(52, 52).rotateX(-Math.PI / 2).translate(fx, 0.035, fz);
       B.add(pg, tp, undefined, { receive: false });
       pg.dispose();
@@ -505,9 +506,10 @@ export const JUNCTION: MapDef = {
     hdr: null,
     background: '#05060b',
     fog: { color: '#0d0f16', near: 120, far: 520 },
-    sun: { color: '#b8c8ff', intensity: 1.5, dir: [-0.35, 1, 0.55] },
-    hemi: { sky: '#56648f', ground: '#3a2c20', intensity: 1.15 },
-    exposure: 1.05,
+    // v2: brighter moon + ambient fill so asphalt / walls / props read (sky backdrop stays dark); emissives stay capped
+    sun: { color: '#b8c8ff', intensity: 2.0, dir: [-0.35, 1, 0.55] },
+    hemi: { sky: '#6a78a3', ground: '#4a3a2a', intensity: 1.75 },
+    exposure: 1.15,
     envIntensity: 0.6,
     // only lamp heads (2.4) cross the threshold; light pools, lane paint and windows stay below it
     bloom: { strength: 0.2, threshold: 1.3, radius: 0.3 }, // luminance: sodium head ~1.6 blooms, pools / paint / windows < 1
