@@ -284,3 +284,6 @@ html.bk-scaled .bk-hud { font-size: max(5.5px, calc(var(--app-h, 100vh) * 0.0148
 .ld .ld-bot .ld-roomcard .ld-rbtn { min-height: 0 !important; height: 100%; }
 .ld .ld-bot .ld-vsrow { min-height: 0; overflow: hidden; gap: 2px !important; padding-top: 6px !important; padding-bottom: 6px !important; }
 .ld .ld-bot .ld-vsrow .ts-v { font-size: clamp(34px, 4.6vh, 54px) !important; }
+
+/* ping readout is passive (no click target) */
+.ld .ld-ping { pointer-events: none; cursor: default; }

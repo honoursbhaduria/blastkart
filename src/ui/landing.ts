@@ -27,7 +27,7 @@ import { PALETTE } from './collection';
 import { lookFromSettings, lookForBody, selectBody } from '../settings';
 import { mountInventory } from './inventory';
 import { accountsProbe, bindCopy, claimPendingName, joinRoom, mountAccountBlock, pendingName, mountFriends, openAccountPopup, openNamePicker, openSignIn, queueInvite } from './friends';
-import { getAccount, getFriends, renameAccount, serverConfig } from '../net/account';
+import { apiBase, getAccount, getFriends, renameAccount, serverConfig } from '../net/account';
 
 export type PlayMode = 'solo' | 'online';
 
@@ -239,7 +239,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     <header class="ld-top ld-in from-t" style="--d:0">
       <span class="ld-tl-spacer" aria-hidden="true"></span>
       <div class="ld-topr">
-        <button class="ld-ping" type="button" data-q="" aria-expanded="false" aria-controls="ld-net" title="Connection details"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="b1" d="M2 13h2.5v-3H2z"/><path class="b2" d="M6.75 13h2.5V7h-2.5z"/><path class="b3" d="M11.5 13H14V3h-2.5z"/></svg><b class="pg-ms">-- ms</b><span class="pg-q"></span></button>
+        <button class="ld-ping" type="button" data-q="" aria-expanded="false" aria-controls="ld-net" title="Connection quality"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="b1" d="M2 13h2.5v-3H2z"/><path class="b2" d="M6.75 13h2.5V7h-2.5z"/><path class="b3" d="M11.5 13H14V3h-2.5z"/></svg><b class="pg-ms">-- ms</b><span class="pg-q"></span></button>
         <i class="ld-tsep"></i>
         <button class="ld-ib" data-a="daily" title="Daily drop" aria-label="Daily drop">${I.gift}<em class="ld-dot daily-dot"></em></button>
         <button class="ld-ib ld-bell" data-a="inbox" title="Inbox" aria-label="Inbox">${X.bell}<em class="ld-badge-n"></em></button>
@@ -648,7 +648,10 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     if (document.hidden || probing) return;
     const live = (window as unknown as { bkaNet?: { ping?: number } }).bkaNet?.ping;
     if (typeof live === 'number' && live > 0) return push(live);
-    const url = `${location.origin}/favicon.svg?p=${++probeN}`;
+    // measure the GAME SERVER (what matches feel), not the website host; same-origin favicon only when no game server is configured
+    let gameBase = '';
+    try { gameBase = apiBase().replace(/\/api$/, ''); } catch { /* no game server */ }
+    const url = gameBase ? `${gameBase}/health?p=${++probeN}` : `${location.origin}/favicon.svg?p=${++probeN}`;
     const ac = new AbortController();
     const kill = window.setTimeout(() => ac.abort(), 3000);
     maxGap = 0;
@@ -656,7 +659,8 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     sent++;
     probing = true;
     try {
-      const r = await fetch(url, { cache: 'no-store', signal: ac.signal });
+      // no-cors: works against any game server build (an opaque reply still times the round trip)
+      const r = await fetch(url, { cache: 'no-store', signal: ac.signal, mode: gameBase ? 'no-cors' : 'cors' });
       const wall = performance.now() - t0;
       await r.arrayBuffer(); // drain the (tiny) body so the request completes instead of being cancelled
       // network-only time from Resource Timing (immune to main-thread stalls); wall clock as a fallback
@@ -695,7 +699,10 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       }, 240);
     }
   };
-  pingEl.addEventListener('click', () => setNet(net.hidden !== false || net.classList.contains('out')));
+  // ping is a passive readout: no drawer on click (the probe keeps re-checking and switches state on its own)
+  pingEl.tabIndex = -1;
+  pingEl.removeAttribute('aria-controls');
+  pingEl.removeAttribute('aria-expanded');
   net.querySelector('.nt-x')!.addEventListener('click', () => setNet(false));
   net.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-rg]');

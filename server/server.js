@@ -1092,7 +1092,8 @@ const server = http.createServer((req, res) => {
   }
   if (accounts.handleHttp(req, res, url)) return;
   if (url.pathname === '/health') {
-    res.writeHead(200, { 'content-type': 'application/json' });
+    // readable cross-origin so the web client can time it as the in-game ping readout
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'timing-allow-origin': '*', 'cache-control': 'no-store' });
     // rooms = rooms with someone connected; held = empty rooms only kept for a dropped player's 15 s reconnect seat
     const live = [...rooms.values()].filter((r) => r.humans > 0).length;
     return res.end(JSON.stringify({ ok: true, rooms: live, held: rooms.size - live, players: [...rooms.values()].reduce((a, r) => a + r.humans, 0), bots: [...rooms.values()].reduce((a, r) => a + r.bots, 0), queue: queue.length, accounts: accounts.store?.kind ?? 'starting' }));
