@@ -64,10 +64,17 @@ export const KART_TUNING = {
   /** launch bonus on top of the base accel curve; fades to 0 at terminal speed so top speed is unchanged */
   launch: 0.8,
   steerRampSpeed: 5, // m/s at which steering reaches full authority (was 7)
-  steerHighCut: 0.4, // steering authority removed at max speed (was 0.35)
-  steerResponse: 14, // yaw-rate response (1/s) when gripping (was 10)
+  steerHighCut: 0.42, // steering authority removed at max speed (was 0.4, 0.35 originally)
+  steerResponse: 13, // yaw-rate response (1/s) when gripping (was 14 before the handling pass, 10 originally)
+  steerRelease: 20, // yaw-rate response (1/s) while unwinding toward a smaller target: turns stop crisply
+  turnScale: 0.9, // global yaw-authority trim on every body's turn rate (karts got 12 % slower, turning didn't)
+  steerRampIn: 9, // steering input ramp toward a bigger lock (1/s: full lock in ~110 ms)
+  steerRampOut: 18, // steering input return toward centre / reversal (1/s)
   counterSteer: 1.6, // yaw-rate per rad of slip that swings the nose back toward the travel direction
-  driftKick: 0.6, // rad/s yaw kick into the turn on drift entry
+  driftKick: 0.45, // rad/s yaw kick into the turn on drift entry (was 0.6)
+  driftTurn: 1.12, // drift yaw-rate multiplier (was 1.25)
+  driftSteerBase: 0.8, // drift steering = driftDir * (base + range * steer*driftDir) (was 0.85 / 0.55)
+  driftSteerRange: 0.45,
   chargeBase: 0.7,
   chargeInto: 0.5,
   tiers: [0.7, 1.45, 2.2] as const, // drift charge for blue / orange / purple
@@ -95,6 +102,29 @@ const NO_CONTROLS: Controls = { throttle: 0, steer: 0, drift: false, fire: false
 const _f = new THREE.Vector2();
 const _r = new THREE.Vector2();
 const _nf = new THREE.Vector2();
+const _cn: number[] = [];
+/** Wall-contact response tuning (see FEEL-TUNING.md "Walls"). */
+export const WALL = {
+  friction: 0.15, // tangential speed lost per unit sin(impact angle)
+  restitution: 0.3, // bounce on square hits (scaled in from 30 to 54 deg)
+  bounceMin: 3, // m/s into the wall before any bounce
+  alignRate: 4.5, // rad/s the nose is turned along the wall when it points into it (scaled by speed)
+  alignMaxDeg: 80, // no align nudge for hits squarer than this (you hit it head-on: back off or steer)
+  assistTime: 0.35, // s after a wall contact with a minimum steering authority (pivot off the wall)
+  assistSteer: 0.6,
+  pinTime: 0.4, // s throttling into a wall at < pinSpeed before the kart frees itself
+  pinSpeed: 2.5,
+  pinPush: 1.5, // m/s shove off the wall when the escape starts
+  pinTurn: 2.6, // rad/s nose swing toward the wall tangent while escaping
+};
+function addN(cn: number[], nx: number, nz: number) {
+  for (let i = 0; i < cn.length; i += 2) if (cn[i] * nx + cn[i + 1] * nz > 0.995) return;
+  if (cn.length < 8) cn.push(nx, nz);
+}
+function solidAt(boxes: Box[], x: number, z: number, skip: Box) {
+  for (const b of boxes) if (b !== skip && x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) return true;
+  return false;
+}
 
 /** Mesh building lives in kartModel.ts (premium procedural karts). */
 export { buildKartMesh } from './kartModel';
@@ -126,6 +156,17 @@ export class Kart {
   scrape = 0;
   scrapeX = 0;
   scrapeZ = 0;
+  /** last wall contact normal this step (0,0 = none) and the post-contact steering-assist timer */
+  wallNX = 0;
+  wallNZ = 0;
+  wallT = 0;
+  /** nose-in pin timer: throttling into a wall at ~0 speed; past WALL.pinTime the kart frees itself */
+  private pinT = 0;
+  private pinGap = 0;
+  private wallLX = 0;
+  private wallLZ = 0;
+  /** smoothed steering input (keyboard ramps in over ~120 ms, returns to centre faster) */
+  steerIn = 0;
   // visual-only state
   private visT = Math.random() * 10;
   visYaw = 0;
@@ -199,6 +240,7 @@ export class Kart {
     this.drifting = false;
     this.driftCharge = 0;
     this.driftTier = 0;
+    this.steerIn = this.wallT = this.wallNX = this.wallNZ = this.pinT = this.pinGap = 0;
     this.hopY = this.hopV = this.squash = this.squashV = this.visYaw = 0;
     this.wobR.x = this.wobR.v = this.wobP.x = this.wobP.v = this.wobY.x = this.wobY.v = 0;
     this.invulnTime = 2;
@@ -283,18 +325,34 @@ export class Kart {
     const grip = this.drifting ? s.grip * 0.22 : s.grip;
     lat *= Math.exp(-grip * dt);
 
+    // steering input smoothing: a digital key ramps to full lock over ~120 ms, lets go / reverses faster
+    {
+      const tgt = THREE.MathUtils.clamp(c.steer, -1, 1);
+      const growing = Math.abs(tgt) > Math.abs(this.steerIn) && tgt * this.steerIn >= 0;
+      const rate = growing ? T.steerRampIn : T.steerRampOut;
+      const d = tgt - this.steerIn;
+      this.steerIn += Math.sign(d) * Math.min(Math.abs(d), rate * dt);
+    }
+    this.wallT = Math.max(0, this.wallT - dt);
     // steering: speed-sensitive (fast ramp-in at low speed, calmer at the top end)
     const af = Math.abs(fwd);
-    const speedFactor = Math.min(1, af / T.steerRampSpeed) * (1 - Math.min(T.steerHighCut, (af / (s.maxSpeed * SPEED_SCALE)) * T.steerHighCut));
-    let steer = c.steer;
-    if (this.drifting) steer = this.driftDir * (0.85 + 0.55 * c.steer * this.driftDir);
-    let targetRate = -steer * s.turn * speedFactor * Math.sign(fwd || 1) * (this.drifting ? 1.25 : 1);
+    let speedFactor = Math.min(1, af / T.steerRampSpeed) * (1 - Math.min(T.steerHighCut, (af / (s.maxSpeed * SPEED_SCALE)) * T.steerHighCut));
+    // just touched a wall: enough authority to pivot the nose AWAY from it even when the hit killed the speed
+    if (this.wallT > 0 && !this.drifting && this.steerIn !== 0) {
+      // -steer raises yaw (going forward); raising yaw turns the heading toward r = (cos, -sin)
+      const away = -this.steerIn * Math.sign(fwd || 1) * (Math.cos(this.yaw) * this.wallLX - Math.sin(this.yaw) * this.wallLZ);
+      if (away > 0) speedFactor = Math.max(speedFactor, WALL.assistSteer);
+    }
+    let steer = this.steerIn;
+    if (this.drifting) steer = this.driftDir * (T.driftSteerBase + T.driftSteerRange * this.steerIn * this.driftDir);
+    let targetRate = -steer * s.turn * T.turnScale * speedFactor * Math.sign(fwd || 1) * (this.drifting ? T.driftTurn : 1);
     // counter-steer assist: when sliding (drift exit, knockback) rotate the nose toward the travel direction
     if (!this.drifting && fwd > 4 && this.spinTime <= 0) {
       const slip = Math.atan2(lat, fwd);
       targetRate -= slip * T.counterSteer;
     }
-    this.yawRate += (targetRate - this.yawRate) * Math.min(1, dt * (this.drifting ? 10 : T.steerResponse));
+    const unwinding = Math.abs(targetRate) < Math.abs(this.yawRate) || targetRate * this.yawRate < 0;
+    this.yawRate += (targetRate - this.yawRate) * Math.min(1, dt * (this.drifting ? 10 : unwinding ? T.steerRelease : T.steerResponse));
     this.yaw += this.yawRate * dt;
 
     const nf = this.forwardInto(_nf);
@@ -310,6 +368,8 @@ export class Kart {
     this.pos.z += this.vel.y * dt;
 
     this.collide(boxes, half);
+    if (this.wallNX || this.wallNZ) this.alignToWall(dt);
+    this.wallEscape(dt, c);
     // NaN guard: a bad dt / impulse must never poison the kart forever (it would vanish and break bots/camera)
     if (!Number.isFinite(this.pos.x + this.pos.z + this.vel.x + this.vel.y + this.yaw + this.yawRate)) {
       if (!Number.isFinite(this.pos.x + this.pos.z)) this.pos.set(0, 0, 0);
@@ -365,62 +425,157 @@ export class Kart {
     this.squashV -= 1.6 * s;
   }
 
+  /** After a wall contact: turn the nose along the wall instead of grinding into it (not for square hits). */
+  private alignToWall(dt: number) {
+    const nx = this.wallNX, nz = this.wallNZ;
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const fwd = this.vel.x * fx + this.vel.y * fz;
+    if (Math.abs(fwd) < 1 || this.spinTime > 0) return;
+    const dirS = Math.sign(fwd); // reversing into a wall aligns the tail instead
+    const hn = dirS * (fx * nx + fz * nz); // < 0: travel heading points into the wall
+    if (hn >= 0) return;
+    const beta = Math.asin(Math.min(1, -hn));
+    if (beta > (WALL.alignMaxDeg * Math.PI) / 180) return;
+    // d(h.n)/dyaw = dirS * (r.n), r = (fz, -fx): turn the way that raises h.n
+    const rn = dirS * (fz * nx - fx * nz);
+    const dir = rn >= 0 ? 1 : -1;
+    const step = Math.min(beta, WALL.alignRate * Math.min(1, Math.abs(fwd) / 8) * dt);
+    this.yaw += dir * step;
+    if (this.yawRate * dir < 0) this.yawRate *= Math.exp(-25 * dt);
+  }
+
+  /**
+   * Never stay pinned: throttling into a wall with ~no speed for WALL.pinTime -> small push off the wall and the
+   * nose swings toward the wall tangent (the side the driver steers, else the nearer one) until it can drive away.
+   */
+  private wallEscape(dt: number, c: Controls) {
+    const W = WALL;
+    const touching = this.wallNX !== 0 || this.wallNZ !== 0;
+    if (touching) this.pinGap = 0;
+    else if ((this.pinGap += dt) > 0.15) { this.pinT = 0; return; }
+    if (c.throttle === 0 || this.spinTime > 0 || this.speed > W.pinSpeed) { this.pinT = 0; return; }
+    const nx = this.wallLX, nz = this.wallLZ;
+    if (!nx && !nz) return;
+    const dirS = c.throttle > 0 ? 1 : -1; // the way the driver is trying to go
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const hn = dirS * (fx * nx + fz * nz);
+    if (hn > -0.2) { this.pinT = 0; return; } // not pushing into it
+    const was = this.pinT;
+    this.pinT += dt;
+    if (this.pinT < W.pinTime) return;
+    if (was < W.pinTime) {
+      // one small shove off the wall so the next frames are not in contact
+      this.vel.x += nx * W.pinPush;
+      this.vel.y += nz * W.pinPush;
+    }
+    // turn toward the tangent: the driver's steer side if any, else the side the nose already leans to
+    const rn = dirS * (fz * nx - fx * nz); // + : raising yaw turns the travel heading away from the wall
+    let dir = rn >= 0 ? 1 : -1;
+    if (Math.abs(rn) < 0.35 && Math.abs(this.steerIn) > 0.2) dir = -Math.sign(this.steerIn) * dirS; // ~head-on: go the way the driver steers
+    this.yaw += dir * W.pinTurn * dt;
+    this.yawRate = 0;
+  }
+
   /** Wall / bump squash (speed into the wall, m/s). */
   bumpSquash(v: number) {
     this.squashV -= Math.min(2.2, v * 0.12);
   }
 
+  /**
+   * Wall response (see FEEL-TUNING.md "Walls"): circle-vs-AABB with a few resolve passes (corners settle instead
+   * of ping-ponging), seam-aware normals (box edges hidden by a neighbouring box never snag), then ONE velocity
+   * response per contact normal: the normal component is removed, the tangential speed keeps most of its value
+   * (friction scales with how hard the hit was, so glancing hits and grinding barely slow you), and only real
+   * head-on hits bounce a little. Returns nothing; leaves the contact in wallN* for the yaw nudge.
+   */
   private collide(boxes: Box[], half: number) {
     const R = KART_RADIUS;
     const lim = half - R;
-    if (this.pos.x > lim) { this.pos.x = lim; this.bounce(-1, 0); }
-    if (this.pos.x < -lim) { this.pos.x = -lim; this.bounce(1, 0); }
-    if (this.pos.z > lim) { this.pos.z = lim; this.bounce(0, -1); }
-    if (this.pos.z < -lim) { this.pos.z = -lim; this.bounce(0, 1); }
-    for (const b of boxes) {
-      const cx = THREE.MathUtils.clamp(this.pos.x, b.minX, b.maxX);
-      const cz = THREE.MathUtils.clamp(this.pos.z, b.minZ, b.maxZ);
-      let dx = this.pos.x - cx;
-      let dz = this.pos.z - cz;
-      const d2 = dx * dx + dz * dz;
-      if (d2 >= R * R) continue;
-      if (d2 < 1e-6) {
-        // center inside box: push out along shortest axis
-        const pen = [this.pos.x - b.minX, b.maxX - this.pos.x, this.pos.z - b.minZ, b.maxZ - this.pos.z];
-        const i = pen.indexOf(Math.min(...pen));
-        dx = i === 0 ? -1 : i === 1 ? 1 : 0;
-        dz = i === 2 ? -1 : i === 3 ? 1 : 0;
-        this.pos.x = i === 0 ? b.minX - R : i === 1 ? b.maxX + R : this.pos.x;
-        this.pos.z = i === 2 ? b.minZ - R : i === 3 ? b.maxZ + R : this.pos.z;
-        this.bounce(dx, dz);
-        continue;
+    const cn = _cn;
+    cn.length = 0;
+    for (let pass = 0; pass < 3; pass++) {
+      let moved = false;
+      if (this.pos.x > lim) { this.pos.x = lim; addN(cn, -1, 0); moved = true; }
+      if (this.pos.x < -lim) { this.pos.x = -lim; addN(cn, 1, 0); moved = true; }
+      if (this.pos.z > lim) { this.pos.z = lim; addN(cn, 0, -1); moved = true; }
+      if (this.pos.z < -lim) { this.pos.z = -lim; addN(cn, 0, 1); moved = true; }
+      for (const b of boxes) {
+        // cheap reject
+        if (this.pos.x < b.minX - R || this.pos.x > b.maxX + R || this.pos.z < b.minZ - R || this.pos.z > b.maxZ + R) continue;
+        const cx = THREE.MathUtils.clamp(this.pos.x, b.minX, b.maxX);
+        const cz = THREE.MathUtils.clamp(this.pos.z, b.minZ, b.maxZ);
+        let dx = this.pos.x - cx;
+        let dz = this.pos.z - cz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= R * R) continue;
+        moved = true;
+        if (d2 < 1e-6) {
+          // center inside box: push out along shortest axis
+          const p0 = this.pos.x - b.minX, p1 = b.maxX - this.pos.x, p2 = this.pos.z - b.minZ, p3 = b.maxZ - this.pos.z;
+          const m = Math.min(p0, p1, p2, p3);
+          if (m === p0) { this.pos.x = b.minX - R; addN(cn, -1, 0); }
+          else if (m === p1) { this.pos.x = b.maxX + R; addN(cn, 1, 0); }
+          else if (m === p2) { this.pos.z = b.minZ - R; addN(cn, 0, -1); }
+          else { this.pos.z = b.maxZ + R; addN(cn, 0, 1); }
+          continue;
+        }
+        if (dx !== 0 && dz !== 0) {
+          // touching a box corner: if a neighbouring collider continues one of the faces past this corner, the
+          // corner is a seam, not a real edge -> use that face's normal so the kart slides over it
+          const sx = Math.sign(dx), sz = Math.sign(dz);
+          if (solidAt(boxes, cx + sx * 0.05, cz - sz * 0.05, b)) dx = 0;
+          else if (solidAt(boxes, cx - sx * 0.05, cz + sz * 0.05, b)) dz = 0;
+          if (dx === 0) { this.pos.z = cz + sz * R; addN(cn, 0, sz); continue; }
+          if (dz === 0) { this.pos.x = cx + sx * R; addN(cn, sx, 0); continue; }
+        }
+        const d = Math.sqrt(d2);
+        const nx = dx / d;
+        const nz = dz / d;
+        this.pos.x = cx + nx * R;
+        this.pos.z = cz + nz * R;
+        addN(cn, nx, nz);
       }
-      const d = Math.sqrt(d2);
-      const nx = dx / d;
-      const nz = dz / d;
-      this.pos.x = cx + nx * R;
-      this.pos.z = cz + nz * R;
-      this.bounce(nx, nz);
+      if (!moved) break;
     }
-  }
-
-  private bounce(nx: number, nz: number) {
-    const vn = this.vel.x * nx + this.vel.y * nz;
-    // scrape: speed along the wall while touching it (sparks + grind sound, scaled by this)
-    const tx = this.vel.x - vn * nx;
-    const tz = this.vel.y - vn * nz;
-    const ts = Math.sqrt(tx * tx + tz * tz);
-    if (ts > this.scrape) {
-      this.scrape = ts;
-      this.scrapeX = this.pos.x - nx * KART_RADIUS;
-      this.scrapeZ = this.pos.z - nz * KART_RADIUS;
+    this.wallNX = this.wallNZ = 0;
+    if (!cn.length) return;
+    const W = WALL;
+    const sp0 = this.speed;
+    let ax = 0, az = 0;
+    for (let i = 0; i < cn.length; i += 2) {
+      const nx = cn[i], nz = cn[i + 1];
+      ax += nx;
+      az += nz;
+      const vn = this.vel.x * nx + this.vel.y * nz;
+      // scrape: speed along the wall while touching it (sparks + grind sound, scaled by this)
+      const tx = this.vel.x - vn * nx;
+      const tz = this.vel.y - vn * nz;
+      const ts = Math.sqrt(tx * tx + tz * tz);
+      if (ts > this.scrape) {
+        this.scrape = ts;
+        this.scrapeX = this.pos.x - nx * R;
+        this.scrapeZ = this.pos.z - nz * R;
+      }
+      if (vn >= 0) continue;
+      const impact = -vn;
+      // friction on the tangential part scales with how square the hit was (sin of the impact angle):
+      // a 10 deg graze keeps ~97 %, 25 deg ~94 %, a square hit has no tangential speed left anyway
+      const sinA = Math.min(1, impact / Math.max(1e-3, sp0));
+      const keep = 1 - W.friction * sinA;
+      // small restitution only for real, fairly square hits (glancing ones must not chatter off the wall)
+      const e = impact > W.bounceMin ? W.restitution * THREE.MathUtils.clamp((sinA - 0.5) / 0.4, 0, 1) : 0;
+      this.vel.x = tx * keep + nx * impact * e;
+      this.vel.y = tz * keep + nz * impact * e;
+      this.lastHit = Math.max(this.lastHit, impact);
+      if (impact > 3) this.bumpSquash(impact);
     }
-    if (vn < 0) {
-      this.vel.x -= 1.35 * vn * nx;
-      this.vel.y -= 1.35 * vn * nz;
-      this.vel.multiplyScalar(0.8);
-      this.lastHit = Math.max(this.lastHit, -vn);
-      if (-vn > 3) this.bumpSquash(-vn);
+    const al = Math.hypot(ax, az);
+    if (al > 1e-6) {
+      this.wallNX = ax / al;
+      this.wallNZ = az / al;
+      this.wallT = W.assistTime;
+      this.wallLX = this.wallNX;
+      this.wallLZ = this.wallNZ;
     }
   }
 
