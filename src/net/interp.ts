@@ -67,6 +67,7 @@ const wrap = (a: number) => {
   return a;
 };
 const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 /** respawn / teleport distance: never interpolated across */
 export const SNAP_DIST = 15;
 
@@ -100,6 +101,11 @@ export class SnapshotInterpolator {
       this.tracks.set(id, tr);
     }
     const b = tr.b;
+    if (!s || !fin(s.x) || !fin(s.z)) return;
+    // tolerate older / partial senders: every numeric field the renderer reads must be finite
+    if (!fin(s.y) || !fin(s.yaw) || !fin(s.vx) || !fin(s.vz) || !fin(s.st) || !fin(s.hp)) {
+      s = { ...s, y: fin(s.y) ? s.y : 0, yaw: fin(s.yaw) ? s.yaw : 0, vx: fin(s.vx) ? s.vx : 0, vz: fin(s.vz) ? s.vz : 0, st: fin(s.st) ? s.st : 0, hp: fin(s.hp) ? s.hp : 100 };
+    }
     const ts = typeof s.ts === 'number' && Number.isFinite(s.ts) && Math.abs(s.ts - recvT) < 5000 ? s.ts : NaN;
     const stamped = Number.isFinite(ts);
     const raw = stamped ? ts : recvT;

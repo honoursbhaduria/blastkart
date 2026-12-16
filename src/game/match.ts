@@ -1015,6 +1015,7 @@ export class Match {
         const mb = b.spec.mass;
         const aRemote = this.remotes.has(a.id) && a !== this.player;
         const bRemote = this.remotes.has(b.id) && b !== this.player;
+        if (aRemote && bRemote) continue; // both authoritative elsewhere: never nudge interpolated karts
         const wa = aRemote ? 0 : bRemote ? 1 : mb / (ma + mb);
         const wb = 1 - wa;
         a.pos.x -= nx * pen * wa;
