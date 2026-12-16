@@ -1,6 +1,7 @@
 import type { ItemId } from '../game/items';
 import * as THREE from 'three';
 import type { Kart, KartLook } from '../game/kart';
+import { SnapshotInterpolator, type InterpOut } from './interp';
 import {
   PROTOCOL_VERSION,
   STATE_HZ,
@@ -52,7 +53,7 @@ warmServer();
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
-export function kartToState(k: Kart): NetState {
+export function kartToState(k: Kart, ts?: number): NetState {
   let f = 0;
   if (k.drifting) f |= F_DRIFT;
   if (k.shieldTime > 0) f |= F_SHIELD;
@@ -72,6 +73,7 @@ export function kartToState(k: Kart): NetState {
     st: r2(k.steerVis / 0.45),
     f,
     item: k.item,
+    ...(ts !== undefined && Number.isFinite(ts) ? { ts: Math.round(ts) } : null),
   };
 }
 
@@ -228,8 +230,10 @@ export class NetClient {
     const t = performance.now();
     if (!force && t - this.lastStateSent < 1000 / STATE_HZ - 2) return;
     this.lastStateSent = t;
-    if (bots?.length) this.raw({ t: 'state', s: kartToState(k), b: bots.map((b) => ({ id: b.id, s: kartToState(b) })) });
-    else this.raw({ t: 'state', s: kartToState(k) });
+    // sample time on the server clock (once the clock is synced): receivers time interpolation with it
+    const ts = this.offsetSamples >= 3 ? this.serverNow(t) : undefined;
+    if (bots?.length) this.raw({ t: 'state', s: kartToState(k, ts), b: bots.map((b) => ({ id: b.id, s: kartToState(b, ts) })) });
+    else this.raw({ t: 'state', s: kartToState(k, ts) });
   }
 
   /** `as`: room host speaking for one of its bots */
@@ -348,107 +352,105 @@ function saveSeatToken(code: string, token: string) {
   }
 }
 
-interface Sample {
-  t: number; // server time
-  s: NetState;
-}
-
-const lerpAngle = (a: number, b: number, t: number) => {
-  let d = (b - a) % (Math.PI * 2);
-  if (d > Math.PI) d -= Math.PI * 2;
-  if (d < -Math.PI) d += Math.PI * 2;
-  return a + d * t;
-};
-
 /**
- * Buffers snapshots for remote karts and renders them ~100 ms in the past with interpolation
- * (short extrapolation, max 250 ms, if packets are late).
+ * Drives remote karts from snapshots (timing / delay / dead-reckoning in ./interp.ts): writes the interpolated
+ * state into the kart and calls kart.applyVisuals().
  */
 export class RemoteKartSync {
-  delayMs = 100;
-  private buffers = new Map<number, Sample[]>();
+  readonly interp = new SnapshotInterpolator();
   private offUnsubs: Array<() => void> = [];
+  private out: InterpOut = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, st: 0, s: null as unknown as NetState, extrap: 0 };
+  /** kill events seen ahead of the (delayed) snapshots: kart id -> performance.now() deadline */
+  private dead = new Map<number, number>();
+  /** dev overlay (?netdebug): rendered vs reported speed per remote */
+  private dbg: { el: HTMLDivElement; rows: Map<number, { name: string; v: number; rep: number; ex: number }>; at: number } | null = null;
 
   constructor(private net: NetClient) {
     this.offUnsubs.push(
       net.on('snap', (m) => {
-        for (const k of m.k) {
-          if (k.id === net.id) continue;
-          this.push(k.id, k.t, k.s);
+        const sn = net.serverNow();
+        for (const k of m.k ?? []) {
+          if (!k || k.id === net.id || !k.s) continue;
+          this.interp.push(k.id, k.t, k.s, sn);
         }
       }),
-      net.on('leave', (m) => this.buffers.delete(m.id)),
+      net.on('leave', (m) => this.remove(m.id)),
     );
+    const env = (import.meta as unknown as { env?: { DEV?: boolean } }).env;
+    if (env?.DEV && typeof location !== 'undefined' && /[?&]netdebug\b/.test(location.search)) {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999;font:11px/1.35 monospace;color:#cfe;background:#000a;padding:6px 8px;pointer-events:none;white-space:pre';
+      document.body.appendChild(el);
+      this.dbg = { el, rows: new Map(), at: 0 };
+    }
+  }
+
+  /** render delay in ms (adaptive) */
+  get delayMs() {
+    return this.interp.delayMs;
   }
 
   push(id: number, t: number, s: NetState) {
-    let b = this.buffers.get(id);
-    if (!b) this.buffers.set(id, (b = []));
-    if (b.length && b[b.length - 1].t >= t) return; // duplicate (same state re-sent in next snapshot) / out of order
-    b.push({ t, s });
-    if (b.length > 40) b.splice(0, b.length - 40);
+    this.interp.push(id, t, s, this.net.serverNow());
   }
 
   has(id: number) {
-    return (this.buffers.get(id)?.length ?? 0) > 0;
+    return this.interp.has(id);
   }
 
   ids() {
-    return [...this.buffers.keys()];
+    return this.interp.ids();
   }
 
   remove(id: number) {
-    this.buffers.delete(id);
+    this.interp.remove(id);
+    this.dead.delete(id);
+  }
+
+  /**
+   * A kill event for `id` arrived: its snapshots (drawn ~one ping behind) still say alive for a moment. Treat it as
+   * down from now until the delayed snapshots agree (max 1.5 s), so the wreck plays once and is not cut short.
+   */
+  markDead(id: number) {
+    this.dead.set(id, performance.now() + 1500);
   }
 
   dispose() {
     for (const u of this.offUnsubs) u();
-    this.buffers.clear();
+    this.interp.clear();
+    this.dead.clear();
+    this.dbg?.el.remove();
+    this.dbg = null;
   }
 
   /** Writes interpolated state into `kart` (matched by kart.id) and calls kart.applyVisuals(). Returns false if no data yet. */
   apply(kart: Kart, now = performance.now()): boolean {
-    const b = this.buffers.get(kart.id);
-    if (!b || !b.length) return false;
-    const rt = this.net.serverNow(now) - this.delayMs;
-    // drop samples older than the one just before rt
-    while (b.length > 2 && b[1].t <= rt) b.shift();
-
+    const o = this.interp.sample(kart.id, this.net.serverNow(now), now, this.out);
+    if (!o) return false;
+    const s = o.s;
     const prevPosX = kart.pos.x;
     const prevPosZ = kart.pos.z;
-    let s: NetState;
-    const a = b[0];
-    const c = b[1];
-    if (c && rt >= a.t) {
-      const span = Math.max(1, c.t - a.t);
-      const u = Math.min(1, (rt - a.t) / span);
-      s = c.s;
-      kart.pos.set(THREE.MathUtils.lerp(a.s.x, c.s.x, u), THREE.MathUtils.lerp(a.s.y, c.s.y, u), THREE.MathUtils.lerp(a.s.z, c.s.z, u));
-      kart.yaw = lerpAngle(a.s.yaw, c.s.yaw, u);
-      kart.vel.set(THREE.MathUtils.lerp(a.s.vx, c.s.vx, u), THREE.MathUtils.lerp(a.s.vz, c.s.vz, u));
-      kart.steerVis = THREE.MathUtils.lerp(a.s.st, c.s.st, u) * 0.45;
-      // a big jump (respawn) shouldn't be interpolated across
-      if (Math.hypot(c.s.x - a.s.x, c.s.z - a.s.z) > 15) kart.pos.set(c.s.x, c.s.y, c.s.z);
-    } else {
-      // only one sample, or rt before first sample, or past the newest: hold / extrapolate
-      const last = rt < a.t ? a : b[b.length - 1];
-      s = last.s;
-      const ex = Math.min(0.25, Math.max(0, (rt - last.t) / 1000));
-      kart.pos.set(s.x + s.vx * ex, s.y, s.z + s.vz * ex);
-      kart.yaw = s.yaw;
-      kart.vel.set(s.vx, s.vz);
-      kart.steerVis = s.st * 0.45;
-    }
+    kart.pos.set(o.x, o.y, o.z);
+    kart.yaw = o.yaw;
+    kart.vel.set(o.vx, o.vz);
+    kart.steerVis = o.st * 0.45;
 
-    kart.hp = s.hp;
-    if (kart.alive && !s.alive) kart.respawnTimer = 3;
-    kart.alive = s.alive;
-    kart.item = s.item;
-    kart.drifting = (s.f & F_DRIFT) !== 0;
-    kart.shieldTime = s.f & F_SHIELD ? Math.max(kart.shieldTime, 0.5) : 0;
-    kart.boostTime = s.f & F_BOOST ? Math.max(kart.boostTime, 0.2) : 0;
-    kart.spinTime = s.f & F_SPIN ? Math.max(kart.spinTime, 0.2) : 0;
-    kart.invulnTime = s.f & F_INVULN ? Math.max(kart.invulnTime, 0.2) : 0;
+    let alive = s.alive;
+    const until = this.dead.get(kart.id);
+    if (until !== undefined) {
+      if (!alive || now > until) this.dead.delete(kart.id);
+      else alive = false; // kill event ahead of the snapshots
+    }
+    kart.hp = alive ? s.hp : 0;
+    if (kart.alive && !alive) kart.respawnTimer = 3;
+    kart.alive = alive;
+    kart.item = s.item ?? null;
+    const f = s.f | 0;
+    kart.drifting = (f & F_DRIFT) !== 0;
+    kart.shieldTime = f & F_SHIELD ? Math.max(kart.shieldTime, 0.5) : 0;
+    kart.boostTime = f & F_BOOST ? Math.max(kart.boostTime, 0.2) : 0;
+    kart.spinTime = f & F_SPIN ? Math.max(kart.spinTime, 0.2) : 0;
+    kart.invulnTime = f & F_INVULN ? Math.max(kart.invulnTime, 0.2) : 0;
 
     // derived visuals (approximate the local sim's body motion)
     const dt = 1 / 60;
@@ -461,6 +463,27 @@ export class RemoteKartSync {
     kart.roll += (rollT - kart.roll) * Math.min(1, dt * 6);
     kart.mesh.root.visible = kart.alive;
     kart.applyVisuals();
+    if (this.dbg) this.debugRow(kart, prevPosX, prevPosZ, now, o.extrap);
     return true;
+  }
+
+  private debugRow(kart: Kart, px: number, pz: number, now: number, extrap: number) {
+    const d = this.dbg!;
+    let r = d.rows.get(kart.id);
+    if (!r) d.rows.set(kart.id, (r = { name: kart.name, v: 0, rep: 0, ex: 0 }));
+    const lastT = (r as { t?: number }).t;
+    (r as { t?: number }).t = now;
+    if (lastT !== undefined && now > lastT) {
+      const v = Math.hypot(kart.pos.x - px, kart.pos.z - pz) / ((now - lastT) / 1000);
+      if (v < 200) r.v += (v - r.v) * 0.1;
+    }
+    r.rep += (Math.hypot(kart.vel.x, kart.vel.y) - r.rep) * 0.1;
+    r.ex = Math.max(extrap, r.ex * 0.95);
+    if (now - d.at < 200) return;
+    d.at = now;
+    const i = this.interp;
+    let txt = `ping ${Math.round(this.net.ping)}  delay ${Math.round(i.delayMs)} (age ${Math.round(i.ageMean)}±${Math.round(i.ageDev)})\n`;
+    for (const row of d.rows.values()) txt += `${row.name.slice(0, 10).padEnd(10)} drawn ${row.v.toFixed(1).padStart(5)}  sent ${row.rep.toFixed(1).padStart(5)} m/s  ex ${Math.round(row.ex)}ms\n`;
+    d.el.textContent = txt;
   }
 }

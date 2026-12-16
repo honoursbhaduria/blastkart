@@ -281,6 +281,18 @@ export class WreckSystem {
     }
   }
 
+  /**
+   * Belt and braces for a kart that is alive again: upright root, every wheel shown, mesh visible. Safe to call any
+   * time on a kart that is not wrecked (it only touches what a wreck changes).
+   */
+  restoreMesh(k: Kart) {
+    if (this.wrecks.get(k)?.on) return;
+    const r = k.mesh.root;
+    r.rotation.set(0, k.yaw, 0);
+    for (const wh of k.mesh.wheels as THREE.Object3D[]) wh.visible = true;
+    r.visible = k.alive;
+  }
+
   /** Hand the kart mesh back (alive again, or burn finished). */
   release(k: Kart) {
     const w = this.wrecks.get(k);

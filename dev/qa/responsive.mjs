@@ -172,7 +172,9 @@ async function main() {
         for (let i = 0; i < 3 && (await page.evaluate(() => [...document.querySelectorAll('.ld-panel:not([hidden]):not(.out), .ss, .cx-pop')].some((e) => e.getBoundingClientRect().width > 0))); i++) { await page.keyboard.press('Escape'); await sleep(450); }
         if (S.open) { await tap(S.open, S.root); await page.waitForSelector(S.root.split(',')[0].trim() + ', ' + S.root, { state: 'visible', timeout: 8000 }).catch(() => {}); await sleep(sc === 'garage' ? 2200 : 1300); }
         await settle();
-        const r = await page.evaluate(measure, S.landing ? LANDING_CHECK : { root: S.root });
+        let r = await page.evaluate(measure, S.landing ? LANDING_CHECK : { root: S.root });
+        // slow software-GL frames: a panel can still be mid-slide; judge the settled layout (re-measure once)
+        if (r.issues.length) { await sleep(1500); await settle(); r = await page.evaluate(measure, S.landing ? LANDING_CHECK : { root: S.root }); }
         rec(sc, w, h, r);
         await shot(sc, w, h);
       } catch (e) { rec(sc, w, h, { issues: ['error: ' + e.message.split('\n')[0]] }); }

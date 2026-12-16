@@ -639,7 +639,8 @@ export class Kart {
     const m = this.mesh;
     m.root.position.copy(this.pos);
     m.root.position.y += this.hopY;
-    m.root.rotation.y = this.yaw + this.visYaw + this.wobY.x * 0.3;
+    // full set, not just .y: a wreck tumble (src/game/wreck.ts) must never leave pitch / roll on a live kart
+    m.root.rotation.set(0, this.yaw + this.visYaw + this.wobY.x * 0.3, 0);
     m.body.rotation.set(this.pitch + this.wobP.x * 0.4, 0, -this.roll + this.wobR.x * 0.5);
     m.body.position.y = 0.02 + Math.sin(this.visT * 50) * 0.004 * Math.min(1, this.speed / 5);
     const sq = THREE.MathUtils.clamp(this.squash, -0.16, 0.16);

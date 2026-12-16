@@ -623,6 +623,8 @@ function sanitizeState(s) {
     st: isNum(s.st) ? r2(clamp(s.st, -1, 1)) : 0,
     f: Number.isInteger(s.f) ? s.f & 0xff : 0,
     item: ITEMS.has(s.item) ? s.item : null,
+    // sender's server-clock sample time (interpolation timing); dropped unless sane
+    ts: isNum(s.ts) && Math.abs(s.ts - now()) < 10000 ? Math.round(s.ts) : undefined,
   };
 }
 

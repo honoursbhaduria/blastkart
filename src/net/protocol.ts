@@ -46,6 +46,11 @@ export interface NetState {
   /** F_* bit flags */
   f: number;
   item: ItemId | null;
+  /**
+   * Optional (additive): the sender's estimate of SERVER-clock ms when this state was sampled. Receivers time the
+   * interpolation with it (jitter-free); absent from older clients / stripped by older servers, the receipt time is used.
+   */
+  ts?: number;
 }
 
 export interface PlayerInfo {

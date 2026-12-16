@@ -652,6 +652,10 @@ export class Match {
             this.koMedal(k, e.weapon);
           }
           this.fx.explosion(k.pos.clone(), 1.2);
+          // the delayed snapshots still say alive for ~a ping: hold it down so the wreck plays once, in full
+          this.o.online?.sync.markDead(k.id);
+          k.alive = false;
+          k.hp = 0;
           this.wreckKart(k, killer);
         }
       }),
@@ -785,7 +789,12 @@ export class Match {
     // online remotes are driven by interpolation
     if (this.o.online) {
       const now = performance.now();
-      for (const k of this.remotes.values()) this.o.online.sync.apply(k, now);
+      for (const k of this.remotes.values()) {
+        const was = k.alive;
+        this.o.online.sync.apply(k, now);
+        // remote respawn (snapshot alive false -> true): hand the mesh back from any wreck, then the drop-in
+        if (!was && k.alive) this.remoteRespawned(k);
+      }
       this.o.online.net.sendState(P, false, this.brains.length ? this.brains.map((b) => b.kart) : undefined);
     }
     this.collideKarts();
@@ -1028,6 +1037,14 @@ export class Match {
 
   /** Point the screen-edge damage arc toward a world position. */
   // ---------------------------------------------------------------- knock-outs
+  /** A remote kart came back (snapshots): restore its mesh fully and play the drop-in like a local respawn. */
+  private remoteRespawned(k: Kart) {
+    this.wreck.release(k);
+    this.wreck.restoreMesh(k);
+    k.applyVisuals();
+    this.wreck.dropIn(k, false);
+  }
+
   /** Turn a knocked-out kart into a tumbling, burning wreck (heavy version for the player / up close). */
   private wreckKart(victim: Kart, killer: Kart | null) {
     let dx = 0;
