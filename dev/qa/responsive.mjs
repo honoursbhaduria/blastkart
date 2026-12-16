@@ -49,14 +49,22 @@ function measure(o) {
   if (se.scrollHeight > H + 1 || se.scrollWidth > W + 1 || scrollY || scrollX) issues.push(`page scroll ${se.scrollWidth}x${se.scrollHeight} at ${W}x${H}`);
   const roots = [...document.querySelectorAll(o.root)].filter(vis);
   if (!roots.length) return { issues: [`screen root ${o.root} not visible`], info: {} };
-  // every interactive control and text leaf: inside the viewport, or inside an internal scroller
-  const clipAnc = (e) => {
+  // every interactive control and text leaf: inside the viewport, or inside an internal scroller.
+  // Walk the ancestors: clip the rect by every overflow:hidden box (carousel pages / collapsed rows that end up fully
+  // clipped are hidden by design); the first overflow:auto/scroll box means "pages internally" -> judge the scroller.
+  const clipChain = (e, r) => {
+    let vr = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
     for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
       const cs = getComputedStyle(p);
-      if (/(auto|scroll)/.test(cs.overflowX + cs.overflowY)) return { el: p, scroll: true };
-      if (/hidden|clip/.test(cs.overflowX + cs.overflowY) && cs.position !== 'static') return { el: p, scroll: false };
+      const ov = cs.overflowX + ' ' + cs.overflowY;
+      if (/(auto|scroll)/.test(ov)) return { scroller: p };
+      if (/hidden|clip/.test(ov)) {
+        const ar = p.getBoundingClientRect();
+        vr = { left: Math.max(vr.left, ar.left), top: Math.max(vr.top, ar.top), right: Math.min(vr.right, ar.right), bottom: Math.min(vr.bottom, ar.bottom) };
+        if (vr.right - vr.left < 1 || vr.bottom - vr.top < 1) return { hidden: true };
+      }
     }
-    return null;
+    return { vr };
   };
   let n = 0;
   for (const root of roots) {
@@ -68,20 +76,15 @@ function measure(o) {
       if (e.closest('[aria-hidden="true"], .ld-evico, .ss-mico, .rnd-q, .bk-tags')) continue;
       const r = vis(e); if (!r) continue;
       n++;
-      const a = clipAnc(e);
-      if (a && a.scroll) {
-        const ar = a.el.getBoundingClientRect();
-        // the scroller itself must be on-screen
-        if (ar.bottom > H + 2 || ar.right > W + 2 || ar.top < -2 || ar.left < -2) issues.push(`scroller off-screen ${name(a.el)} [${ar.left|0},${ar.top|0},${ar.right|0},${ar.bottom|0}]`);
+      const c = clipChain(e, r);
+      if (c.hidden) continue;
+      if (c.scroller) {
+        const ar = c.scroller.getBoundingClientRect();
+        if (ar.bottom > H + 2 || ar.right > W + 2 || ar.top < -2 || ar.left < -2) issues.push(`scroller off-screen ${name(c.scroller)} [${ar.left|0},${ar.top|0},${ar.right|0},${ar.bottom|0}]`);
         continue;
       }
-      // clipped by an overflow:hidden card: ok when fully hidden (carousel pages), bad when cut in half
-      if (a && !a.scroll) {
-        const ar = a.el.getBoundingClientRect();
-        const cut = (r.left < ar.left - 2 && r.right > ar.left + 2) || (r.right > ar.right + 2 && r.left < ar.right - 2) || (r.top < ar.top - 2 && r.bottom > ar.top + 2) || (r.bottom > ar.bottom + 2 && r.top < ar.bottom - 2);
-        if (cut && o.strictCut) issues.push(`cut by card ${name(e)} in ${name(a.el)}`);
-      }
-      if (r.left < -2 || r.top < -2 || r.right > W + 2 || r.bottom > H + 2) issues.push(`off-screen ${name(e)} [${r.left|0},${r.top|0},${r.right|0},${r.bottom|0}] vp ${W}x${H}`);
+      const vr = c.vr;
+      if (vr.left < -2 || vr.top < -2 || vr.right > W + 2 || vr.bottom > H + 2) issues.push(`off-screen ${name(e)} [${vr.left|0},${vr.top|0},${vr.right|0},${vr.bottom|0}] vp ${W}x${H}`);
     }
   }
   // explicit block checks (landing)
@@ -146,7 +149,9 @@ async function main() {
   const tag = ENGINE + (MOBILE ? '-touch' : '');
   const shot = (screen, w, h) => page.screenshot({ path: `${SHOTS}/step75-${tag}-${screen}-${w}x${h}.png`, timeout: 20000 }).catch((e) => console.log('shot fail', e.message.split('\n')[0]));
   const landingUp = () => page.waitForFunction(() => { const e = document.querySelector('.ld [data-a="play"]'); return e && e.getBoundingClientRect().width > 0; }, null, { timeout: 20000 }).catch(() => {});
-  const tap = async (sel) => { const l = page.locator(sel).first(); if (MOBILE) await l.tap({ timeout: 5000 }); else await l.click({ timeout: 5000 }); };
+  // wait until entrance / exit CSS animations have finished (measuring mid-slide reports false clipping)
+  const settle = () => page.waitForFunction(() => !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getTiming?.().iterations !== Infinity), null, { timeout: 2500 }).catch(() => {});
+  const tap = async (sel) => { const l = page.locator(sel).first(); try { if (MOBILE) await l.tap({ timeout: 4000 }); else await l.click({ timeout: 4000 }); } catch { await page.keyboard.press('Escape'); await sleep(500); await l.click({ timeout: 4000, force: true }); } };
 
   outer: for (const [w, h] of SIZES) {
     await page.setViewportSize({ width: w, height: h });
@@ -155,7 +160,8 @@ async function main() {
       if (left() < 25000) { console.log('budget reached'); break outer; }
       const S = SCREEN[sc];
       try {
-        if (S.open) { await tap(S.open); await page.waitForSelector(S.root.split(',')[0].trim() + ', ' + S.root, { state: 'visible', timeout: 8000 }).catch(() => {}); await sleep(sc === 'garage' ? 2200 : 900); }
+        if (S.open) { await tap(S.open); await page.waitForSelector(S.root.split(',')[0].trim() + ', ' + S.root, { state: 'visible', timeout: 8000 }).catch(() => {}); await sleep(sc === 'garage' ? 2200 : 1300); }
+        await settle();
         const r = await page.evaluate(measure, S.landing ? LANDING_CHECK : { root: S.root });
         rec(sc, w, h, r);
         await shot(sc, w, h);
@@ -182,7 +188,8 @@ async function main() {
       if (left() < 15000) break;
       await page.setViewportSize({ width: w, height: h });
       await sleep(900);
-      const res = await page.evaluate(measure, { root: '.bk-hud', inside: ['.bk-timer', '.bk-board', '.bk-mini', '.bk-center', '.bk-speed', '.bk-touch > *'], overlap: [['.bk-board', '.bk-mini'], ['.bk-center', '.bk-speed'], ['.bk-touch .tc-btn', '.bk-speed'], ['.bk-touch .tc-btn', '.bk-touch .tc-btn'], ['.bk-touch .tc-reset', '.bk-touch .tc-btn']] });
+      await settle();
+      const res = await page.evaluate(measure, { root: '.bk-hud', inside: ['.bk-timer', '.bk-board', '.bk-mini', '.bk-center', '.bk-speed', '.bk-touch > *'], overlap: [['.bk-board', '.bk-mini'], ['.bk-center', '.bk-speed'], ['.bk-touch .tc-btn', '.bk-speed'], ['.bk-touch .tc-btn', '.bk-touch .tc-btn'], ['.bk-touch .tc-btn', '.bk-center'], ['.bk-touch .tc-btn', '.bk-board'], ['.bk-touch .tc-btn', '.bk-mini'], ['.bk-touch .tc-pause', '.bk-timer']] });
       const live = await page.evaluate(() => {
         const m = window.__game.match; const c = document.querySelector('#game canvas');
         const cr = c.getBoundingClientRect();
@@ -192,6 +199,32 @@ async function main() {
       if (!['playing', 'countdown'].includes(live.phase)) res.issues.push(`match phase after resize: ${live.phase}`);
       rec('hud', w, h, res, `(phase ${live.phase})`);
       await shot('hud', w, h);
+      if (MOBILE) {
+        // drive with the stick (synthetic touch pointer): the kart must move; FIRE wears the held weapon; both schemes
+        const drove = await page.evaluate(async () => {
+          const g = window.__game, m = g.match, z = document.querySelector('.bk-touch .tc-stickzone');
+          if (!m || !z) return { ok: false, why: 'no touch pad' };
+          g.give('rocket');
+          const r = z.getBoundingClientRect(), x = r.left + r.width * 0.3, y = r.top + r.height * 0.7;
+          const p0 = m.player.pos.clone();
+          const ev = (t, dx, dy) => z.dispatchEvent(new PointerEvent(t, { pointerId: 77, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, clientX: x + dx, clientY: y + dy }));
+          ev('pointerdown', 0, 0); ev('pointermove', 30, -60);
+          await new Promise((res) => setTimeout(res, 1600));
+          const moved = m.player.pos.distanceTo(p0);
+          ev('pointerup', 30, -60);
+          const fire = document.querySelector('.bk-touch .tc-fire');
+          return { ok: moved > 1, moved: +moved.toFixed(2), fireIcon: !fire.classList.contains('empty') };
+        });
+        rec('touch-drive', w, h, { issues: [...(drove.ok ? [] : [`stick did not drive: ${JSON.stringify(drove)}`]), ...(drove.fireIcon ? [] : ['FIRE button has no weapon icon'])], info: {} }, JSON.stringify(drove));
+        await sleep(300);
+        await shot('hud-joystick', w, h);
+        await page.evaluate(() => { const t = document.querySelector('.bk-touch'); t.dataset.scheme = 'arrows'; const m = window.__game.match; if (m) m.stuckHinted = true; });
+        await sleep(400);
+        const ra = await page.evaluate(measure, { root: '.bk-hud', inside: ['.bk-touch > *'], overlap: [['.bk-touch .tc-btn', '.bk-touch .tc-btn'], ['.bk-touch .tc-reset', '.bk-touch .tc-btn'], ['.bk-touch .tc-btn', '.bk-center'], ['.bk-touch .tc-btn', '.bk-board']] });
+        rec('hud-arrows', w, h, ra);
+        await shot('hud-arrows', w, h);
+        await page.evaluate(() => { document.querySelector('.bk-touch').dataset.scheme = 'joystick'; const m = window.__game.match; if (m) m.stuckHinted = false; });
+      }
       if (left() > 20000) {
         if (MOBILE) await tap('.bk-touch .tc-pause').catch(() => page.keyboard.press('Escape'));
         else await page.keyboard.press('Escape');

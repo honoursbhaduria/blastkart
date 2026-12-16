@@ -224,6 +224,28 @@ try {
     ps.forEach((p) => p.close());
   }
 
+  // ---------- private FFA code room keeps the host's arena + length ----------
+  {
+    const h = new P();
+    const w = await h.hello({ create: { mode: 'ffa', map: 'harbor', duration: 45 } }, 'FfaHost');
+    ok(w?.t === 'welcome' && w.match?.map === 'harbor', `ffa room: welcome carries the chosen map (${JSON.stringify(w?.match)})`);
+    ok(w?.match?.duration === 45 && w.match.timeLeft > 40 && w.match.timeLeft <= 45, 'ffa room: round length = chosen duration (clamped to VS_MIN 30..)');
+    const g = new P();
+    const wg = await g.hello({ room: h.code }, 'FfaGuest');
+    ok(wg?.match?.map === 'harbor', 'ffa room: a guest joining by code gets the same map');
+    const h2 = new P();
+    const w2 = await h2.hello({ create: { mode: 'ffa', map: 'harbor' }, room: h.code }, 'FfaHost');
+    ok(w2?.room === h.code, 'ffa room: rematch (create + code) rejoins the same room');
+    const r = new P();
+    const wr = await r.hello({ create: { mode: 'ffa', map: 'random', duration: 5 } }, 'RndHost');
+    ok(typeof wr?.match?.map === 'string' && wr.match.map !== 'random' && wr.match.duration === 30, `ffa room: 'random' resolved server-side, duration clamped (${JSON.stringify(wr?.match)})`);
+    const q = new P();
+    const wq = await q.hello({}, 'Quick');
+    ok(wq?.t === 'welcome' && wq.match.map === undefined, 'quick play: no map/duration fields (unchanged)');
+    [h, g, h2, r, q].forEach((p) => p.close());
+    await sleep(300);
+  }
+
   // ---------- host leaves mid-countdown ----------
   {
     const h = new P();

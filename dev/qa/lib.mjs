@@ -30,6 +30,9 @@ export async function launch() {
 export async function openPage(browser, opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: opts.w || 1366, height: opts.h || 768 }, reducedMotion: opts.reducedMotion || 'no-preference' });
   if (opts.init) await ctx.addInitScript(opts.init.fn, opts.init.arg);
+  // ?coins= is DEV-only; against a production build seed the wallet directly (profile JSON merges with defaults)
+  const cm = /coins=(\d+)/.exec(opts.query || ''), km = /cores=(\d+)/.exec(opts.query || '');
+  if (cm) await ctx.addInitScript(([c, k]) => { if (!localStorage.getItem('bka.profile.v1')) localStorage.setItem('bka.profile.v1', JSON.stringify({ coins: c, cores: k })); }, [Number(cm[1]), Number(km?.[1] || 0)]);
   const page = await ctx.newPage();
   page.setDefaultNavigationTimeout(150000);
   const errs = { page: [], console: [], failed: [], warn: [] };

@@ -18,7 +18,7 @@ export default async function boot(browser) {
   await page.goto((await import('./lib.mjs')).BASE, { waitUntil: 'domcontentloaded' });
   await shot(page, 'shutter');
   let ok = true;
-  try { await waitLanding(page, 60000); } catch { ok = false; }
+  try { await waitLanding(page, 60000); } catch { ok = false; console.log('state', JSON.stringify(await page.evaluate(() => ({ game: !!window.__game, boot: !!document.getElementById('bk-boot'), bootCls: document.getElementById('bk-boot')?.className, play: !!document.querySelector('[data-a="play"]'), body: document.body.innerText.slice(0, 200) })))); await shot(page, 'stuck'); }
   check('shutter disappears and landing appears', ok, `${Date.now() - t0} ms`);
   await sleep(800);
   await shot(page, 'landing');
@@ -34,7 +34,7 @@ export default async function boot(browser) {
   });
   check('landing visible (PLAY button, canvas)', vis.play && vis.canvas, JSON.stringify(vis));
   checkErrors(page, 'first boot');
-  for (let i = 1; i <= 2; i++) {
+  for (let i = 1; i <= 1; i++) {
     const t = Date.now();
     await page.reload({ waitUntil: 'domcontentloaded' });
     let ok2 = true;

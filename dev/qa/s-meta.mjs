@@ -81,7 +81,7 @@ export default async function meta(browser) {
   }
   check('found a purchasable shop item', bought);
   // not enough coins
-  await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('bka.profile.v1')); p.coins = 0; p.cores = 0; localStorage.setItem('bka.profile.v1', JSON.stringify(p)); });
+  await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('bka.profile.v1') || '{}'); p.coins = 0; p.cores = 0; localStorage.setItem('bka.profile.v1', JSON.stringify(p)); });
   await page.reload({ waitUntil: 'commit' }); await waitLanding(page); await sleep(800);
   await page.click('.ld-sidenav [data-tab="shop"]'); await sleep(1000);
   let poor = 'none';
@@ -106,7 +106,7 @@ export default async function meta(browser) {
   await page.ctx.close(); return;
   }
   // ---------------- daily drop
-  await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('bka.profile.v1')); p.coins = 50000; localStorage.setItem('bka.profile.v1', JSON.stringify(p)); });
+  await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('bka.profile.v1') || 'null'); if (!p) return; p.coins = 50000; localStorage.setItem('bka.profile.v1', JSON.stringify(p)); });
   await page.reload({ waitUntil: 'commit' }); await waitLanding(page); await sleep(800);
   const d0 = await P(page);
   await page.click('.ld [data-a="daily"]'); await sleep(1200);
@@ -132,7 +132,7 @@ export default async function meta(browser) {
   checkErrors(page, 'daily');
 
   // ---------------- challenges: force first one complete
-  await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('bka.profile.v1')); if (p.challenges?.[0]) p.challenges[0].progress = 9999; localStorage.setItem('bka.profile.v1', JSON.stringify(p)); });
+  await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('bka.profile.v1') || 'null'); if (p?.challenges?.[0]) p.challenges[0].progress = 9999; localStorage.setItem('bka.profile.v1', JSON.stringify(p)); });
   await page.reload({ waitUntil: 'commit' }); await waitLanding(page); await sleep(800);
   await page.click('.ld-sidenav [data-tab="progress"]'); await sleep(900);
   await shot(page, 'challenges');

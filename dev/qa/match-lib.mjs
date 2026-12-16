@@ -106,7 +106,9 @@ export async function finishMatch(page, outcome, tag) {
     m.end();
   }, outcome);
   const won = await page.evaluate(() => window.__game.match.localWin());
-  check(`${tag}: forced ${outcome} -> localWin()=${won}`, won === (outcome === 'win'));
+  const derived = await page.evaluate(() => window.__game.match.runner.mode.id === 'turf'); // turf score = painted floor share, not forceable
+  if (derived) outcome = won ? 'win' : 'lose';
+  else check(`${tag}: forced ${outcome} -> localWin()=${won}`, won === (outcome === 'win'));
   // watch for victory / banner, then results
   let sawVictory = false, sawBanner = false, shotTaken = false;
   const t0 = Date.now();

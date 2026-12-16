@@ -3,13 +3,16 @@ import { fullMatch } from './match-lib.mjs';
 
 // QA_SET=a|b|maps|mem
 const SETS = {
-  a: [['ffa', 'proving', 'win'], ['royale', 'stadium', 'win']],
-  b: [['hotbomb', 'foundry', 'lose'], ['coins', 'harbor', 'win']],
-  c: [['spotlight', 'desert', 'lose'], ['turf', 'proving', 'win']],
-  d: [['haul', 'stadium', 'lose'], ['team', 'foundry', 'win']],
-  e: [['flag', 'harbor', 'lose'], ['ffa', 'desert', 'win']],
-  f: [['team', 'desert', 'lose'], ['flag', 'proving', 'win']],
-  g: [['royale', 'harbor', 'lose'], ['hotbomb', 'stadium', 'win']],
+  a: [['royale', 'stadium', 'win']],
+  b: [['hotbomb', 'foundry', 'lose']],
+  c: [['turf', 'proving', 'win']],
+  d: [['haul', 'stadium', 'lose']],
+  e: [['team', 'foundry', 'win']],
+  f: [['flag', 'harbor', 'lose']],
+  g: [['ffa', 'desert', 'win']],
+  h: [['spotlight', 'junction', 'win']],
+  i: [['coins', 'sluice', 'lose']],
+  j: [['ffa', 'tidebreak', 'win']],
 };
 
 export default async function matches(browser) {

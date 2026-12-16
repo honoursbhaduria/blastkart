@@ -1,7 +1,9 @@
 import { openPage, check, shot, waitLanding, checkErrors, sleep, BASE } from './lib.mjs';
 
 export default async function resilience(browser) {
+  const set = process.env.QA_SET || 'a';
   // 1. corrupted localStorage
+  if (set === 'a') {
   const garbage = ['{', 'null', '[]', '"str"', '{"name":{"x":1},"body":"NaN","bots":1e9,"paint":42,"bodyLooks":"x","map":7,"mode":null,"number":-5}', 'undefined', '{"coins":"lots","owned":5,"challenges":"x","level":-1,"xp":null}'];
   for (const [i, g] of garbage.entries()) {
     const page = await openPage(browser, { w: 1280, h: 720, goto: false, init: { fn: (g) => { if (!sessionStorage.getItem('qa-done')) { sessionStorage.setItem('qa-done', '1'); for (const k of ['bka.settings.v1', 'bka.profile.v1', 'bka.lobbyMode.ffa', 'bka.lobbyMode.vs', 'bka.gx', 'bka.inv']) localStorage.setItem(k, g); } }, arg: g } });
@@ -36,8 +38,9 @@ export default async function resilience(browser) {
     await page.ctx.close();
   }
 
+  }
   // 2. offline: block /ws
-  {
+  if (set === 'b') {
     const page = await openPage(browser, { w: 1280, h: 720, goto: false, allowWsFail: true });
     await page.route(/\/ws/, (r) => r.abort());
     await page.routeWebSocket(/\/ws/, (ws) => ws.close({ code: 1006 }).catch?.(() => {}));
@@ -45,14 +48,14 @@ export default async function resilience(browser) {
     await page.click('.ld [data-a="host"]'); await sleep(600);
     await page.click('.rm-create [data-x="go"]');
     await sleep(8000);
-    const msg = await page.evaluate(() => (document.querySelector('.rm-pop .pp-err')?.textContent || '') + ' | ' + [...document.querySelectorAll('.bk-global-toast')].map((t) => t.textContent).join(','));
+    const msg = await page.evaluate(() => (document.querySelector('.rm-pop .pp-err')?.textContent || '') + ' | ' + [...document.querySelectorAll('.nt-stack .nt-t, .ntc-tx b')].map((t) => t.textContent).join(','));
     await shot(page, 'offline-create');
     check('offline: Create room shows a clear error', /offline|server|connect|answer/i.test(msg), msg);
     await page.keyboard.press('Escape'); await sleep(400);
     // quick online play falls back to solo
     await page.click('[data-m="online"]'); await sleep(200);
     await page.click('.ld [data-a="play"]'); await sleep(9000);
-    const st = await page.evaluate(() => ({ match: !!window.__game.match, toast: [...document.querySelectorAll('.bk-global-toast')].map((t) => t.textContent).join(',') }));
+    const st = await page.evaluate(() => ({ match: !!window.__game.match, toast: [...document.querySelectorAll('.nt-stack .nt-t, .ntc-tx b')].map((t) => t.textContent).join(',') }));
     await shot(page, 'offline-play');
     check('offline: online PLAY falls back to solo with a message', st.match || /offline|solo/i.test(st.toast), JSON.stringify(st));
     checkErrors(page, 'offline', { ignore: [/WebSocket/i, /ws/] });
@@ -60,7 +63,7 @@ export default async function resilience(browser) {
   }
 
   // 3. resize mid-match, hidden/visible, context loss
-  {
+  if (set === 'c') {
     const page = await openPage(browser, { w: 1366, h: 768 });
     await waitLanding(page);
     await page.evaluate(() => window.__game.start('solo', { mode: 'ffa', map: 'stadium', bots: 5 }));
@@ -103,7 +106,7 @@ export default async function resilience(browser) {
   }
 
   // 4. reduced motion
-  {
+  if (set === 'b') {
     const page = await openPage(browser, { w: 1366, h: 768, reducedMotion: 'reduce' });
     const ok = await waitLanding(page).then(() => true).catch(() => false);
     await sleep(800);

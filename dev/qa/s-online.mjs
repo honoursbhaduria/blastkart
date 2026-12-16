@@ -32,7 +32,7 @@ export default async function online(browser) {
   if (set === 'a') {
   // wrong code
   await joinRoom(B, 'ZZZZZ'); await sleep(2500);
-  const err = await B.evaluate(() => document.querySelector('.rm-pop .pp-err')?.textContent || document.querySelector('.bk-global-toast')?.textContent || '');
+  const err = await B.evaluate(() => document.querySelector('.rm-pop .pp-err')?.textContent || document.querySelector('.nt-stack .nt-t')?.textContent || '');
   await shot(B, 'wrong-code');
   check('join wrong code -> "Room not found" inline', /not found/i.test(err), err);
   await B.keyboard.press('Escape'); await sleep(400);
@@ -117,8 +117,9 @@ export default async function online(browser) {
     await shot(A, `results-${modeId}`);
     if (resA) {
       await A.click('[data-a="again"]');
-      const back = await lobbyUp(A, 20000);
-      check(`${modeId}: Race again -> back to room lobby`, back, JSON.stringify(await roster(A)));
+      const back = await lobbyUp(A, 30000);
+      const rr = await roster(A);
+      check(`${modeId}: Race again -> back to the SAME room lobby`, back && rr?.code === r0.code, `before=${r0.code} after=${JSON.stringify(rr)}`);
       await B.waitForSelector('[data-a="again"]', { timeout: 30000 }).catch(() => {});
       await B.click('[data-a="again"]').catch(() => {});
       await lobbyUp(B, 20000);
