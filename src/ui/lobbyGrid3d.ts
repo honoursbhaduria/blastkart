@@ -336,7 +336,10 @@ export class LobbyGrid3D {
     const nameTex = this.own(new THREE.CanvasTexture(c));
     nameTex.colorSpace = THREE.SRGBColorSpace;
     this.title = new THREE.Mesh(this.own(new THREE.PlaneGeometry(14, 3.5)), this.own(new THREE.MeshBasicMaterial({ map: nameTex, transparent: true, depthWrite: false, opacity: 0.9, blending: THREE.AdditiveBlending, fog: false })));
-    this.title.position.set(0, top + 3.6, TABLE_Z - TABLE_D / 2 + 1.5);
+    // painted flat across the far end of the table (reads from the hero angle, never covers the HUD)
+    this.title.rotation.x = -Math.PI / 2;
+    this.title.scale.set(1.5, 1.5, 1);
+    this.title.position.set(0, top + 0.03, TABLE_Z - TABLE_D / 2 + 3.2);
     s.add(this.title);
 
     // ---- truss (one merged mesh), start lamps, light cones
