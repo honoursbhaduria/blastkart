@@ -117,7 +117,7 @@ export interface TeamLobbyOpts {
   /** live 3D starting grid behind the cards (callers pass false in Lite mode / shadows off: static image) */
   scene3d?: boolean;
   /** one-shot UI sounds (join thud, ready, start lights) */
-  sfx?(name: 'mount_click' | 'item_slot' | 'countdown_beep' | 'countdown_go' | 'ui_click'): void;
+  sfx?(name: 'mount_click' | 'item_slot' | 'countdown_beep' | 'countdown_go' | 'ui_click' | 'boost_kick'): void;
   mapId: string;
   /** mode id for the header (default 'team') */
   modeId?: string;
@@ -211,16 +211,20 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
         <div class="tlb-score"><b class="c0">0</b><span>VS</span><b class="c1">0</b></div>
         <div class="tlb-cd" aria-live="polite"></div>
         <div class="tlb-status"><i></i><span></span></div>
-        <div class="tlb-chat">
-          <ol class="qc-feed" aria-live="polite"></ol>
-          <div class="qc-pick">${QC_PHRASES.map((q, i) => `<button type="button" data-q="${q}">${i < 8 ? `<kbd>${i + 1}</kbd>` : ''}<span>${esc(QC_TEXT[q])}</span></button>`).join('')}</div>
-          <div class="qc-ico">${QC_ICONS.map((q) => `<button type="button" data-q="${q}" title="${esc(QC_TEXT[q])}">${QC_ICON[q]}</button>`).join('')}</div>
-        </div>
       </section>
       <section class="tlb-team t1"><header><b>${TEAM_NAMES[1]}</b><span class="tlb-adj" data-t="1"></span><span class="tlb-count"></span></header><ol class="tlb-slots"></ol></section>
     </main>
     <footer class="tlb-foot">
       <button class="tlb-leave" type="button" title="Leave (Esc)">${ICON.back}<span>LEAVE</span><kbd>ESC</kbd></button>
+      <div class="qc-wrap">
+        <button class="qc-toggle" type="button" title="Quick chat (C)" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v9H8l-4 3v-3H3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>CHAT</span><kbd>C</kbd><i class="qc-dot"></i></button>
+        <span class="qc-last"></span>
+        <div class="tlb-chat" hidden>
+          <ol class="qc-feed" aria-live="polite"></ol>
+          <div class="qc-pick">${QC_PHRASES.map((q, i) => `<button type="button" data-q="${q}">${i < 8 ? `<kbd>${i + 1}</kbd>` : ''}<span>${esc(QC_TEXT[q])}</span></button>`).join('')}</div>
+          <div class="qc-ico">${QC_ICONS.map((q) => `<button type="button" data-q="${q}" title="${esc(QC_TEXT[q])}">${QC_ICON[q]}</button>`).join('')}</div>
+        </div>
+      </div>
       ${online ? '' : '<div class="tlb-size"></div>'}
       <p class="tlb-hint"></p>
       ${online?.weapons ? '<button class="tlb-weapons" type="button"><span>WEAPONS</span><em></em><kbd>W</kbd></button>' : ''}
@@ -233,10 +237,12 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
   let grid3d: LobbyGrid3D | null = null;
   if (o.scene3d) {
     try {
-      const plates = document.createElement('div');
-      plates.className = 'tlb-plates';
-      el.querySelector('.tlb-bg')!.after(plates);
-      grid3d = new LobbyGrid3D(el.querySelector('.tlb-bg') as HTMLElement, plates);
+      grid3d = new LobbyGrid3D(el.querySelector('.tlb-bg') as HTMLElement, null, {
+        mode: modeName(),
+        title: mapName(),
+        code: online?.code,
+        mapTop: MAPS.some((m) => m.id === mapId) ? mapImage(mapId, 'top') : undefined,
+      });
       el.classList.add('has3d');
       (window as unknown as { __lobby3d?: LobbyGrid3D }).__lobby3d = grid3d; // QA hook (draw calls)
     } catch (e) {
@@ -407,7 +413,10 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
       setTimeout(() => li.remove(), ROW_MS + 20);
     }
     if (thud) o.sfx?.('mount_click');
-    if (readied) o.sfx?.('item_slot');
+    if (readied) {
+      o.sfx?.('item_slot');
+      if (grid3d) o.sfx?.('boost_kick'); // the kart on stage revs
+    }
   }
 
   function renderCols() {
@@ -734,6 +743,14 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     li.append(who, what, at);
     feed.appendChild(li);
     while (feed.children.length > 6) feed.firstElementChild!.remove();
+    // collapsed panel: the newest line shows next to the CHAT button for a few seconds + an unread dot
+    if (chatPanel.hidden) {
+      qcLast.replaceChildren(who.cloneNode(true), document.createTextNode(' '), what.cloneNode(true));
+      qcLast.className = `qc-last show t${team}`;
+      clearTimeout(lastTimer);
+      lastTimer = window.setTimeout(() => qcLast.classList.remove('show'), 4000);
+      qcToggle.classList.add('unread');
+    }
     [...feed.children].forEach((c, i, a) => ((c as HTMLElement).style.opacity = String(Math.max(0.3, 1 - (a.length - 1 - i) * 0.15))));
     o.sfx?.('ui_click');
     // bubble over the grid card
@@ -784,6 +801,20 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
       botReply(q);
     }
   }
+  const chatPanel = el.querySelector('.tlb-chat') as HTMLElement;
+  const qcToggle = el.querySelector('.qc-toggle') as HTMLButtonElement;
+  const qcLast = el.querySelector('.qc-last') as HTMLElement;
+  let lastTimer = 0;
+  const toggleChat = (open: boolean = !!chatPanel.hidden) => {
+    chatPanel.hidden = !open;
+    qcToggle.setAttribute('aria-expanded', String(open));
+    qcToggle.classList.toggle('on', open);
+    if (open) {
+      qcToggle.classList.remove('unread');
+      qcLast.classList.remove('show');
+    }
+  };
+  qcToggle.addEventListener('click', () => toggleChat());
   el.querySelector('.tlb-chat')!.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest('button[data-q]') as HTMLElement | null;
     if (b) sendChat(b.dataset.q as QuickChatId);
@@ -791,6 +822,10 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
 
   const onKey = (e: KeyboardEvent) => {
     if (closed || e.repeat) return;
+    if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) {
+      toggleChat();
+      return;
+    }
     const dn = /^Digit([1-8])$/.exec(e.code);
     if (dn && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const q = QC_PHRASES[Number(dn[1]) - 1];

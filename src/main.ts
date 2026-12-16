@@ -41,7 +41,7 @@ const ui = document.getElementById('ui')!;
 
 const look = createRenderer(host, settings.quality);
 const audio = new GameAudio();
-audio.setVolumes(settings.master, settings.music, settings.sfx);
+audio.applySettings(settings);
 audio.setQuality(settings.quality);
 // graphics settings apply live: menu edits and Auto's step-downs push through the gfx bus
 onGfx((g) => {
@@ -52,7 +52,7 @@ onGfx((g) => {
 // browsers need a user gesture before audio can start
 const unlock = () => {
   audio.unlock();
-  audio.setVolumes(settings.master, settings.music, settings.sfx);
+  audio.applySettings(settings);
   if (!match) audio.musicMode('menu');
   window.removeEventListener('pointerdown', unlock);
   window.removeEventListener('keydown', unlock);
@@ -64,8 +64,10 @@ window.addEventListener('touchend', () => audio.unlock(), { passive: true });
 // menu UI one-shots (shop unlock reveal etc.) dispatch 'bka:sfx' with an SfxName
 window.addEventListener('bka:sfx', (e) => {
   const name = (e as CustomEvent).detail;
-  if (SFX_NAMES.includes(name)) audio.play(name);
+  if (SFX_NAMES.includes(name)) audio.playUi(name);
 });
+// settings screens dispatch 'bka:audio' after an audio slider / toggle changes: apply it live
+window.addEventListener('bka:audio', (e) => audio.applySettings((e as CustomEvent<Settings | undefined>).detail ?? settings));
 
 let match: Match | null = null;
 let menu: MainMenuHandle | null = null;
@@ -162,7 +164,7 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
   s = sanitizeSettings(s);
   settings = s;
   saveSettings(s);
-  audio.setVolumes(s.master, s.music, s.sfx);
+  audio.applySettings(s);
   applyGfx(s);
   lastMode = mode;
   lastRoom = room;
@@ -742,7 +744,7 @@ function pauseGame() {
           settings.gfxPreset = p.preset;
           applyGfx(settings);
         }
-        audio.setVolumes(settings.master, settings.music, settings.sfx);
+        audio.applySettings(settings);
         saveSettings(settings);
       },
     },

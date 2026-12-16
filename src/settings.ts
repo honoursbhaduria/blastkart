@@ -17,6 +17,12 @@ export interface Settings {
   master: number;
   music: number;
   sfx: number;
+  /** interface sounds (menus, HUD cues) 0..1 */
+  uiVol: number;
+  /** kart engines (own + others), relative to Effects 0..1 */
+  engineVol: number;
+  /** lowpass / presence dip on effects + interface sounds */
+  reduceHarsh: boolean;
   bots: number;
   difficulty: 0 | 1 | 2;
   duration: number; // seconds
@@ -97,6 +103,9 @@ const DEFAULTS: Settings = {
   master: 0.8,
   music: 0.5,
   sfx: 0.9,
+  uiVol: 1,
+  engineVol: 1,
+  reduceHarsh: false,
   bots: 7,
   difficulty: 2,
   duration: 720,
@@ -216,6 +225,8 @@ export function sanitizeSettings(s: Settings): Settings {
   if (typeof s.victory !== 'string' || !VICTORIES.some((v) => v.id === s.victory)) s.victory = DEFAULT_VICTORY;
   sanitizeGfx(s);
   if (s.driftMode !== 'auto' && s.driftMode !== 'manual') s.driftMode = 'manual';
+  if (typeof s.reduceHarsh !== 'boolean') s.reduceHarsh = false;
+  for (const k of ['master', 'music', 'sfx', 'uiVol', 'engineVol'] as const) s[k] = Math.max(0, Math.min(1, s[k]));
   if (typeof s.rimColor !== 'string' || (s.rimColor && !/^#[0-9a-f]{6}$/i.test(s.rimColor) && !RIM_COLORS.some((c) => c.id === s.rimColor))) s.rimColor = '';
   return s;
 }

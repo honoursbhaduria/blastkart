@@ -23,7 +23,8 @@ export default defineConfig({
     port: 5173,
     // polling: many tools watch this repo at once; inotify watchers ran out and edits stopped reloading
     watch: { usePolling: true, interval: 300 },
-    proxy: { '/ws': { target: 'ws://localhost:8787', ws: true } },
+    // /api = accounts / friends on the same game server (server/accounts.js)
+    proxy: { '/ws': { target: 'ws://localhost:8787', ws: true }, '/api': { target: 'http://localhost:8787' } },
   },
   build: {
     chunkSizeWarningLimit: 1500,

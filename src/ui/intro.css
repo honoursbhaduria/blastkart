@@ -62,7 +62,7 @@
 .mi-side.s0 { align-items: flex-end; }
 .mi-side.s1 { align-items: flex-start; }
 .mi-side .mi-slots { width: 100%; }
-.mi-side.s0 .mi-slots { justify-content: end; direction: rtl; }
+.mi-side.s0 .mi-slots { justify-content: start; direction: rtl; } /* rtl: start = the VS side */
 .mi-side.s0 .mi-slots > * { direction: ltr; }
 .mi-side.s1 .mi-slots { justify-content: start; }
 .mi-sidehead { display: flex; align-items: baseline; gap: 0.6em; padding-bottom: 0.25em; border-bottom: 0.18em solid var(--team); }
@@ -141,6 +141,7 @@
 /* reduced motion: no push-in, no slides; plain fades only */
 .mi-reduce, .mi-reduce * { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
 .mi-reduce.mi-imgready .mi-hero { animation: none !important; transform: none; }
+.mi-reduce .mi-car, .mi-reduce .mi-gridwrap { animation: none !important; }
 .mi-reduce.out { animation: mi-fade-out 160ms linear both !important; }
 .mi-reduce.out .mi-plate, .mi-reduce.out .mi-body, .mi-reduce.out .mi-bg { animation: none !important; }
 @keyframes mi-fade-out { to { opacity: 0; } }

@@ -845,11 +845,19 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
       return row;
     };
     const pct = (v: number) => `${Math.round(v * 100)}`;
+    // every audio change applies live (main.ts listens for 'bka:audio')
+    const live = <T,>(set: (v: T) => void) => (v: T) => {
+      set(v);
+      window.dispatchEvent(new CustomEvent('bka:audio', { detail: s }));
+    };
     audio.append(
-      slider('Master', () => s.master, (v) => (s.master = v), 0, 1, 0.01, pct),
-      slider('Music', () => s.music, (v) => (s.music = v), 0, 1, 0.01, pct),
-      slider('Effects', () => s.sfx, (v) => (s.sfx = v), 0, 1, 0.01, pct),
+      slider('Master', () => s.master, live((v: number) => (s.master = v)), 0, 1, 0.01, pct),
+      slider('Music', () => s.music, live((v: number) => (s.music = v)), 0, 1, 0.01, pct),
+      slider('Effects', () => s.sfx, live((v: number) => (s.sfx = v)), 0, 1, 0.01, pct),
+      slider('Engines', () => s.engineVol, live((v: number) => (s.engineVol = v)), 0, 1, 0.01, pct),
+      slider('Interface', () => s.uiVol, live((v: number) => (s.uiVol = v)), 0, 1, 0.01, pct),
     );
+    seg<boolean>('Reduce harsh sounds', [[false, 'Off'], [true, 'On']], () => s.reduceHarsh, live((v: boolean) => (s.reduceHarsh = v)), audio);
 
     const match = section(body, 'Solo match');
     match.append(slider('Bots', () => s.bots, (v) => (s.bots = v), 1, 11, 1, (v) => String(v)));

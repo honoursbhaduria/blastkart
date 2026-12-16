@@ -2,7 +2,7 @@
 //
 // - --app-w / --app-h: the real visible viewport in px (visualViewport when present). Safari's 100vh is the
 //   *largest* viewport (toolbars hidden), so full-height layers use these instead of vh.
-// - --ui-scale: min(1, w / 1280, h / 720) — the UI is laid out for >= 1280x720; smaller windows and phones in
+// - --ui-scale: min(1, w / 1280, h / 720) (h / 640 on touch devices) — the UI is laid out for >= 1280x720; smaller windows and phones in
 //   landscape get the whole UI zoomed down proportionally instead of clipping. html.bk-scaled is set when < 1.
 //   --lw / --lh are the logical (pre-zoom) viewport size for full-screen layers inside the zoomed UI, --vw / --vh
 //   1% of it (menu CSS uses calc(N * var(--vw, 1vw)) instead of Nvw).

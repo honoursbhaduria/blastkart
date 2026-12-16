@@ -83,8 +83,9 @@ export function applyShadowMode(renderer: THREE.WebGLRenderer, root: THREE.Objec
 }
 
 /**
- * Low tier texture budget for a freshly built map: drops normal / bump / AO maps (flat shading reads fine at
- * Low's resolution) and halves any downloaded colour / roughness texture over 1024 px. GPU texture memory of a map falls
+ * Low tier texture budget for a freshly built map: drops normal / bump / AO / roughness / metalness maps (the
+ * material's flat roughness reads fine at Low's resolution) and halves any downloaded colour texture over 512 px
+ * (the 1k texture sets become 512). GPU texture memory of a map falls
  * by roughly 60-75 %. Runs once per match build; the textures are module-cached, so later Low matches reuse the
  * slimmed copies (switching back to High restores full detail from the next page load).
  */
@@ -97,7 +98,7 @@ export function slimTexturesForLow(root: THREE.Object3D) {
     for (const mat of Array.isArray(m) ? m : [m]) {
       const r = mat as THREE.MeshStandardMaterial;
       let changed = false;
-      for (const k of ['normalMap', 'bumpMap', 'aoMap', 'displacementMap'] as const) {
+      for (const k of ['normalMap', 'bumpMap', 'aoMap', 'displacementMap', 'roughnessMap', 'metalnessMap'] as const) {
         const t = r[k];
         if (t) {
           dropped.add(t);
@@ -105,7 +106,7 @@ export function slimTexturesForLow(root: THREE.Object3D) {
           changed = true;
         }
       }
-      for (const k of ['map', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) if (r[k]) kept.add(r[k]!);
+      for (const k of ['map', 'emissiveMap'] as const) if (r[k]) kept.add(r[k]!);
       if (changed) r.needsUpdate = true;
     }
   });
@@ -126,7 +127,7 @@ function halveTexture(t: THREE.Texture, tries = 0) {
     img.addEventListener('load', () => halveTexture(t), { once: true });
     return;
   }
-  if (Math.max(img.width, img.height) <= 1024) return;
+  if (Math.max(img.width, img.height) <= 512) return;
   const c = document.createElement('canvas');
   c.width = Math.max(1, img.width >> 1);
   c.height = Math.max(1, img.height >> 1);

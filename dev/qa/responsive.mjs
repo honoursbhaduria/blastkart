@@ -150,8 +150,16 @@ async function main() {
   const shot = (screen, w, h) => page.screenshot({ path: `${SHOTS}/step75-${tag}-${screen}-${w}x${h}.png`, timeout: 20000 }).catch((e) => console.log('shot fail', e.message.split('\n')[0]));
   const landingUp = () => page.waitForFunction(() => { const e = document.querySelector('.ld [data-a="play"]'); return e && e.getBoundingClientRect().width > 0; }, null, { timeout: 20000 }).catch(() => {});
   // wait until entrance / exit CSS animations have finished (measuring mid-slide reports false clipping)
-  const settle = () => page.waitForFunction(() => !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getTiming?.().iterations !== Infinity), null, { timeout: 2500 }).catch(() => {});
-  const tap = async (sel) => { const l = page.locator(sel).first(); try { if (MOBILE) await l.tap({ timeout: 4000 }); else await l.click({ timeout: 4000 }); } catch { await page.keyboard.press('Escape'); await sleep(500); await l.click({ timeout: 4000, force: true }); } };
+  const settle = () => page.waitForFunction(() => !document.getAnimations().some((a) => (a.playState === 'running' || a.pending) && a.effect?.getTiming?.().iterations !== Infinity), null, { timeout: 4000 }).catch(() => {});
+  // real tap / click first; if Playwright's actionability wait times out (slow software GL frames), fall back to a DOM click
+  const tap = async (sel, root) => {
+    const l = page.locator(sel).first();
+    try { if (MOBILE) await l.dispatchEvent('click'); else await l.click({ timeout: 10000 }); return; } catch (e) { console.log(`  (slow click on ${sel}: ${e.message.split('\n')[0].slice(0, 70)})`); }
+    // under software GL Playwright's post-click wait can time out although the click landed: only re-click if nothing opened
+    await sleep(800);
+    const opened = root && (await page.evaluate((r) => [...document.querySelectorAll(r)].some((e) => e.getBoundingClientRect().width > 0 && !e.closest('[hidden]')), root));
+    if (!opened) await page.evaluate((s) => document.querySelector(s)?.click(), sel);
+  };
 
   outer: for (const [w, h] of SIZES) {
     await page.setViewportSize({ width: w, height: h });
@@ -161,8 +169,8 @@ async function main() {
       const S = SCREEN[sc];
       try {
         // start from a clean landing: no panel / popup left open by the previous screen
-        for (let i = 0; i < 3 && (await page.evaluate(() => [...document.querySelectorAll('.ld-panel:not([hidden]), .pp, .ss, .cx-layer, .cx-pop')].some((e) => e.getBoundingClientRect().width > 0))); i++) { await page.keyboard.press('Escape'); await sleep(450); }
-        if (S.open) { await tap(S.open); await page.waitForSelector(S.root.split(',')[0].trim() + ', ' + S.root, { state: 'visible', timeout: 8000 }).catch(() => {}); await sleep(sc === 'garage' ? 2200 : 1300); }
+        for (let i = 0; i < 3 && (await page.evaluate(() => [...document.querySelectorAll('.ld-panel:not([hidden]):not(.out), .ss, .cx-pop')].some((e) => e.getBoundingClientRect().width > 0))); i++) { await page.keyboard.press('Escape'); await sleep(450); }
+        if (S.open) { await tap(S.open, S.root); await page.waitForSelector(S.root.split(',')[0].trim() + ', ' + S.root, { state: 'visible', timeout: 8000 }).catch(() => {}); await sleep(sc === 'garage' ? 2200 : 1300); }
         await settle();
         const r = await page.evaluate(measure, S.landing ? LANDING_CHECK : { root: S.root });
         rec(sc, w, h, r);
@@ -184,7 +192,8 @@ async function main() {
     // solo match: HUD at every size, resized live (the match must keep running), pause menu
     await page.evaluate(() => window.__game.start('solo', { quality: 'low' }));
     await page.waitForFunction(() => window.__game.match && ['countdown', 'playing'].includes(window.__game.match.phase), null, { timeout: 90000 }).catch(() => {});
-    await page.waitForFunction(() => window.__game.match?.phase === 'playing', null, { timeout: 30000 }).catch(() => {});
+    await page.waitForFunction(() => window.__game.match?.phase === 'playing', null, { timeout: 45000 }).catch(() => {});
+    await page.waitForFunction(() => !document.querySelector('#ui.bk-flying'), null, { timeout: 15000 }).catch(() => {});
     await sleep(800);
     for (const [w, h] of SIZES) {
       if (left() < 15000) break;
@@ -240,6 +249,14 @@ async function main() {
         await sleep(400);
       }
     }
+  }
+  if (MOBILE && left() > 8000) {
+    // portrait phone: the rotate-your-device guard covers everything
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sleep(700);
+    const rot = await page.evaluate(() => { const r = document.getElementById('bk-rotate'); if (!r) return 'missing'; const b = r.getBoundingClientRect(); return getComputedStyle(r).display !== 'none' && b.width >= innerWidth - 1 && b.height >= innerHeight - 1 ? 'ok' : `not covering (${getComputedStyle(r).display} ${b.width}x${b.height})`; });
+    rec('rotate-guard', 390, 844, { issues: rot === 'ok' ? [] : [rot], info: {} });
+    await shot('rotate', 390, 844);
   }
   await browser.close();
   const f = `${SHOTS}/step75-results.json`;

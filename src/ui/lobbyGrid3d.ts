@@ -6,15 +6,19 @@ import { PROCEDURAL_BODIES } from '../game/cosmetics';
 import type { KartLook } from '../game/kart';
 
 /**
- * Live face-off behind the waiting lobby: BLAZE's karts in a row on the left facing right, ION's on the right facing
- * left, nose to nose across a lit centre line with a VS decal; team pads under each kart, faint OPEN rings on empty
- * seats, floating name plates (HTML, projected each frame), a start-light gantry at the far end that mirrors the
- * lobby lights, idling engines, a low cinematic dolly down the line. Newcomers roll into their slot, READY flashes
- * the headlights with a short rev, START runs the camera down the line.
- *
- * Cheap by construction: each kart is baked into one merged mesh per material (~8-12 draw calls), the apron, slot
- * marks and gantry are a handful more, no shadows, pixel ratio <= 1. Pauses while the tab is hidden; dispose() frees
- * everything. Callers fall back to the static backdrop image in Lite mode / with shadows off.
+ * Pre-match VERSUS STAGE behind the waiting lobby.
+ *   set:    raised hexagonal stage split down the middle (BLAZE half / ION half) with emissive team edge strips, a dark
+ *           polished floor (env-map reflections), an LED wall at the back ("TEAM BATTLE · MAP" + room code), an
+ *           overhead truss with team-colour light cones and the five start lamps, low floor haze.
+ *   karts:  each seat is a lit turntable pad in a V per team (front pads nearest the camera and the centre line), the
+ *           kart turning slowly to face the other side, a contact shadow, a ring (team / green when READY / bright for
+ *           you) and the grid number + name painted on the floor in front (back rows: number only). The first
+ *           MAX_KARTS seats a side get a kart; further seats show the pad and number (draw-call budget).
+ *   centre: a big VS with a two-colour bolt, pulsing on every READY.
+ *   events: join = spotlight snaps to the pad, the kart drops in with a bounce + light burst; READY = ring goes green,
+ *           headlights flash, the kart revs; countdown = lamps go red, cones swing to the centre, the camera pushes
+ *           through the VS. Camera: intro swoop from behind BLAZE, then cuts between three slow-moving angles.
+ * Budget: ~170 draw calls at 8v8, DPR 1, no shadow maps. Pauses while hidden; dispose() frees everything.
  */
 
 export interface GridSeat {
@@ -28,24 +32,63 @@ export interface GridSeat {
   you?: boolean;
 }
 
-const ROLL_S = 1.3;
-/** seats per side on camera (the rest stay on the cards): keeps 8v8 at about 140 draw calls */
-const MAX_SHOWN = 4;
+export interface StageInfo {
+  /** LED wall headline, e.g. "TEAM BATTLE · NEON STADIUM" */
+  title?: string;
+  /** room code (online) */
+  code?: string;
+  /** mode name over the arena name */
+  mode?: string;
+  /** URL of the arena's top-down render (the table surface) */
+  mapTop?: string;
+}
+
+const MAX_KARTS = 4;
+const MAX_PADS = 8;
 const TEAM_COL = [0xff5a14, 0x3cc4f0];
-/** face-off rows: BLAZE at -x facing +x, ION at +x facing -x, nose to nose across the centre line */
-const ROW_X = 2.75;
-const ROW_Z0 = 5;
-const ROW_DZ = 3.6;
-const GANTRY_Z = ROW_Z0 - MAX_SHOWN * ROW_DZ - 3;
+const READY_COL = 0x36e08a;
+/** the war table: top surface = the arena's top-down render */
+const TABLE_W = 30;
+const TABLE_D = 32;
+const TABLE_Z = -5;
+const TABLE_H = 1.0;
+const STAGE_H = TABLE_H;
+const STAGE_Z = TABLE_Z;
+const DROP_S = 0.75;
+
+/** pad `index` on `team`: a V opening away from the camera, front pads closest to the centre line */
+function padPos(team: 0 | 1, index: number) {
+  const side = team === 0 ? -1 : 1;
+  return new THREE.Vector3(side * (2.7 + index * 0.95), STAGE_H, 6.5 - index * 3.25);
+}
+/** yaw that faces the other row (across the centre line, slightly toward the camera) */
+const faceYaw = (team: 0 | 1) => (team === 0 ? Math.PI / 2 - 0.25 : -Math.PI / 2 + 0.25);
+
+function canvas(w: number, h: number) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return { c, g: c.getContext('2d')! };
+}
+/** soft radial blob (contact shadow / haze / burst) */
+function radialTex(inner: string, outer: string) {
+  const { c, g } = canvas(128, 128);
+  const gr = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+  gr.addColorStop(0, inner);
+  gr.addColorStop(1, outer);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
 
 interface Parked {
   key: string;
   team: 0 | 1;
+  index: number;
   root: THREE.Group;
   head: THREE.MeshStandardMaterial | null;
   owned: THREE.BufferGeometry[];
   ownedMats: THREE.Material[];
-  from: THREE.Vector3;
   to: THREE.Vector3;
   yaw: number;
   t: number;
@@ -54,9 +97,12 @@ interface Parked {
   lookSig: string;
 }
 
-/** slot `index` on `team`: front row nearest the camera, receding down the line */
-function slotPos(team: 0 | 1, index: number) {
-  return new THREE.Vector3((team === 0 ? -1 : 1) * ROW_X, 0, ROW_Z0 - index * ROW_DZ);
+interface Pad {
+  team: 0 | 1;
+  index: number;
+  label: THREE.Mesh;
+  labelSig: string;
+  tex: THREE.CanvasTexture;
 }
 
 /** Kart mesh baked to one mesh per material (static pose), so a parked kart costs ~10 draw calls. */
@@ -133,38 +179,53 @@ function bakeKart(look: KartLook) {
   return { root, head, owned, ownedMats };
 }
 
+
+const _q = new THREE.Quaternion();
+const _down = new THREE.Vector3(0, -1, 0);
+const _d = new THREE.Vector3();
+
 export class LobbyGrid3D {
   readonly canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.3, 200);
+  private camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.3, 220);
   private karts = new Map<string, Parked>();
-  private plates = new Map<string, HTMLElement>();
-  private lamps: THREE.Mesh[] = [];
+  private pads = new Map<string, Pad>();
+  private padSeat = new Map<string, GridSeat | null>();
+  private discs!: THREE.InstancedMesh;
+  private rings!: THREE.InstancedMesh;
+  private shadows!: THREE.InstancedMesh;
+  private haze!: THREE.InstancedMesh;
   private lampMats: THREE.MeshBasicMaterial[] = [];
-  private pads: THREE.InstancedMesh[] = [];
-  private holo!: THREE.InstancedMesh;
-  private holoMat!: THREE.MeshBasicMaterial;
-  private openSlots: { team: 0 | 1; index: number }[] = [];
+  private cones: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; home: THREE.Vector3; team: 0 | 1; aim: THREE.Vector3 | null; aimT: number }[] = [];
+  private vs!: THREE.Mesh;
+  private gridTex!: THREE.CanvasTexture;
+  private scan!: THREE.Mesh;
+  private title!: THREE.Mesh;
+  private vsPulse = 0;
+  private burst!: THREE.Mesh;
+  private burstT = 1;
   private disposables: { dispose(): void }[] = [];
   private raf = 0;
   private last = 0;
   private time = 0;
   private swoopT = -1;
   private swoopLen = 2.8;
+  private swoopFrom = new THREE.Vector3();
   private ro: ResizeObserver;
   private dead = false;
   private w = 1;
   private h = 1;
-  private v = new THREE.Vector3();
+  private m4 = new THREE.Matrix4();
+  private col = new THREE.Color();
 
-  /** host: element the canvas fills; plateLayer: where the floating name plates go */
-  constructor(private host: HTMLElement, private plateLayer: HTMLElement | null = null) {
+  /** host: element the canvas fills (the second argument is kept for older callers and ignored) */
+  constructor(private host: HTMLElement, _plates: HTMLElement | null = null, private info: StageInfo = {}) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'low-power' });
     this.renderer.setPixelRatio(Math.min(1, window.devicePixelRatio || 1));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
-    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.setClearColor(0x06070a, 1);
     this.canvas = this.renderer.domElement;
     this.canvas.className = 'tlb-3d';
     host.appendChild(this.canvas);
@@ -183,92 +244,197 @@ export class LobbyGrid3D {
 
   private build() {
     const s = this.scene;
-    // image-based light so the paint reads (karts are PBR); one PMREM bake at open
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const room = new RoomEnvironment();
     const env = pmrem.fromScene(room, 0.04).texture;
     room.traverse((o) => (o as THREE.Mesh).geometry?.dispose?.());
     pmrem.dispose();
-    this.own(env);
-    s.environment = env;
-    s.environmentIntensity = 0.7;
-    s.fog = new THREE.Fog(0x0a0c10, 18, 46);
-    s.add(new THREE.HemisphereLight(0x9fb4d8, 0x1a1410, 1.1));
-    const key = new THREE.DirectionalLight(0xfff1dc, 2.0);
-    key.position.set(4, 12, 8);
+    s.environment = this.own(env);
+    s.environmentIntensity = 0.55;
+    s.fog = new THREE.Fog(0x06070a, 30, 70);
+    s.add(new THREE.HemisphereLight(0x8fa4c8, 0x120e0c, 0.7));
+    const key = new THREE.DirectionalLight(0xfff1dc, 1.6);
+    key.position.set(2, 14, 12);
     s.add(key);
     for (const t of [0, 1] as const) {
-      // each side washed by its team colour from above its row
-      const l = new THREE.PointLight(TEAM_COL[t], 22, 16, 1.6);
-      l.position.set(t === 0 ? -5 : 5, 3.2, -4);
+      const l = new THREE.PointLight(TEAM_COL[t], 40, 22, 1.5);
+      l.position.set(t === 0 ? -7 : 7, 6, 0);
       s.add(l);
     }
 
-    // apron
-    const ground = new THREE.Mesh(this.own(new THREE.PlaneGeometry(80, 120)), this.own(new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.9 })));
-    ground.rotation.x = -Math.PI / 2;
-    s.add(ground);
-    // centre light bar down the face-off line + a big VS decal on the floor
-    const bar = new THREE.Mesh(this.own(new THREE.PlaneGeometry(0.16, 60)), this.own(new THREE.MeshBasicMaterial({ color: 0xe9e4d8 })));
-    bar.rotation.x = -Math.PI / 2;
-    bar.position.set(0, 0.012, -20);
-    s.add(bar);
-    const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 256;
-    const g = c.getContext('2d')!;
-    g.font = 'italic 900 220px "Saira Extra Condensed", Impact, sans-serif';
+    // ---- the war table: a dark slab whose top is the arena's own top-down render as a hologram, a scrolling scan
+    //      grid over it, team-coloured edge bars (BLAZE left / ION right) and the arena name floating at the far end
+    const top = TABLE_H;
+    const body = new THREE.Mesh(this.own(new THREE.BoxGeometry(TABLE_W + 0.6, top, TABLE_D + 0.6)), this.own(new THREE.MeshStandardMaterial({ color: 0x111419, metalness: 0.75, roughness: 0.4 })));
+    body.position.set(0, top / 2, TABLE_Z);
+    s.add(body);
+    const mapTex = this.own(new THREE.TextureLoader().load(this.info.mapTop ?? ''));
+    mapTex.colorSpace = THREE.SRGBColorSpace;
+    const holo = new THREE.Mesh(
+      this.own(new THREE.PlaneGeometry(TABLE_W, TABLE_D).rotateX(-Math.PI / 2)),
+      this.own(new THREE.MeshBasicMaterial({ map: this.info.mapTop ? mapTex : null, color: 0x8fdcff, transparent: true, opacity: 0.62, depthWrite: false })),
+    );
+    holo.position.set(0, top + 0.005, TABLE_Z);
+    s.add(holo);
+    const gc = canvas(256, 256);
+    gc.g.strokeStyle = 'rgba(140,220,255,0.55)';
+    gc.g.lineWidth = 2;
+    for (let k = 0; k <= 256; k += 32) {
+      gc.g.beginPath();
+      gc.g.moveTo(k, 0);
+      gc.g.lineTo(k, 256);
+      gc.g.moveTo(0, k);
+      gc.g.lineTo(256, k);
+      gc.g.stroke();
+    }
+    this.gridTex = this.own(new THREE.CanvasTexture(gc.c));
+    this.gridTex.wrapS = this.gridTex.wrapT = THREE.RepeatWrapping;
+    this.gridTex.repeat.set(6, 6);
+    const grid = new THREE.Mesh(
+      this.own(new THREE.PlaneGeometry(TABLE_W, TABLE_D).rotateX(-Math.PI / 2)),
+      this.own(new THREE.MeshBasicMaterial({ map: this.gridTex, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending })),
+    );
+    grid.position.set(0, top + 0.01, TABLE_Z);
+    s.add(grid);
+    // scan line sweeping slowly across the table
+    this.scan = new THREE.Mesh(this.own(new THREE.PlaneGeometry(TABLE_W, 0.5).rotateX(-Math.PI / 2)), this.own(new THREE.MeshBasicMaterial({ color: 0x9fe6ff, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending })));
+    this.scan.position.set(0, top + 0.02, TABLE_Z);
+    s.add(this.scan);
+    for (const t of [0, 1] as const) {
+      const side = t === 0 ? -1 : 1;
+      const parts = [
+        new THREE.BoxGeometry(0.18, 0.12, TABLE_D + 0.6).translate(side * (TABLE_W / 2 + 0.3), top, TABLE_Z),
+        new THREE.BoxGeometry(TABLE_W / 2 + 0.3, 0.12, 0.18).translate(side * (TABLE_W / 4 + 0.15), top, TABLE_Z + TABLE_D / 2 + 0.3),
+        new THREE.BoxGeometry(TABLE_W / 2 + 0.3, 0.12, 0.18).translate(side * (TABLE_W / 4 + 0.15), top, TABLE_Z - TABLE_D / 2 - 0.3),
+      ];
+      const edge = new THREE.Mesh(this.own(mergeGeometries(parts)!), this.own(new THREE.MeshBasicMaterial({ color: TEAM_COL[t] })));
+      parts.forEach((g) => g.dispose());
+      s.add(edge);
+    }
+    const seam = new THREE.Mesh(this.own(new THREE.PlaneGeometry(0.08, TABLE_D)), this.own(new THREE.MeshBasicMaterial({ color: 0xe9e4d8, transparent: true, opacity: 0.5 })));
+    seam.rotation.x = -Math.PI / 2;
+    seam.position.set(0, top + 0.03, TABLE_Z);
+    s.add(seam);
+    const floor = new THREE.Mesh(this.own(new THREE.PlaneGeometry(160, 160)), this.own(new THREE.MeshStandardMaterial({ color: 0x08090c, roughness: 0.95 })));
+    floor.rotation.x = -Math.PI / 2;
+    s.add(floor);
+    // arena name hologram at the far end
+    const { c, g } = canvas(1024, 256);
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillStyle = '#ffffff';
-    g.fillText('VS', 256, 140);
-    const vsTex = this.own(new THREE.CanvasTexture(c));
-    vsTex.colorSpace = THREE.SRGBColorSpace;
-    const vs = new THREE.Mesh(this.own(new THREE.PlaneGeometry(4.2, 2.1)), this.own(new THREE.MeshBasicMaterial({ map: vsTex, transparent: true, opacity: 0.55, depthWrite: false })));
-    vs.rotation.x = -Math.PI / 2;
-    vs.rotation.z = -Math.PI / 2;
-    vs.position.set(0, 0.014, ROW_Z0 + 1.2);
-    s.add(vs);
-
-    // team pads under each kart (instanced: one call a side) and faint OPEN hologram rings
-    const padGeo = this.own(new THREE.CircleGeometry(1.55, 40));
-    padGeo.rotateX(-Math.PI / 2);
-    for (const t of [0, 1] as const) {
-      const pm = this.own(new THREE.MeshBasicMaterial({ color: TEAM_COL[t], transparent: true, opacity: 0.32, depthWrite: false }));
-      const pads = new THREE.InstancedMesh(padGeo, pm, MAX_SHOWN);
-      pads.count = 0;
-      pads.position.y = 0.016;
-      s.add(pads);
-      this.pads.push(pads);
+    g.font = '700 34px "Barlow Condensed", Arial, sans-serif';
+    g.fillStyle = 'rgba(159,230,255,0.85)';
+    g.fillText((this.info.mode ?? 'TEAM BATTLE').toUpperCase().split('').join(' '), 512, 58);
+    g.font = 'italic 900 120px "Saira Extra Condensed", Impact, sans-serif';
+    g.fillStyle = 'rgba(220,245,255,0.95)';
+    g.fillText((this.info.title ?? 'ARENA').toUpperCase(), 512, 150);
+    if (this.info.code) {
+      g.font = '700 30px "Barlow Condensed", Arial, sans-serif';
+      g.fillStyle = 'rgba(159,230,255,0.7)';
+      g.fillText(`ROOM ${this.info.code}`, 512, 228);
     }
-    const ringGeo = this.own(new THREE.RingGeometry(1.35, 1.5, 40));
-    ringGeo.rotateX(-Math.PI / 2);
-    this.holoMat = this.own(new THREE.MeshBasicMaterial({ color: 0x9fc6ff, transparent: true, opacity: 0.35, depthWrite: false }));
-    this.holo = new THREE.InstancedMesh(ringGeo, this.holoMat, MAX_SHOWN * 2);
-    this.holo.count = 0;
-    this.holo.position.y = 0.02;
-    s.add(this.holo);
+    const nameTex = this.own(new THREE.CanvasTexture(c));
+    nameTex.colorSpace = THREE.SRGBColorSpace;
+    this.title = new THREE.Mesh(this.own(new THREE.PlaneGeometry(14, 3.5)), this.own(new THREE.MeshBasicMaterial({ map: nameTex, transparent: true, depthWrite: false, opacity: 0.9, blending: THREE.AdditiveBlending, fog: false })));
+    this.title.position.set(0, top + 3.6, TABLE_Z - TABLE_D / 2 + 1.5);
+    s.add(this.title);
 
-    // start-light gantry across the far end of the line
-    const dark = this.own(new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.6, metalness: 0.4 }));
-    const post = this.own(new THREE.BoxGeometry(0.35, 6, 0.35));
-    for (const x of [-5.2, 5.2]) {
-      const p = new THREE.Mesh(post, dark);
-      p.position.set(x, 3, GANTRY_Z);
-      s.add(p);
-    }
-    const beam = new THREE.Mesh(this.own(new THREE.BoxGeometry(11, 1.2, 0.6)), dark);
-    beam.position.set(0, 5.6, GANTRY_Z);
-    s.add(beam);
-    const lampGeo = this.own(new THREE.CircleGeometry(0.4, 24));
+    // ---- truss (one merged mesh), start lamps, light cones
+    const trussMat = this.own(new THREE.MeshStandardMaterial({ color: 0x2a2e36, metalness: 0.7, roughness: 0.4 }));
+    const parts: THREE.BufferGeometry[] = [];
+    const beam = (w: number, h: number, d: number, x: number, y: number, z: number) => parts.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
+    beam(30, 0.35, 0.35, 0, 10.2, -2);
+    beam(30, 0.35, 0.35, 0, 10.2, -3.2);
+    for (const x of [-15, 15]) beam(0.4, 10.2, 0.4, x, 5.1, -2.6);
+    beam(7.4, 1.3, 0.5, 0, 9.1, -2.1);
+    const truss = new THREE.Mesh(this.own(mergeGeometries(parts)!), trussMat);
+    parts.forEach((p) => p.dispose());
+    s.add(truss);
+    const lampGeo = this.own(new THREE.CircleGeometry(0.42, 20));
     for (let i = 0; i < 5; i++) {
       const mat = this.own(new THREE.MeshBasicMaterial({ color: 0x1b2129 }));
       const l = new THREE.Mesh(lampGeo, mat);
-      l.position.set((i - 2) * 1.9, 5.6, GANTRY_Z + 0.32);
+      l.position.set((i - 2) * 1.35, 9.1, -1.82);
       s.add(l);
-      this.lamps.push(l);
       this.lampMats.push(mat);
     }
+    const coneGeo = this.own(new THREE.ConeGeometry(2.6, 10, 24, 1, true).translate(0, -5, 0));
+    for (const [x, t] of [[-10, 0], [-4.5, 0], [4.5, 1], [10, 1]] as const) {
+      const mat = this.own(new THREE.MeshBasicMaterial({ color: TEAM_COL[t], transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+      const mesh = new THREE.Mesh(coneGeo, mat);
+      const home = new THREE.Vector3(x, 10, -2.6);
+      mesh.position.copy(home);
+      s.add(mesh);
+      this.cones.push({ mesh, mat, home, team: t, aim: null, aimT: 0 });
+    }
+
+    // ---- pads: turntable discs, rings (per-instance colour), contact shadows
+    const discGeo = this.own(new THREE.CylinderGeometry(1.9, 2.05, 0.16, 36));
+    this.discs = new THREE.InstancedMesh(discGeo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.8, roughness: 0.35 })), MAX_PADS * 2);
+    this.discs.count = 0;
+    s.add(this.discs);
+    const ringGeo = this.own(new THREE.RingGeometry(1.95, 2.18, 40).rotateX(-Math.PI / 2));
+    this.rings = new THREE.InstancedMesh(ringGeo, this.own(new THREE.MeshBasicMaterial({ color: 0xffffff })), MAX_PADS * 2);
+    this.rings.count = 0;
+    s.add(this.rings);
+    const shTex = this.own(radialTex('rgba(0,0,0,0.75)', 'rgba(0,0,0,0)'));
+    this.shadows = new THREE.InstancedMesh(this.own(new THREE.PlaneGeometry(3.6, 2.6).rotateX(-Math.PI / 2)), this.own(new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false })), MAX_KARTS * 2);
+    this.shadows.count = 0;
+    s.add(this.shadows);
+
+    // ---- floor haze
+    const hzTex = this.own(radialTex('rgba(200,210,230,0.18)', 'rgba(200,210,230,0)'));
+    this.haze = new THREE.InstancedMesh(this.own(new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2)), this.own(new THREE.MeshBasicMaterial({ map: hzTex, transparent: true, depthWrite: false })), 7);
+    s.add(this.haze);
+
+    // ---- centre VS with a two-colour bolt (billboard)
+    const v = canvas(512, 384);
+    const vg = v.g;
+    vg.font = 'italic 900 300px "Saira Extra Condensed", Impact, sans-serif';
+    vg.textAlign = 'center';
+    vg.textBaseline = 'middle';
+    vg.save();
+    vg.beginPath();
+    vg.rect(0, 0, 256, 384);
+    vg.clip();
+    vg.fillStyle = '#ff5a14';
+    vg.fillText('VS', 256, 200);
+    vg.restore();
+    vg.save();
+    vg.beginPath();
+    vg.rect(256, 0, 256, 384);
+    vg.clip();
+    vg.fillStyle = '#3cc4f0';
+    vg.fillText('VS', 256, 200);
+    vg.restore();
+    vg.fillStyle = '#f2efe6';
+    vg.beginPath();
+    vg.moveTo(282, 20);
+    vg.lineTo(226, 190);
+    vg.lineTo(262, 190);
+    vg.lineTo(228, 364);
+    vg.lineTo(300, 160);
+    vg.lineTo(262, 160);
+    vg.closePath();
+    vg.fill();
+    const vsTex = this.own(new THREE.CanvasTexture(v.c));
+    vsTex.colorSpace = THREE.SRGBColorSpace;
+    this.vs = new THREE.Mesh(this.own(new THREE.PlaneGeometry(4.6, 3.45)), this.own(new THREE.MeshBasicMaterial({ map: vsTex, transparent: true, depthWrite: false })));
+    this.vs.position.set(0, TABLE_H + 2.4, 1.5);
+    s.add(this.vs);
+
+    // ---- join burst ring
+    const bTex = this.own(radialTex('rgba(255,255,255,0)', 'rgba(255,255,255,0)'));
+    const bc = canvas(128, 128);
+    bc.g.strokeStyle = 'rgba(255,255,255,0.9)';
+    bc.g.lineWidth = 8;
+    bc.g.beginPath();
+    bc.g.arc(64, 64, 52, 0, Math.PI * 2);
+    bc.g.stroke();
+    bTex.image = bc.c;
+    bTex.needsUpdate = true;
+    this.burst = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), this.own(new THREE.MeshBasicMaterial({ map: bTex, transparent: true, depthWrite: false, opacity: 0 })));
+    s.add(this.burst);
   }
 
   /** Mirror the lobby lights: `n` lamps lit green (readiness) or red (start sequence). */
@@ -276,14 +442,19 @@ export class LobbyGrid3D {
     this.lampMats.forEach((m, i) => m.color.setHex(i < n ? (mode === 'on' ? 0xff2414 : 0x2fd17e) : 0x1b2129));
   }
 
-  /** Place / update / remove parked karts so the grid matches the lobby seats; `open` = empty seats (hologram). */
+  /** Seats -> pads + karts; `open` = empty seats (pad with OPEN). */
   setLineup(seats: GridSeat[], open: { team: 0 | 1; index: number }[] = []) {
     if (this.dead) return;
+    const want = new Map<string, GridSeat | null>();
+    for (const st of seats) if (st.index < MAX_PADS) want.set(`${st.team}:${st.index}`, st);
+    for (const o of open) if (o.index < MAX_PADS && !want.has(`${o.team}:${o.index}`)) want.set(`${o.team}:${o.index}`, null);
+    this.padSeat = want;
+    // karts
     const seen = new Set<string>();
-    for (const st of seats.filter((x) => x.index < MAX_SHOWN)) {
+    for (const st of seats) {
+      if (st.index >= MAX_KARTS) continue;
       seen.add(st.key);
-      const to = slotPos(st.team, st.index);
-      const yaw = st.team === 0 ? Math.PI / 2 : -Math.PI / 2;
+      const to = padPos(st.team, st.index);
       const sig = JSON.stringify(st.look);
       let k = this.karts.get(st.key);
       if (k && k.lookSig !== sig) {
@@ -292,88 +463,115 @@ export class LobbyGrid3D {
       }
       if (!k) {
         const baked = bakeKart(st.look);
-        k = {
-          key: st.key, team: st.team, root: baked.root, head: baked.head, owned: baked.owned, ownedMats: baked.ownedMats,
-          // newcomers roll in from behind their slot (the outside edge)
-          from: to.clone().add(new THREE.Vector3(st.team === 0 ? -11 : 11, 0, 0)), to, yaw, t: this.time < 0.2 ? 1 : 0,
-          flash: 0, phase: Math.random() * 10, lookSig: sig,
-        };
+        k = { key: st.key, team: st.team, index: st.index, root: baked.root, head: baked.head, owned: baked.owned, ownedMats: baked.ownedMats, to, yaw: faceYaw(st.team), t: this.time < 0.3 ? 1 : 0, flash: 0, phase: Math.random() * 10, lookSig: sig };
+        k.root.position.copy(to);
         this.scene.add(k.root);
         this.karts.set(st.key, k);
-      } else if (!k.to.equals(to) || k.team !== st.team) {
-        k.from.copy(k.root.position);
+        if (k.t < 1) this.joined(to, st.team);
+      } else if (!k.to.equals(to)) {
         k.to.copy(to);
-        k.yaw = yaw;
         k.team = st.team;
+        k.index = st.index;
+        k.yaw = faceYaw(st.team);
         k.t = 0;
+        this.joined(to, st.team);
       }
-      this.plate(st);
     }
     for (const [key, k] of this.karts) if (!seen.has(key)) this.drop(k);
-    // pads under karts, rings on open slots
-    const m = new THREE.Matrix4();
-    for (const t of [0, 1] as const) {
-      const pads = this.pads[t];
-      let n = 0;
-      for (const k of this.karts.values()) if (k.team === t) pads.setMatrixAt(n++, m.makeTranslation(k.to.x, 0, k.to.z));
-      pads.count = n;
-      pads.instanceMatrix.needsUpdate = true;
+    // pads: discs, rings, labels
+    let n = 0;
+    for (const [pk, st] of want) {
+      const [t, i] = pk.split(':').map(Number) as [0 | 1, number];
+      const p = padPos(t, i);
+      this.discs.setMatrixAt(n, this.m4.makeTranslation(p.x, p.y + 0.08, p.z));
+      this.discs.setColorAt(n, this.col.setHex(t === 0 ? 0x3a2a24 : 0x24303a));
+      const rc = !st ? (t === 0 ? 0x5a2a14 : 0x1d4a5c) : st.ready || st.bot ? READY_COL : st.you ? 0xffffff : TEAM_COL[t];
+      this.rings.setMatrixAt(n, this.m4.makeTranslation(p.x, p.y + 0.17, p.z));
+      this.rings.setColorAt(n, this.col.setHex(rc));
+      n++;
+      this.label(pk, t, i, st);
     }
-    this.openSlots = open.filter((o) => o.index < MAX_SHOWN);
-    this.openSlots.forEach((o, i) => {
-      const p = slotPos(o.team, o.index);
-      this.holo.setMatrixAt(i, m.makeTranslation(p.x, 0, p.z));
-    });
-    this.holo.count = this.openSlots.length;
-    this.holo.instanceMatrix.needsUpdate = true;
-    this.syncOpenPlates();
-  }
-
-  /** floating name plate over a kart (text via textContent only) */
-  private plate(st: GridSeat) {
-    if (!this.plateLayer) return;
-    let p = this.plates.get(st.key);
-    if (!p) {
-      p = document.createElement('div');
-      p.className = `g3-plate t${st.team}`;
-      p.innerHTML = '<i></i><b></b><span></span>';
-      this.plateLayer.appendChild(p);
-      this.plates.set(st.key, p);
+    this.discs.count = this.rings.count = n;
+    for (const im of [this.discs, this.rings]) {
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }
-    p.className = `g3-plate t${st.team}${st.ready ? ' on' : ''}${st.bot ? ' bot' : ''}${st.you ? ' you' : ''}`;
-    (p.children[1] as HTMLElement).textContent = st.name ?? '';
-    (p.children[2] as HTMLElement).textContent = st.bot ? 'BOT' : st.ready ? 'READY' : '';
-  }
-
-  private syncOpenPlates() {
-    if (!this.plateLayer) return;
-    const want = new Set(this.openSlots.map((o) => `open:${o.team}:${o.index}`));
-    for (const [k, p] of this.plates) if (k.startsWith('open:') && !want.has(k)) {
-      p.remove();
-      this.plates.delete(k);
-    }
-    for (const k of want) {
-      if (this.plates.has(k)) continue;
-      const p = document.createElement('div');
-      p.className = 'g3-plate open';
-      p.textContent = 'OPEN';
-      this.plateLayer.appendChild(p);
-      this.plates.set(k, p);
+    for (const [pk, pad] of this.pads) if (!want.has(pk)) {
+      this.scene.remove(pad.label);
+      pad.tex.dispose();
+      (pad.label.material as THREE.Material).dispose();
+      this.pads.delete(pk);
     }
   }
 
-  /** READY: headlights flash + a short rev. */
+  /** grid number + name painted on the floor in front of a pad */
+  private label(pk: string, t: 0 | 1, i: number, st: GridSeat | null) {
+    const num = st ? String(st.look.number ?? 0).padStart(2, '0') : '';
+    const name = st && i < 3 ? (st.name ?? '').toUpperCase().slice(0, 12) : '';
+    const sig = `${num}|${name}|${st ? (st.you ? 'y' : '') : 'open'}`;
+    let pad = this.pads.get(pk);
+    if (pad && pad.labelSig === sig) return;
+    const { c, g } = canvas(512, 160);
+    g.textBaseline = 'middle';
+    if (!st) {
+      g.font = '700 64px "Barlow Condensed", Arial, sans-serif';
+      g.fillStyle = 'rgba(159,198,255,0.55)';
+      g.textAlign = 'center';
+      g.fillText('O P E N', 256, 80);
+    } else {
+      g.font = 'italic 900 128px "Saira Extra Condensed", Impact, sans-serif';
+      g.fillStyle = st.you ? '#ffffff' : t === 0 ? '#ff7a3c' : '#62d2f6';
+      g.textAlign = name ? 'left' : 'center';
+      g.fillText(num, name ? 20 : 256, 86);
+      if (name) {
+        g.font = 'italic 900 70px "Saira Extra Condensed", Impact, sans-serif';
+        g.fillStyle = 'rgba(242,239,230,0.92)';
+        g.fillText(name, 170, 90);
+      }
+    }
+    if (!pad) {
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mesh = new THREE.Mesh(this.labelGeo(), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+      const p = padPos(t, i);
+      mesh.position.set(p.x + (t === 0 ? 0.6 : -0.6), p.y + 0.02, p.z + 2.75);
+      this.scene.add(mesh);
+      pad = { team: t, index: i, label: mesh, labelSig: sig, tex };
+      this.pads.set(pk, pad);
+    } else {
+      pad.tex.image = c;
+      pad.tex.needsUpdate = true;
+      pad.labelSig = sig;
+    }
+  }
+  private _labelGeo: THREE.BufferGeometry | null = null;
+  private labelGeo() {
+    return (this._labelGeo ??= this.own(new THREE.PlaneGeometry(3.6, 1.12).rotateX(-Math.PI / 2)));
+  }
+
+  /** join: a cone snaps to the pad and a light ring bursts */
+  private joined(p: THREE.Vector3, team: 0 | 1) {
+    const cone = this.cones.find((c) => c.team === team && Math.abs(c.home.x) < 6) ?? this.cones[0];
+    cone.aim = p.clone();
+    cone.aimT = 2.4;
+    this.burst.position.set(p.x, p.y + 0.2, p.z);
+    this.burstT = 0;
+  }
+
+  /** READY: ring is set by setLineup; headlights flash, the kart revs, the VS pulses. */
   flash(key: string) {
     const k = this.karts.get(key);
     if (k) k.flash = 1;
+    this.vsPulse = 1;
   }
 
-  /** START: the camera runs low down the face-off line over `seconds`. */
+  /** START: cones swing to the centre, the camera pushes through the VS. */
   swoop(seconds = 2.8) {
     this.swoopT = 0;
     this.swoopLen = seconds;
+    this.swoopFrom.copy(this.camera.position);
   }
-  /** countdown aborted: back to the idle dolly */
+  /** countdown aborted: back to the idle cameras */
   resetCamera() {
     this.swoopT = -1;
   }
@@ -383,8 +581,6 @@ export class LobbyGrid3D {
     k.owned.forEach((g) => g.dispose());
     k.ownedMats.forEach((m) => m.dispose());
     this.karts.delete(k.key);
-    this.plates.get(k.key)?.remove();
-    this.plates.delete(k.key);
   }
 
   private onVis = () => {
@@ -400,20 +596,27 @@ export class LobbyGrid3D {
     this.h = this.host.clientHeight || window.innerHeight;
     this.renderer.setSize(this.w, this.h, false);
     this.camera.aspect = this.w / this.h;
-    // portrait-ish / narrow windows: pull the camera back so both rows stay in frame
-    this.camera.fov = this.camera.aspect < 1.4 ? 50 : 38;
+    this.camera.fov = this.camera.aspect < 1.4 ? 50 : 36;
     this.camera.updateProjectionMatrix();
   }
 
-  private place(el: HTMLElement, x: number, y: number, z: number) {
-    this.v.set(x, y, z).project(this.camera);
-    if (this.v.z > 1) {
-      el.style.visibility = 'hidden';
+  /** camera: one short intro move from behind BLAZE, then a single hero framing with a very slow drift */
+  private shot(t: number, pos: THREE.Vector3, look: THREE.Vector3) {
+    const INTRO = 2.4;
+    const hx = Math.sin(t * 0.05) * 0.8;
+    const hero = [hx, 10.5, 19.5];
+    const heroLook = [0, 1.2, -4.5];
+    if (t < INTRO) {
+      const e = 1 - Math.pow(1 - t / INTRO, 3);
+      pos.set(THREE.MathUtils.lerp(-16, hero[0], e), THREE.MathUtils.lerp(4, hero[1], e), THREE.MathUtils.lerp(15, hero[2], e));
+      look.set(THREE.MathUtils.lerp(-5, heroLook[0], e), heroLook[1], THREE.MathUtils.lerp(1, heroLook[2], e));
       return;
     }
-    el.style.visibility = '';
-    el.style.transform = `translate(${((this.v.x + 1) / 2) * this.w}px, ${((1 - this.v.y) / 2) * this.h}px) translate(-50%, -100%)`;
+    pos.set(hero[0], hero[1], hero[2]);
+    look.set(heroLook[0], heroLook[1], heroLook[2]);
   }
+  private camPos = new THREE.Vector3();
+  private camLook = new THREE.Vector3();
 
   private loop = (now: number) => {
     if (this.dead) return;
@@ -421,49 +624,75 @@ export class LobbyGrid3D {
     this.last = now;
     this.time += dt;
     const t = this.time;
+    // karts: drop in with a bounce, turn slowly on the pad toward the other side, idle shake, rev on READY
+    let si = 0;
     for (const k of this.karts.values()) {
-      if (k.t < 1) k.t = Math.min(1, k.t + dt / ROLL_S);
-      const e = 1 - Math.pow(1 - k.t, 3);
-      k.root.position.lerpVectors(k.from, k.to, e);
-      k.root.rotation.y = k.yaw;
-      // idle: engine shake + slow breathing; READY revs it for a moment
-      k.flash = Math.max(0, k.flash - dt * 1.4);
+      if (k.t < 1) k.t = Math.min(1, k.t + dt / DROP_S);
+      const u = k.t;
+      const bounce = u < 0.7 ? 4.5 * (1 - Math.pow(u / 0.7, 2)) : 0.35 * Math.sin(((u - 0.7) / 0.3) * Math.PI) * (1 - u) * 3;
+      k.flash = Math.max(0, k.flash - dt * 1.3);
       const rev = 1 + k.flash * 4;
-      k.root.position.y = 0.012 * rev * Math.sin(t * 38 + k.phase) + 0.01 * Math.sin(t * 2 + k.phase);
+      k.root.position.set(k.to.x, k.to.y + 0.16 + Math.max(0, bounce) + 0.012 * rev * Math.sin(t * 38 + k.phase), k.to.z);
+      k.root.rotation.y = k.yaw;
       k.root.rotation.z = 0.006 * rev * Math.sin(t * 31 + k.phase);
-      k.root.rotation.x = -0.02 * k.flash; // squat on the rev
+      k.root.rotation.x = -0.025 * k.flash;
       if (k.head) k.head.emissiveIntensity = 2 + k.flash * 10 * (0.6 + 0.4 * Math.sin(t * 40));
+      this.shadows.setMatrixAt(si++, this.m4.makeTranslation(k.to.x, k.to.y + 0.18, k.to.z));
     }
-    this.holoMat.opacity = 0.22 + 0.12 * Math.sin(t * 2.4);
-    // camera: low cinematic dolly along the face-off line, or the START run
+    this.shadows.count = si;
+    this.shadows.instanceMatrix.needsUpdate = true;
+    // hologram: a slow scan line across the table, the grid creeping
+    this.scan.position.z = TABLE_Z - TABLE_D / 2 + ((t * 2.2) % TABLE_D);
+    this.gridTex.offset.y = (t * 0.02) % 1;
+    // haze drifts
+    for (let i = 0; i < 7; i++) {
+      const a = i * 1.7 + t * 0.03;
+      this.m4.makeTranslation(Math.sin(a) * 12, STAGE_H + 0.25 + 0.15 * i / 7, STAGE_Z + 6 + Math.cos(a * 0.8) * 9);
+      this.haze.setMatrixAt(i, this.m4);
+    }
+    this.haze.instanceMatrix.needsUpdate = true;
+    // cones: slow sweep, snap to a newcomer, swing to the centre on START
+    for (const c of this.cones) {
+      if (c.aimT > 0) c.aimT -= dt;
+      const target = this.swoopT >= 0 ? _d.set(0, STAGE_H, 0) : c.aimT > 0 && c.aim ? _d.copy(c.aim) : _d.set(c.home.x * 0.75, STAGE_H, -1.5);
+      _d.sub(c.home).normalize();
+      _q.setFromUnitVectors(_down, _d);
+      c.mesh.quaternion.slerp(_q, Math.min(1, dt * (c.aimT > 0 ? 8 : 2)));
+      c.mat.opacity = 0.06 + (c.aimT > 0 ? 0.05 : 0) + (this.swoopT >= 0 ? 0.05 : 0);
+    }
+    // burst
+    if (this.burstT < 1) {
+      this.burstT = Math.min(1, this.burstT + dt / 0.7);
+      const sc = 1 + this.burstT * 7;
+      this.burst.scale.set(sc, 1, sc);
+      (this.burst.material as THREE.MeshBasicMaterial).opacity = 1 - this.burstT;
+    }
+    // camera
     const cam = this.camera;
-    let pz = 15.5 + Math.sin(t * 0.12) * 1.6;
-    let px = Math.sin(t * 0.07) * 0.9;
-    let py = 2.3;
-    let lz = -6;
+    this.shot(t, this.camPos, this.camLook);
     if (this.swoopT >= 0) {
       this.swoopT = Math.min(1, this.swoopT + dt / this.swoopLen);
       const e = this.swoopT * this.swoopT * (3 - 2 * this.swoopT);
-      pz = THREE.MathUtils.lerp(pz, -4, e);
-      px *= 1 - e;
-      py = THREE.MathUtils.lerp(py, 1.1, e);
-      lz = THREE.MathUtils.lerp(lz, -30, e);
-    }
-    cam.position.set(px, py, pz);
-    cam.lookAt(0, 0.9, lz);
-    cam.updateMatrixWorld();
-    this.renderer.render(this.scene, cam);
-    // name plates follow their karts; OPEN tags float over their rings
-    for (const [key, p] of this.plates) {
-      if (key.startsWith('open:')) {
-        const [, tt, ii] = key.split(':');
-        const q = slotPos(Number(tt) as 0 | 1, Number(ii));
-        this.place(p, q.x, 0.9, q.z);
+      // START: rise over the table, then dive into the arena on its surface
+      if (e < 0.5) {
+        const a = e / 0.5;
+        this.camPos.lerpVectors(this.swoopFrom, _d.set(0, 20, 1), a);
+        this.camLook.set(0, STAGE_H, THREE.MathUtils.lerp(-4.5, TABLE_Z, a));
       } else {
-        const k = this.karts.get(key);
-        if (k) this.place(p, k.root.position.x, 1.75, k.root.position.z);
+        const b = (e - 0.5) / 0.5;
+        this.camPos.set(0, THREE.MathUtils.lerp(20, STAGE_H + 1.2, b * b), THREE.MathUtils.lerp(1, TABLE_Z + 0.5, b));
+        this.camLook.set(0, STAGE_H, TABLE_Z - 1);
       }
     }
+    cam.position.copy(this.camPos);
+    cam.lookAt(this.camLook);
+    cam.updateMatrixWorld();
+    // VS faces the camera and pulses on READY
+    this.vsPulse = Math.max(0, this.vsPulse - dt * 2.2);
+    this.vs.quaternion.copy(cam.quaternion);
+    const ps = 1 + 0.18 * this.vsPulse;
+    this.vs.scale.set(ps, ps, 1);
+    this.renderer.render(this.scene, cam);
     this.raf = requestAnimationFrame(this.loop);
   };
 
@@ -479,8 +708,11 @@ export class LobbyGrid3D {
     document.removeEventListener('visibilitychange', this.onVis);
     this.ro.disconnect();
     for (const k of [...this.karts.values()]) this.drop(k);
-    for (const p of this.plates.values()) p.remove();
-    this.plates.clear();
+    for (const p of this.pads.values()) {
+      p.tex.dispose();
+      (p.label.material as THREE.Material).dispose();
+    }
+    this.pads.clear();
     this.disposables.forEach((d) => d.dispose());
     this.renderer.dispose();
     this.renderer.forceContextLoss();

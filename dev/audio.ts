@@ -57,10 +57,24 @@ $('engOn').onclick = () => {
   if (!engineOn) audio.stopEngine();
 };
 
-const vols = () =>
-  audio.setVolumes(+$<HTMLInputElement>('vm').value, +$<HTMLInputElement>('vmu').value, +$<HTMLInputElement>('vs').value);
-for (const id of ['vm', 'vmu', 'vs']) $(id).addEventListener('input', vols);
+const vols = () => {
+  const v = (id: string) => +$<HTMLInputElement>(id).value;
+  audio.setVolumes(v('vm'), v('vmu'), v('vs'), v('vui'), v('veng'));
+  audio.setReduceHarsh($<HTMLInputElement>('harsh').checked);
+};
+for (const id of ['vm', 'vmu', 'vs', 'vui', 'veng', 'harsh']) $(id).addEventListener('input', vols);
 vols();
+
+for (const m of ['stadium', 'sluice', 'tidebreak', 'junction', 'harbor', 'desert', 'foundry', 'proving', 'off']) {
+  const b = document.createElement('button');
+  b.textContent = 'amb: ' + m;
+  b.onclick = () => {
+    audio.unlock();
+    audio.ambience(m === 'off' ? null : m);
+    log(JSON.stringify(audio.debugStats()));
+  };
+  $('amb').appendChild(b);
+}
 
 let speed = 0;
 let last = performance.now();

@@ -1,7 +1,19 @@
 // Blastkart Arena - fully procedural audio (Web Audio API only, no sample files).
 //
-// Graph: sfxBus (+ engine) & musicBus -> mix (+ convolver reverb send, generated IR)
-//        -> glue compressor -> limiter -> soft-clip waveshaper (peak < 0.9) -> master volume -> out
+// Bus graph (every bus has its own gain; the user sliders drive them):
+//
+//   one-shot voice -> [air lowpass -> panner]  -> sfxBus ----\
+//   player engine / squeal / boost / remotes   -> engineBus --+-> tame (de-harsh EQ, "Reduce harsh sounds") -\
+//   ambience bed                               -> ambBus -----------------------------------------------------+-> mix
+//   music session -> musicBus -> musicDuck (event ducking) -------------------------------------------------/   |
+//   reverb send (generated IR) -------------------------------------------------------------------------------/   |
+//                                                                                    muffle lowpass (death) <--/
+//   uiBus -> uiTame ------------------------------------------\                                |
+//   post (death ring / glass crack: clear of the muffle) ------+-> glue compressor -> limiter -> soft clip -> master -> out
+//
+// Mix rules: every SfxName has a category (ui / hud / weapon / impact / big / stinger / kart) with a loudness target;
+// TRIM holds per-sound gains measured offline (dev/audio/render-all.mjs) so each one lands on its category target.
+// Voices are capped per sound and globally, with voice stealing (oldest, lowest priority first, faded out).
 import * as THREE from 'three';
 import type { Quality } from '../settings';
 
@@ -27,6 +39,72 @@ export const SFX_NAMES: SfxName[] = [
 ];
 
 export type MusicMode = 'menu' | 'game' | 'off';
+/** Which bus a one-shot plays on: world/game effects ('sfx') or interface ('ui': UI volume, never muffled). */
+export type AudioBus = 'sfx' | 'ui';
+
+/** Subset of Settings the audio reads (see applySettings). */
+export interface AudioSettings {
+  master: number;
+  music: number;
+  sfx: number;
+  uiVol?: number;
+  engineVol?: number;
+  reduceHarsh?: boolean;
+}
+
+// ---------------- mix categories ----------------
+type Cat = 'ui' | 'hud' | 'weapon' | 'impact' | 'big' | 'stinger' | 'kart';
+interface CatSpec {
+  bus: AudioBus;
+  /** voice-steal priority (higher survives) */
+  pri: number;
+  /** random level variation, +-dB */
+  volVar: number;
+}
+const CATS: Record<Cat, CatSpec> = {
+  ui: { bus: 'ui', pri: 4, volVar: 0.5 },
+  hud: { bus: 'ui', pri: 5, volVar: 0 },
+  weapon: { bus: 'sfx', pri: 3, volVar: 1.5 },
+  impact: { bus: 'sfx', pri: 3, volVar: 1.5 },
+  big: { bus: 'sfx', pri: 6, volVar: 1 },
+  stinger: { bus: 'sfx', pri: 6, volVar: 0 },
+  kart: { bus: 'sfx', pri: 4, volVar: 0.5 },
+};
+const CAT_OF: Record<SfxName, Cat> = {
+  ui_click: 'ui', ui_hover: 'ui', count_tick: 'ui', mount_click: 'ui', load_whoosh: 'ui', level_up: 'ui', results_stinger: 'ui',
+  item_roll: 'hud', item_slot: 'hud', lock_on: 'hud', incoming: 'hud', countdown_beep: 'hud', countdown_go: 'hud',
+  rocket_launch: 'weapon', blaster: 'weapon', mine_drop: 'weapon', mine_beep: 'weapon', pulse: 'weapon', shield_up: 'weapon',
+  nitro: 'weapon', harpoon: 'weapon', slick_drop: 'weapon', ignite: 'weapon', lance_charge: 'weapon', lance: 'weapon',
+  mortar: 'weapon', ram_on: 'weapon', carom: 'weapon', drone_launch: 'weapon', emp_charge: 'weapon', emp: 'weapon',
+  magnet: 'weapon', steal: 'weapon',
+  hit: 'impact', wall_hit: 'impact', shield_hit: 'impact', reel_hit: 'impact', ram_hit: 'impact', carom_bounce: 'impact',
+  drone_down: 'impact', crate_break: 'impact', pickup: 'impact',
+  explosion: 'big', wreck: 'big', ko_slam: 'big', eliminated: 'big',
+  kill_confirm: 'stinger', ko_medal: 'stinger', win_stinger: 'stinger', match_end: 'stinger', respawn: 'stinger',
+  drift_tier: 'kart', boost_kick: 'kart', heartbeat: 'kart',
+};
+/** Mix category of a sound (dev tools / loudness report). */
+export const sfxCategory = (n: SfxName): Cat => CAT_OF[n];
+/** simultaneous voices per sound (oldest is stolen past this) */
+const CAP: Partial<Record<SfxName, number>> = {
+  blaster: 6, explosion: 5, hit: 6, ui_hover: 2, ui_click: 3, mine_beep: 3, lock_on: 2, incoming: 2, lance_charge: 2,
+  item_roll: 2, count_tick: 3, wall_hit: 3, heartbeat: 2, wreck: 1, win_stinger: 1, match_end: 1, results_stinger: 1,
+  countdown_beep: 2, countdown_go: 1, load_whoosh: 1,
+};
+/** minimum seconds between two starts of the same sound */
+const GAP: Partial<Record<SfxName, number>> = { ui_hover: 0.045, blaster: 0.03, count_tick: 0.03, hit: 0.02, wall_hit: 0.06, pickup: 0.04 };
+const MAX_VOICES = 40;
+/**
+ * Per-sound trim (linear) so every sound lands on its category loudness target. Measured with
+ * dev/audio/render-all.mjs (momentary-max LUFS of the dry sound, all volumes 1). 1 = untouched.
+ */
+const TRIM: Partial<Record<SfxName, number>> = {};
+
+/** map id -> ambience bed */
+export type AmbienceKind = 'crowd' | 'water' | 'surf' | 'city' | 'wind' | 'industrial' | 'harbor';
+const MAP_AMBIENCE: Record<string, AmbienceKind> = {
+  stadium: 'crowd', sluice: 'water', tidebreak: 'surf', junction: 'city', harbor: 'harbor', desert: 'wind', foundry: 'industrial', proving: 'wind',
+};
 
 export interface RemoteEngineInfo {
   id: string | number;
@@ -42,6 +120,11 @@ interface Voice {
   end: number;
   last?: AudioScheduledSourceNode;
   extra: AudioNode[];
+  /** every scheduled source (voice stealing stops them all) */
+  srcs?: AudioScheduledSourceNode[];
+  name?: SfxName;
+  pri?: number;
+  dead?: boolean;
 }
 
 interface ToneOpts {
@@ -88,9 +171,19 @@ interface RemoteSlot {
   id: string | number | null;
   o1: OscillatorNode;
   o2: OscillatorNode;
+  sub: OscillatorNode;
   lp: BiquadFilterNode;
   g: GainNode;
   panner: PannerNode;
+}
+
+interface AmbBed {
+  kind: AmbienceKind;
+  out: GainNode;
+  srcs: AudioScheduledSourceNode[];
+  nodes: AudioNode[];
+  /** crowd only: swell gain for big moments */
+  swell?: GainNode;
 }
 
 const midi = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
@@ -139,6 +232,26 @@ export class GameAudio {
   private mix!: GainNode;
   private sfxBus!: GainNode;
   private musicBus!: GainNode;
+  private uiBus!: GainNode;
+  private engineBus!: GainNode;
+  private ambBus!: GainNode;
+  /** de-harsh EQ on the world buses: [presence dip, high shelf, lowpass]; deepened by "Reduce harsh sounds" */
+  private tame: BiquadFilterNode[] = [];
+  private uiTame: BiquadFilterNode[] = [];
+  private harsh = false;
+  private amb: AmbBed | null = null;
+  private ambWant: string | null = null;
+  /** live one-shot voices (oldest first) */
+  private live: Voice[] = [];
+  private liveNodes = 0;
+  /** the game paused the context (pause menu): tab focus / taps must not resume it */
+  private userPaused = false;
+  private hiddenPaused = false;
+  private primed = false;
+  /** category of the one-shot being built */
+  private cur: CatSpec = CATS.weapon;
+  private curName: SfxName | null = null;
+  private forceBus: AudioBus | null = null;
   /** event ducking on the music only (big hits, kills, death) */
   private musicDuck!: GainNode;
   /** wall-scrape grind loop (player), built lazily */
@@ -155,11 +268,10 @@ export class GameAudio {
   private pulseWave!: PeriodicWave;
   private shapers = new Map<number, Float32Array<ArrayBuffer>>();
 
-  private vol = { master: 0.8, music: 0.5, sfx: 0.9 };
+  private vol = { master: 0.8, music: 0.5, sfx: 0.9, ui: 1, engine: 1 };
 
   private listenerPos = new THREE.Vector3();
   private active = 0;
-  private perName = new Map<SfxName, number>();
   private lastPlay = new Map<SfxName, number>();
 
   // music
@@ -201,9 +313,52 @@ export class GameAudio {
       const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
       if (!AC) return;
       this.attach(new AC({ latencyHint: 'interactive' }));
+      this.watchPage();
     }
-    const c = this.ctx as AudioContext;
-    if (!this.offline && c.state === 'suspended') c.resume().catch(() => {});
+    this.wake();
+  }
+
+  /**
+   * Resume a context the browser suspended / interrupted (autoplay policy, iOS call / lock screen), unless the
+   * game paused it or the tab is hidden. iOS Safari also needs one source started inside a gesture to unlock.
+   */
+  private wake() {
+    const c = this.ctx as AudioContext | null;
+    if (!c || this.offline) return;
+    if (!this.primed) {
+      this.primed = true;
+      try {
+        const s = c.createBufferSource();
+        s.buffer = c.createBuffer(1, 1, c.sampleRate);
+        s.connect(c.destination);
+        s.start(0);
+        s.onended = () => s.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (this.userPaused || (typeof document !== 'undefined' && document.hidden)) return;
+    if (c.state !== 'running') c.resume().catch(() => {});
+  }
+
+  /** Suspend while the tab is hidden; resume on return and on any later gesture (iOS "interrupted" state). */
+  private watchPage() {
+    if (typeof document === 'undefined') return;
+    document.addEventListener('visibilitychange', () => {
+      const c = this.ctx as AudioContext | null;
+      if (!c || this.offline) return;
+      if (document.hidden) {
+        if (c.state === 'running') {
+          this.hiddenPaused = true;
+          c.suspend().catch(() => {});
+        }
+      } else if (this.hiddenPaused) {
+        this.hiddenPaused = false;
+        if (!this.userPaused) c.resume().catch(() => {});
+      }
+    });
+    const kick = () => this.wake();
+    for (const ev of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(ev, kick, { capture: true, passive: true });
   }
 
   /** Build the graph on an existing context (used by unlock() and offline tests). */
@@ -225,20 +380,21 @@ export class GameAudio {
     for (let n = 1; n < N; n++) re[n] = (2 / (n * Math.PI)) * Math.sin(n * Math.PI * 0.25);
     this.pulseWave = c.createPeriodicWave(re, im);
 
-    // master chain
+    // master chain: gentle glue compression, then a fast limiter and a soft clipper whose ceiling is 0.97,
+    // so a dozen stacked explosions squash instead of clipping
     this.mix = c.createGain();
     const glue = c.createDynamicsCompressor();
-    glue.threshold.value = -14;
-    glue.knee.value = 10;
-    glue.ratio.value = 3;
-    glue.attack.value = 0.006;
-    glue.release.value = 0.2;
+    glue.threshold.value = -16;
+    glue.knee.value = 12;
+    glue.ratio.value = 2.5;
+    glue.attack.value = 0.008;
+    glue.release.value = 0.22;
     const limiter = c.createDynamicsCompressor();
-    limiter.threshold.value = -4;
-    limiter.knee.value = 2;
+    limiter.threshold.value = -3;
+    limiter.knee.value = 1;
     limiter.ratio.value = 20;
     limiter.attack.value = 0.001;
-    limiter.release.value = 0.12;
+    limiter.release.value = 0.1;
     const clip = c.createWaveShaper();
     clip.curve = this.softClipCurve();
     clip.oversample = '2x';
@@ -252,11 +408,38 @@ export class GameAudio {
     this.post = postSfx;
     this.mix.connect(this.muffleLp).connect(glue).connect(limiter).connect(clip).connect(this.masterVol).connect(c.destination);
 
+    // de-harsh EQ: a small presence dip always on (synth sources pile up at 2-5 kHz); deeper + lowpass when reduced
+    const makeTame = () => {
+      const pk = c.createBiquadFilter();
+      pk.type = 'peaking';
+      pk.frequency.value = 3200;
+      pk.Q.value = 0.9;
+      const hs = c.createBiquadFilter();
+      hs.type = 'highshelf';
+      hs.frequency.value = 7000;
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 0.5;
+      pk.connect(hs).connect(lp);
+      return [pk, hs, lp];
+    };
+    this.tame = makeTame();
+    this.tame[2].connect(this.mix);
+    this.uiTame = makeTame();
+    this.uiTame[2].connect(glue);
+
     this.sfxBus = c.createGain();
+    this.engineBus = c.createGain();
+    this.ambBus = c.createGain();
+    this.uiBus = c.createGain();
     this.musicBus = c.createGain();
-    this.sfxBus.connect(this.mix);
+    this.sfxBus.connect(this.tame[0]);
+    this.engineBus.connect(this.tame[0]);
+    this.ambBus.connect(this.mix);
+    this.uiBus.connect(this.uiTame[0]);
     this.musicDuck = c.createGain();
     this.musicBus.connect(this.musicDuck).connect(this.mix);
+    this.applyTame(true);
 
     // reverb from generated impulse
     const conv = c.createConvolver();
@@ -279,11 +462,38 @@ export class GameAudio {
       this.mode = 'off';
       this.musicMode(m);
     }
+    if (this.ambWant) this.ambience(this.ambWant);
   }
 
-  setVolumes(master: number, music: number, sfx: number) {
-    this.vol = { master: clamp01(master), music: clamp01(music), sfx: clamp01(sfx) };
+  /** Slider volumes 0..1. `ui` (interface sounds) and `engine` (karts, relative to Effects) keep their value when omitted. */
+  setVolumes(master: number, music: number, sfx: number, ui?: number, engine?: number) {
+    const n = (v: number | undefined, d: number) => (typeof v === 'number' && Number.isFinite(v) ? clamp01(v) : d);
+    this.vol = { master: n(master, 0.8), music: n(music, 0.5), sfx: n(sfx, 0.9), ui: n(ui, this.vol.ui), engine: n(engine, this.vol.engine) };
     this.applyVolumes(false);
+  }
+
+  /** Apply every audio setting at once (volumes + Reduce harsh sounds). */
+  applySettings(s: AudioSettings) {
+    this.setVolumes(s.master, s.music, s.sfx, s.uiVol, s.engineVol);
+    this.setReduceHarsh(!!s.reduceHarsh);
+  }
+
+  /** "Reduce harsh sounds": deeper presence dip, a high shelf and a lowpass on the effect + interface buses. */
+  setReduceHarsh(on: boolean) {
+    if (on === this.harsh) return;
+    this.harsh = on;
+    this.applyTame(false);
+  }
+
+  private applyTame(instant: boolean) {
+    if (!this.ctx || !this.tame.length) return;
+    const t = this.ctx.currentTime;
+    const set = (p: AudioParam, v: number) => (instant ? p.setValueAtTime(v, t) : p.setTargetAtTime(v, t, 0.05));
+    for (const [pk, hs, lp] of [this.tame, this.uiTame]) {
+      set(pk.gain, this.harsh ? -6 : -1.5);
+      set(hs.gain, this.harsh ? -7 : 0);
+      set(lp.frequency, this.harsh ? 6500 : 20000);
+    }
   }
 
   setQuality(q: Quality) {
@@ -305,10 +515,21 @@ export class GameAudio {
 
   /** Pause/resume all audio (e.g. game pause menu). */
   suspend() {
+    this.userPaused = true;
     if (this.ctx && !this.offline) (this.ctx as AudioContext).suspend().catch(() => {});
   }
   resume() {
+    this.userPaused = false;
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.hiddenPaused = true; // resumes when the tab comes back
+      return;
+    }
     if (this.ctx && !this.offline) (this.ctx as AudioContext).resume().catch(() => {});
+  }
+
+  /** Debug / perf: live one-shot voices, the nodes they hold, context state. */
+  debugStats() {
+    return { voices: this.live.length, nodes: this.liveNodes, state: this.ctx?.state ?? 'none', amb: this.amb?.kind ?? null };
   }
 
   dispose() {
@@ -321,6 +542,9 @@ export class GameAudio {
     this.remotes = [];
     this.session = null;
     this.an = null;
+    this.amb = null;
+    this.live = [];
+    this.liveNodes = 0;
   }
 
   private applyVolumes(instant: boolean) {
@@ -330,11 +554,17 @@ export class GameAudio {
       if (instant) p.setValueAtTime(v, t);
       else p.setTargetAtTime(v, t, 0.03);
     };
-    // squared taper feels more natural on sliders
-    set(this.masterVol.gain, this.vol.master * this.vol.master);
-    set(this.musicBus.gain, this.vol.music * this.vol.music * 0.8);
-    set(this.sfxBus.gain, this.vol.sfx);
-    if (this.post) set((this.post as GainNode).gain, this.vol.sfx);
+    // squared taper on every slider: equal steps feel like equal loudness steps
+    const sq = (v: number) => v * v;
+    set(this.masterVol.gain, sq(this.vol.master));
+    set(this.musicBus.gain, sq(this.vol.music) * 0.8);
+    // effects keep the old linear-ish feel around the default (0.9 -> 0.86)
+    const fx = Math.pow(this.vol.sfx, 1.5);
+    set(this.sfxBus.gain, fx);
+    set(this.engineBus.gain, fx * sq(this.vol.engine));
+    set(this.ambBus.gain, fx);
+    set(this.uiBus.gain, sq(this.vol.ui));
+    if (this.post) set((this.post as GainNode).gain, fx);
   }
 
   private tick() {
@@ -367,13 +597,17 @@ export class GameAudio {
     }
   }
 
-  private makePanner(pos: THREE.Vector3): PannerNode {
+  /**
+   * Positional panner. One-shots use cheap equal-power panning (dozens can overlap); the 3 looping remote
+   * engines get HRTF on High quality. Inverse distance: full level inside 7 m, about -19 dB at 60 m.
+   */
+  private makePanner(pos: THREE.Vector3, hrtf = false): PannerNode {
     const c = this.ctx!;
     const p = c.createPanner();
-    p.panningModel = this.quality === 'high' ? 'HRTF' : 'equalpower';
+    p.panningModel = hrtf && this.quality === 'high' ? 'HRTF' : 'equalpower';
     p.distanceModel = 'inverse';
-    p.refDistance = 6;
-    p.rolloffFactor = 1.3;
+    p.refDistance = 7;
+    p.rolloffFactor = 1.1;
     p.maxDistance = 250;
     this.setPannerPos(p, pos, false);
     return p;
@@ -458,13 +692,16 @@ export class GameAudio {
 
   private track(v: Voice, src: AudioScheduledSourceNode, stop: number) {
     src.stop(stop);
+    v.srcs?.push(src);
     if (stop >= v.end) {
       v.end = stop;
       v.last = src;
     }
   }
 
+  /** Click-free envelope: >= 1.5 ms attack from silence, exponential release to -80 dB before the source stops. */
   private env(p: AudioParam, t: number, a: number, g: number, hold: number, dur: number) {
+    a = Math.max(0.0015, a);
     p.setValueAtTime(0.0001, t);
     p.linearRampToValueAtTime(g, t + a);
     if (hold > 0) p.setValueAtTime(g, t + a + hold);
@@ -484,6 +721,7 @@ export class GameAudio {
     const g = c.createGain();
     this.env(g.gain, t, o.a ?? 0.002, o.g, o.hold ?? 0, o.dur);
     osc.connect(g).connect(o.dest ?? v.out);
+    v.extra.push(g);
     if (o.vib) {
       const l = c.createOscillator();
       l.frequency.value = o.vib[0];
@@ -492,6 +730,7 @@ export class GameAudio {
       l.connect(lg).connect(osc.detune);
       l.start(t);
       l.stop(t + o.dur + 0.05);
+      v.extra.push(lg);
     }
     osc.start(t);
     this.track(v, osc, t + o.dur + 0.05);
@@ -512,26 +751,48 @@ export class GameAudio {
     const g = c.createGain();
     this.env(g.gain, t, o.a ?? 0.002, o.g, o.hold ?? 0, o.dur);
     src.connect(flt).connect(g).connect(o.dest ?? v.out);
+    v.extra.push(flt, g);
     src.start(t, Math.random() * 2);
     this.track(v, src, t + o.dur + 0.05);
     return flt;
   }
 
+  /**
+   * A one-shot voice on the current category's bus. gain x TRIM x random level (+-volVar dB). Positional voices go
+   * through an air-absorption lowpass (darker with distance) and a panner; the reverb send grows a little with
+   * distance so far sounds read as far.
+   */
   private voice(pos: THREE.Vector3 | undefined, gain: number, verb: number, pitchVar = 0.06): Voice {
     const c = this.ctx!;
+    const spec = this.cur;
+    const name = this.curName;
     const out = c.createGain();
-    out.gain.value = gain;
-    const v: Voice = { t: c.currentTime + 0.005, r: 1 + (Math.random() * 2 - 1) * pitchVar, out, end: 0, extra: [] };
-    let dest: AudioNode = this.sfxBus;
+    const jitter = spec.volVar > 0 ? Math.pow(10, ((Math.random() * 2 - 1) * spec.volVar) / 20) : 1;
+    out.gain.value = gain * (name ? TRIM[name] ?? 1 : 1) * jitter;
+    const v: Voice = { t: c.currentTime + 0.005, r: 1 + (Math.random() * 2 - 1) * pitchVar, out, end: 0, extra: [], srcs: [], pri: spec.pri };
+    const bus = (this.forceBus ?? spec.bus) === 'ui' ? this.uiBus : this.sfxBus;
+    let dest: AudioNode = bus;
+    let wet = 1;
     if (pos) {
+      const d = pos.distanceTo(this.listenerPos);
       v.panner = this.makePanner(pos);
-      v.panner.connect(this.sfxBus);
+      v.panner.connect(bus);
       dest = v.panner;
+      if (d > 12) {
+        const air = c.createBiquadFilter();
+        air.type = 'lowpass';
+        air.Q.value = 0.5;
+        air.frequency.value = Math.max(1800, 20000 / (1 + Math.pow((d - 12) / 22, 1.4)));
+        air.connect(v.panner);
+        v.extra.push(air);
+        dest = air;
+      }
+      wet = 1 + Math.min(1, d / 60) * 0.8;
     }
     out.connect(dest);
     if (verb > 0) {
       const s = c.createGain();
-      s.gain.value = verb;
+      s.gain.value = verb * wet * 0.85;
       out.connect(s).connect(this.verbIn);
       v.extra.push(s);
     }
@@ -539,15 +800,23 @@ export class GameAudio {
   }
 
   private finish(v: Voice, name: SfxName) {
+    v.name = name;
+    const n = v.extra.length + (v.srcs?.length ?? 0) + (v.panner ? 2 : 1);
     this.active++;
-    this.perName.set(name, (this.perName.get(name) ?? 0) + 1);
+    this.liveNodes += n;
+    this.live.push(v);
+    let ended = false;
     const done = () => {
+      if (ended) return;
+      ended = true;
       this.active--;
-      this.perName.set(name, Math.max(0, (this.perName.get(name) ?? 1) - 1));
+      this.liveNodes -= n;
+      const i = this.live.indexOf(v);
+      if (i >= 0) this.live.splice(i, 1);
       try {
         v.out.disconnect();
         v.panner?.disconnect();
-        for (const n of v.extra) n.disconnect();
+        for (const x of v.extra) x.disconnect();
       } catch {
         /* ignore */
       }
@@ -556,25 +825,74 @@ export class GameAudio {
     else done();
   }
 
+  /** Voice stealing: fade the voice out over ~30 ms and stop its sources (onended then frees its nodes). */
+  private steal(v: Voice) {
+    if (v.dead || !this.ctx) return;
+    v.dead = true;
+    const t = this.ctx.currentTime;
+    v.out.gain.cancelScheduledValues(t);
+    v.out.gain.setTargetAtTime(0, t, 0.01);
+    for (const s of v.srcs ?? []) {
+      try {
+        s.stop(t + 0.06);
+      } catch {
+        /* not started yet / already stopped */
+      }
+    }
+  }
+
   // ================= one-shots =================
 
-  /** Play a one-shot. With `pos`, it is spatialised relative to the listener. */
-  play(name: SfxName, pos?: THREE.Vector3, amt = 1) {
+  /**
+   * Play a one-shot. With `pos`, it is spatialised relative to the listener (distance level, pan, air lowpass).
+   * `bus` forces the interface bus for menu cues that reuse a game sound (see playUi).
+   */
+  play(name: SfxName, pos?: THREE.Vector3, amt = 1, bus?: AudioBus) {
     if (!this.ctx) return;
-    // polyphony / rate limiting
     const now = this.ctx.currentTime;
-    const cap = name === 'blaster' ? 8 : name === 'ui_hover' || name === 'mine_beep' || name === 'lock_on' || name === 'incoming' || name === 'lance_charge' ? 3 : 6;
-    if (this.active > 48 || (this.perName.get(name) ?? 0) >= cap) return;
-    const minGap = name === 'ui_hover' ? 0.04 : name === 'blaster' ? 0.03 : 0.012;
+    const spec = CATS[CAT_OF[name] ?? 'weapon'];
+    const ui = (bus ?? spec.bus) === 'ui';
+    // a suspended context (pause menu, hidden tab) would queue world sounds and fire them all at once on resume
+    if (!this.offline && this.ctx.state !== 'running' && !ui) return;
+    // rate limit
+    const minGap = GAP[name] ?? 0.012;
     if (!this.offline && now - (this.lastPlay.get(name) ?? -1) < minGap) return;
+    // culled if far away (inaudible under the mix anyway)
+    if (pos && pos.distanceTo(this.listenerPos) > 160) return;
+    // per-sound cap: steal the oldest copy
+    const cap = CAP[name] ?? 4;
+    const mine = this.live.filter((x) => x.name === name && !x.dead);
+    if (mine.length >= cap) this.steal(mine[0]);
+    // global cap: steal the oldest lowest-priority voice, or drop this one if everything playing matters more
+    const alive = this.live.filter((x) => !x.dead);
+    if (alive.length >= MAX_VOICES) {
+      let victim: Voice | null = null;
+      for (const x of alive) if (!victim || (x.pri ?? 0) < (victim.pri ?? 0)) victim = x;
+      if (!victim || (victim.pri ?? 0) > spec.pri) return;
+      this.steal(victim);
+    }
     this.lastPlay.set(name, now);
-    // culled if very far away
-    if (pos && pos.distanceTo(this.listenerPos) > 220) return;
 
     this.amt = amt;
+    this.cur = spec;
+    this.curName = name;
+    this.forceBus = bus ?? null;
     const v = this.build(name, pos);
     this.amt = 1;
+    this.cur = CATS.weapon;
+    this.curName = null;
+    this.forceBus = null;
     this.finish(v, name);
+    // the stadium crowd reacts to big moments
+    if (this.amb?.swell && (name === 'explosion' || name === 'kill_confirm' || name === 'ko_medal' || name === 'wreck')) {
+      const d = pos ? pos.distanceTo(this.listenerPos) : 0;
+      if (d < 60) this.crowdSwell(name === 'explosion' ? 0.5 * (1 - d / 60) : 1);
+    }
+  }
+
+  /** Menu / notification cue on the interface bus (UI volume, never muffled), whatever sound it reuses. */
+  playUi(name: SfxName, amt = 1) {
+    this.play(name, undefined, amt, 'ui');
   }
 
   private build(name: SfxName, pos?: THREE.Vector3): Voice {
@@ -612,9 +930,11 @@ export class GameAudio {
         return v;
       }
       case 'mine_beep': {
+        // armed-mine blip: was a 2 kHz square + 4 kHz sine (the most piercing sound in the game)
         const v = this.voice(pos, 1.75, 0.1, 0.0);
-        this.tone(v, { type: 'square', f: 1975, dur: 0.07, hold: 0.03, g: 0.12 });
-        this.tone(v, { type: 'sine', f: 3950, dur: 0.05, g: 0.08 });
+        this.tone(v, { type: 'triangle', f: 1568, dur: 0.07, hold: 0.03, g: 0.16 });
+        this.tone(v, { type: 'square', f: 1568, dur: 0.04, g: 0.025 });
+        this.tone(v, { type: 'sine', f: 784, dur: 0.06, g: 0.06 });
         return v;
       }
       case 'pulse': {
@@ -683,9 +1003,9 @@ export class GameAudio {
         const a = Math.max(0.1, Math.min(1.6, this.amt));
         const v = this.voice(pos, 1.2 + 0.3 * Math.min(1, a), 0.15 + 0.1 * Math.min(1, a), 0.08);
         const d = this.shaper(v.out, 3, v);
-        this.noise(v, { type: 'highpass', f: 4200, dur: 0.03, g: 0.35 }); // tick (always)
-        this.tone(v, { type: 'sine', f: 1630, dur: 0.18, g: 0.07 });
-        this.tone(v, { type: 'sine', f: 2410, dur: 0.12, g: 0.05 });
+        this.noise(v, { type: 'bandpass', f: 3600, q: 0.8, dur: 0.03, g: 0.35 }); // tick (always)
+        this.tone(v, { type: 'sine', f: 1630, dur: 0.16, g: 0.055 });
+        this.tone(v, { type: 'sine', f: 2410, dur: 0.1, g: 0.03 });
         this.noise(v, { type: 'bandpass', f: 1400, q: 1, dur: 0.15, g: 0.25 + 0.25 * Math.min(1, a), dest: d });
         this.tone(v, { type: 'square', f: 420, f2: 300, dur: 0.12, g: 0.08, dest: d }); // metal clank
         if (a > 0.3) this.tone(v, { type: 'sine', f: 160, f2: 50, dur: 0.25, g: 0.35 + 0.35 * Math.min(1, a) }); // body thump
@@ -783,18 +1103,20 @@ export class GameAudio {
       }
       case 'crate_break': {
         const v = this.voice(pos, 0.8, 0.15, 0.08);
-        this.noise(v, { type: 'bandpass', f: 2800, q: 1.2, dur: 0.08, g: 0.45 }); // shell crack
+        this.noise(v, { type: 'bandpass', f: 1900, q: 1, dur: 0.07, g: 0.45 }); // shell crack
+        this.tone(v, { type: 'sine', f: 170, f2: 90, dur: 0.12, g: 0.4 }); // hollow thump
         this.tone(v, { type: 'triangle', f: 520, f2: 260, dur: 0.12, g: 0.18 });
-        for (let i = 0; i < 4; i++) this.noise(v, { type: 'bandpass', f: rnd(1800, 4200), q: 3, at: 0.05 + rnd(0, 0.25), dur: 0.03, g: rnd(0.06, 0.14) }); // bits landing
+        for (let i = 0; i < 4; i++) this.noise(v, { type: 'bandpass', f: rnd(1500, 3400), q: 2.5, at: 0.05 + rnd(0, 0.25), dur: 0.03, g: rnd(0.06, 0.12) }); // bits landing
         return v;
       }
       case 'pickup': {
         const v = this.voice(pos, 0.9, 0.2, 0.0);
         [76, 80, 83, 88].forEach((m, i) => {
-          this.tone(v, { type: 'square', f: midi(m), at: i * 0.045, dur: 0.12, g: 0.07 });
-          this.tone(v, { type: 'triangle', f: midi(m), at: i * 0.045, dur: 0.22, g: 0.15 });
+          this.tone(v, { type: 'square', f: midi(m), at: i * 0.045, dur: 0.1, g: 0.045 });
+          this.tone(v, { type: 'triangle', f: midi(m), at: i * 0.045, dur: 0.22, g: 0.16 });
         });
-        this.noise(v, { type: 'highpass', f: 7000, at: 0.12, a: 0.03, dur: 0.3, g: 0.12 }); // sparkle
+        this.noise(v, { type: 'bandpass', f: 2600, q: 2, dur: 0.012, g: 0.2 }); // grab click
+        this.noise(v, { type: 'highpass', f: 6500, at: 0.12, a: 0.03, dur: 0.28, g: 0.07 }); // sparkle
         return v;
       }
       case 'wall_hit': {
@@ -841,7 +1163,8 @@ export class GameAudio {
       }
       case 'countdown_beep': {
         const v = this.voice(undefined, 0.6, 0.15, 0.0);
-        this.tone(v, { type: 'square', f: 880, dur: 0.2, hold: 0.1, g: 0.12 });
+        this.tone(v, { type: 'square', f: 880, dur: 0.2, hold: 0.1, g: 0.07 });
+        this.tone(v, { type: 'triangle', f: 880, dur: 0.25, hold: 0.1, g: 0.14 });
         this.tone(v, { type: 'sine', f: 880, dur: 0.3, hold: 0.1, g: 0.25 });
         return v;
       }
@@ -854,17 +1177,18 @@ export class GameAudio {
         this.tone(v, { type: 'sine', f: 110, f2: 50, dur: 0.3, g: 0.4 });
         return v;
       }
+      // ---- interface family: a soft pitched tick (triangle / sine body 1-2 kHz) + a band-limited click
       case 'ui_click': {
-        const v = this.voice(undefined, 2.0, 0.05, 0.03);
-        this.tone(v, { type: 'triangle', f: 1900, f2: 1100, dur: 0.05, g: 0.3 });
-        this.noise(v, { type: 'bandpass', f: 4500, q: 2, dur: 0.02, g: 0.3 });
-        this.tone(v, { type: 'sine', f: 200, f2: 120, dur: 0.05, g: 0.2 });
+        const v = this.voice(undefined, 1.6, 0.04, 0.025);
+        this.tone(v, { type: 'triangle', f: 1320, f2: 990, sweep: 0.04, dur: 0.06, g: 0.3 });
+        this.tone(v, { type: 'sine', f: 240, f2: 150, dur: 0.05, g: 0.25 }); // soft body
+        this.noise(v, { type: 'bandpass', f: 2800, q: 1.4, dur: 0.012, g: 0.22 });
         return v;
       }
       case 'ui_hover': {
-        const v = this.voice(undefined, 1.75, 0.03, 0.03);
-        this.tone(v, { type: 'sine', f: 2600, dur: 0.035, g: 0.18 });
-        this.noise(v, { type: 'highpass', f: 8000, dur: 0.015, g: 0.08 });
+        const v = this.voice(undefined, 1.2, 0.03, 0.02);
+        this.tone(v, { type: 'sine', f: 1760, f2: 1700, a: 0.004, dur: 0.03, g: 0.14 });
+        this.noise(v, { type: 'bandpass', f: 2600, q: 2, dur: 0.008, g: 0.06 });
         return v;
       }
       // ---- weapon set 2 + weapon UX
@@ -873,8 +1197,8 @@ export class GameAudio {
         const d = this.shaper(v.out, 3, v);
         this.noise(v, { type: 'highpass', f: 2500, dur: 0.04, g: 0.5 }); // pneumatic crack
         this.tone(v, { type: 'sine', f: 140, f2: 60, dur: 0.18, g: 0.5 });
-        this.tone(v, { type: 'sawtooth', f: 900, f2: 2600, sweep: 0.35, a: 0.01, dur: 0.4, g: 0.06, dest: d }); // reel whine
-        this.noise(v, { type: 'bandpass', f: 4200, q: 6, a: 0.02, dur: 0.35, g: 0.18 }); // cable hiss
+        this.tone(v, { type: 'sawtooth', f: 700, f2: 1800, sweep: 0.35, a: 0.01, dur: 0.4, g: 0.05, dest: d }); // reel whine
+        this.noise(v, { type: 'bandpass', f: 3000, q: 4, a: 0.02, dur: 0.35, g: 0.1 }); // cable hiss
         return v;
       }
       case 'reel_hit': {
@@ -896,9 +1220,11 @@ export class GameAudio {
       }
       case 'ignite': {
         const v = this.voice(pos, 1.1, 0.3);
-        this.noise(v, { type: 'bandpass', f: 300, f2: 2400, sweep: 0.25, q: 0.9, a: 0.03, dur: 1.2, hold: 0.3, g: 0.7 }); // whoomp
+        // whoomp: the band now tops out at 1.3 kHz and falls back (it used to hold at 2.4 kHz: a 1 s hiss)
+        this.noise(v, { type: 'bandpass', f: 220, f2: 1300, sweep: 0.2, q: 0.8, a: 0.03, dur: 1.1, hold: 0.2, g: 0.6 });
+        this.noise(v, { type: 'lowpass', f: 500, f2: 200, a: 0.04, dur: 1.0, hold: 0.2, g: 0.4 }); // flame body
         this.tone(v, { type: 'sine', f: 90, f2: 40, dur: 0.4, g: 0.5 });
-        for (let i = 0; i < 8; i++) this.noise(v, { type: 'highpass', f: rnd(2500, 6000), at: rnd(0.1, 1.0), dur: 0.03, g: rnd(0.05, 0.15) }); // crackle
+        for (let i = 0; i < 8; i++) this.noise(v, { type: 'bandpass', f: rnd(1500, 3800), q: 1.5, at: rnd(0.1, 1.0), dur: 0.025, g: rnd(0.04, 0.1) }); // crackle
         return v;
       }
       case 'lance_charge': {
@@ -914,14 +1240,14 @@ export class GameAudio {
         this.noise(v, { type: 'highpass', f: 3500, dur: 0.05, g: 0.6 });
         this.tone(v, { type: 'sawtooth', f: 3200, f2: 120, sweep: 0.3, dur: 0.4, g: 0.18, dest: d }); // zap fall
         this.tone(v, { type: 'sine', f: 70, f2: 35, dur: 0.5, g: 0.6 });
-        this.tone(v, { type: 'sine', f: 4400, f2: 2200, dur: 0.5, g: 0.05 }); // ring
+        this.tone(v, { type: 'sine', f: 3300, f2: 1800, dur: 0.5, g: 0.04 }); // ring
         return v;
       }
       case 'mortar': {
         const v = this.voice(pos, 1.2, 0.3);
         this.tone(v, { type: 'sine', f: 95, f2: 45, dur: 0.35, g: 0.8 }); // tube thump
         this.noise(v, { type: 'lowpass', f: 900, f2: 200, dur: 0.3, g: 0.5 });
-        this.tone(v, { type: 'sine', f: 2400, f2: 700, sweep: 1.05, at: 0.15, a: 0.1, dur: 1.0, g: 0.06 }); // falling whistle
+        this.tone(v, { type: 'sine', f: 2000, f2: 600, sweep: 1.05, at: 0.15, a: 0.1, dur: 1.0, g: 0.045 }); // falling whistle
         return v;
       }
       case 'ram_on': {
@@ -943,20 +1269,31 @@ export class GameAudio {
         return v;
       }
       case 'lock_on': {
+        // two rising ticks (triangle: the square version buzzed)
         const v = this.voice(undefined, 0.6, 0.05, 0.0);
-        this.tone(v, { type: 'square', f: 1568, dur: 0.05, g: 0.08 });
-        this.tone(v, { type: 'square', f: 2093, at: 0.07, dur: 0.07, g: 0.08 });
+        this.tone(v, { type: 'triangle', f: 1568, dur: 0.05, g: 0.14 });
+        this.tone(v, { type: 'triangle', f: 2093, at: 0.07, dur: 0.07, g: 0.13 });
+        this.tone(v, { type: 'square', f: 1568, dur: 0.03, g: 0.02 });
         return v;
       }
       case 'incoming': {
+        // falling two-tone warning: keeps a little square edge so it cuts through, mostly triangle
         const v = this.voice(undefined, 0.7, 0.05, 0.0);
-        this.tone(v, { type: 'square', f: 880, dur: 0.08, hold: 0.04, g: 0.1 });
-        this.tone(v, { type: 'square', f: 659, at: 0.1, dur: 0.08, hold: 0.04, g: 0.1 });
+        this.tone(v, { type: 'triangle', f: 880, dur: 0.09, hold: 0.04, g: 0.15 });
+        this.tone(v, { type: 'square', f: 880, dur: 0.08, hold: 0.03, g: 0.035 });
+        this.tone(v, { type: 'triangle', f: 659, at: 0.1, dur: 0.09, hold: 0.04, g: 0.15 });
+        this.tone(v, { type: 'square', f: 659, at: 0.1, dur: 0.08, hold: 0.03, g: 0.035 });
         return v;
       }
       case 'item_roll': {
         const v = this.voice(undefined, 0.5, 0.05, 0.0);
-        for (let i = 0; i < 8; i++) this.tone(v, { type: 'triangle', f: midi(84 + (i % 2) * 3), at: i * 0.07, dur: 0.04, g: 0.08 });
+        // roulette: 8 crisp ticks slowing down slightly, each a pitched blip + a short click
+        let at = 0;
+        for (let i = 0; i < 8; i++) {
+          this.tone(v, { type: 'triangle', f: midi(84 + (i % 2) * 3), at, dur: 0.04, g: 0.09 });
+          this.noise(v, { type: 'bandpass', f: 3000, q: 2, at, dur: 0.008, g: 0.07 });
+          at += 0.06 + i * 0.004;
+        }
         return v;
       }
       case 'item_slot': {
@@ -967,9 +1304,12 @@ export class GameAudio {
         return v;
       }
       case 'mount_click': {
+        // two-step latch: the UI click family, lower
         const v = this.voice(pos, 0.9, 0.05, 0.05);
-        this.noise(v, { type: 'bandpass', f: 3400, q: 5, dur: 0.03, g: 0.4 });
-        this.noise(v, { type: 'bandpass', f: 2200, q: 5, at: 0.06, dur: 0.03, g: 0.3 });
+        this.noise(v, { type: 'bandpass', f: 2600, q: 3, dur: 0.025, g: 0.36 });
+        this.tone(v, { type: 'triangle', f: 880, f2: 700, dur: 0.04, g: 0.12 });
+        this.noise(v, { type: 'bandpass', f: 1900, q: 3, at: 0.06, dur: 0.025, g: 0.28 });
+        this.tone(v, { type: 'triangle', f: 660, f2: 520, at: 0.06, dur: 0.04, g: 0.1 });
         return v;
       }
       // ---- weapons wave 3
@@ -985,10 +1325,11 @@ export class GameAudio {
       }
       case 'carom_bounce': {
         const v = this.voice(pos, 1.6, 0.15, 0.1);
-        const d = this.shaper(v.out, 4, v);
-        this.noise(v, { type: 'bandpass', f: 2600, q: 2, dur: 0.06, g: 0.7, dest: d }); // skid on the wall
-        this.tone(v, { type: 'square', f: 1900, f2: 1500, dur: 0.12, g: 0.08 });
-        this.tone(v, { type: 'triangle', f: 2480, dur: 0.3, g: 0.07, vib: [11, 30] }); // ping
+        const d = this.shaper(v.out, 2.5, v);
+        this.noise(v, { type: 'bandpass', f: 1600, q: 1.2, dur: 0.06, g: 0.6, dest: d }); // skid on the wall
+        this.tone(v, { type: 'triangle', f: 1500, f2: 1200, dur: 0.12, g: 0.1 });
+        this.tone(v, { type: 'sine', f: 1860, dur: 0.3, g: 0.07, vib: [11, 30] }); // ping
+        this.tone(v, { type: 'sine', f: 180, f2: 110, dur: 0.08, g: 0.3 }); // knock
         return v;
       }
       case 'drone_launch': {
@@ -1010,7 +1351,7 @@ export class GameAudio {
       case 'emp_charge': {
         const v = this.voice(pos, 1.0, 0.1, 0.02);
         this.tone(v, { type: 'sawtooth', f: 60, f2: 240, sweep: 0.35, a: 0.03, dur: 0.38, g: 0.12, vib: [50, 25] }); // capacitor whine + mains buzz
-        for (let i = 0; i < 6; i++) this.noise(v, { type: 'highpass', f: rnd(3000, 7000), at: rnd(0, 0.33), dur: 0.02, g: 0.2 });
+        for (let i = 0; i < 6; i++) this.noise(v, { type: 'bandpass', f: rnd(2400, 5000), q: 2, at: rnd(0, 0.33), dur: 0.02, g: 0.14 }); // sparks
         return v;
       }
       case 'emp': {
@@ -1095,10 +1436,10 @@ export class GameAudio {
         return v;
       }
       case 'count_tick': {
-        // reward count-up: a short dry click with a faint pitched tail
-        const v = this.voice(undefined, 1.1, 0.0, 0.08);
-        this.tone(v, { type: 'triangle', f: 2400, f2: 1800, dur: 0.035, g: 0.16 });
-        this.noise(v, { type: 'bandpass', f: 5200, q: 3, dur: 0.015, g: 0.14 });
+        // reward count-up: the UI tick, higher and drier
+        const v = this.voice(undefined, 1.1, 0.0, 0.06);
+        this.tone(v, { type: 'triangle', f: 1760, f2: 1480, dur: 0.035, g: 0.18 });
+        this.noise(v, { type: 'bandpass', f: 3000, q: 2, dur: 0.01, g: 0.12 });
         return v;
       }
       case 'level_up': {
@@ -1147,24 +1488,25 @@ export class GameAudio {
   private buildEngine() {
     const c = this.ctx!;
     const t = c.currentTime;
+    const bus = this.engineBus;
     const out = c.createGain();
     out.gain.value = 0;
     const sendVerb = c.createGain();
-    sendVerb.gain.value = 0.06;
-    out.connect(this.sfxBus);
+    sendVerb.gain.value = 0.05;
+    out.connect(bus);
     out.connect(sendVerb).connect(this.verbIn);
 
     const pre = c.createGain();
     const drive = c.createWaveShaper();
-    drive.curve = this.driveCurve(1.35); // softer saturation (was 2.2: harsh at high rpm)
+    drive.curve = this.driveCurve(1.35); // soft saturation (2.2 was harsh at high rpm)
     drive.oversample = '2x';
     const body = c.createBiquadFilter(); // exhaust resonance
     body.type = 'peaking';
-    body.Q.value = 2;
+    body.Q.value = 1.6;
     body.gain.value = 4;
     const lp = c.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.Q.value = 1.2;
+    lp.Q.value = 0.8; // was 1.2: the resonant peak whistled on throttle
     const hp = c.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.value = 45;
@@ -1172,11 +1514,24 @@ export class GameAudio {
 
     const f0Params: { p: AudioParam; mul: number }[] = [];
     const oscs: OscillatorNode[] = [];
+    // slow irregular wobble on every partial (two LFOs at unrelated rates): a held rpm no longer sounds like a test tone
+    const wob = c.createGain();
+    wob.gain.value = 1;
+    for (const [f, d] of [[0.7, 5], [3.1, 3]]) {
+      const l = c.createOscillator();
+      l.frequency.value = f;
+      const lg = c.createGain();
+      lg.gain.value = d;
+      l.connect(lg).connect(wob);
+      l.start(t);
+      oscs.push(l);
+    }
     const addOsc = (type: OscillatorType | 'pulse', mul: number, gain: number, detune = 0) => {
       const o = c.createOscillator();
       if (type === 'pulse') o.setPeriodicWave(this.pulseWave);
       else o.type = type;
       o.detune.value = detune;
+      wob.connect(o.detune);
       const g = c.createGain();
       g.gain.value = gain;
       o.connect(g).connect(pre);
@@ -1185,10 +1540,10 @@ export class GameAudio {
       f0Params.push({ p: o.frequency, mul });
       return o;
     };
-    addOsc('sawtooth', 1, 0.32);
-    addOsc('pulse', 1, 0.22, 9);
-    addOsc('sawtooth', 2, 0.05, -7);
-    addOsc('sine', 0.5, 0.35);
+    addOsc('sawtooth', 1, 0.3);
+    addOsc('pulse', 1, 0.16, 9);
+    addOsc('sawtooth', 2, 0.04, -7);
+    addOsc('sine', 0.5, 0.4);
 
     // combustion noise chopped at firing rate
     const nsrc = c.createBufferSource();
@@ -1198,11 +1553,11 @@ export class GameAudio {
     noiseBp.type = 'bandpass';
     noiseBp.Q.value = 1.1;
     const nAmp = c.createGain();
-    nAmp.gain.value = 0.16;
+    nAmp.gain.value = 0.14;
     const am = c.createOscillator();
     am.type = 'square';
     const amDepth = c.createGain();
-    amDepth.gain.value = 0.22;
+    amDepth.gain.value = 0.2;
     am.connect(amDepth).connect(nAmp.gain);
     nsrc.connect(noiseBp).connect(nAmp).connect(pre);
     nsrc.start(t);
@@ -1210,31 +1565,43 @@ export class GameAudio {
     oscs.push(am);
     f0Params.push({ p: am.frequency, mul: 1 });
 
-    // tyre squeal
+    // tyre squeal: rubber, not a whistle. A broad band of noise around 1.1-1.6 kHz (Q 3.5, was 7 at 1.6-2.5 kHz),
+    // a low scrub layer for body, and two soft sine partials with a slow flutter, all under a 2.8 kHz lowpass
     const squeal = c.createGain();
     squeal.gain.value = 0;
-    squeal.connect(this.sfxBus);
+    const sqLp = c.createBiquadFilter();
+    sqLp.type = 'lowpass';
+    sqLp.frequency.value = 2800;
+    sqLp.Q.value = 0.5;
+    squeal.connect(sqLp).connect(bus);
     const squealBp = c.createBiquadFilter();
     squealBp.type = 'bandpass';
-    squealBp.frequency.value = 1900;
-    squealBp.Q.value = 7;
+    squealBp.frequency.value = 1250;
+    squealBp.Q.value = 3.5;
     const sn = c.createBufferSource();
     sn.buffer = this.noiseBuf;
     sn.loop = true;
     const snG = c.createGain();
-    snG.gain.value = 0.9;
+    snG.gain.value = 0.8;
     sn.connect(squealBp).connect(snG).connect(squeal);
+    const scrubLp = c.createBiquadFilter();
+    scrubLp.type = 'lowpass';
+    scrubLp.frequency.value = 420;
+    const scrubG = c.createGain();
+    scrubG.gain.value = 0.45;
+    sn.connect(scrubLp).connect(scrubG).connect(squeal);
     sn.start(t, 1);
     const squealOsc: OscillatorNode[] = [];
     const flutter = c.createOscillator();
-    flutter.frequency.value = 9;
+    flutter.frequency.value = 6.5;
     const flutterG = c.createGain();
-    flutterG.gain.value = 35;
+    flutterG.gain.value = 22;
     flutter.connect(flutterG);
     flutter.start(t);
-    for (const [f, g] of [[1150, 0.12], [1720, 0.06]]) {
+    oscs.push(flutter);
+    for (const [f, g] of [[930, 0.05], [1395, 0.022]]) {
       const o = c.createOscillator();
-      o.type = 'triangle';
+      o.type = 'sine';
       o.frequency.value = f;
       flutterG.connect(o.frequency);
       const og = c.createGain();
@@ -1244,25 +1611,32 @@ export class GameAudio {
       squealOsc.push(o);
     }
 
-    // boost whoosh + turbo whine
+    // boost: an air rush, a low flame roar you feel more than hear, and a soft turbo whine
     const whoosh = c.createGain();
     whoosh.gain.value = 0;
-    whoosh.connect(this.sfxBus);
+    whoosh.connect(bus);
     const whooshBp = c.createBiquadFilter();
     whooshBp.type = 'bandpass';
-    whooshBp.frequency.value = 900;
-    whooshBp.Q.value = 0.8;
+    whooshBp.frequency.value = 700;
+    whooshBp.Q.value = 0.7;
     const wn = c.createBufferSource();
     wn.buffer = this.noiseBuf;
     wn.loop = true;
     wn.connect(whooshBp).connect(whoosh);
+    const roarLp = c.createBiquadFilter();
+    roarLp.type = 'lowpass';
+    roarLp.frequency.value = 240;
+    roarLp.Q.value = 0.9;
+    const roarG = c.createGain();
+    roarG.gain.value = 1.6;
+    wn.connect(roarLp).connect(roarG).connect(whoosh);
     wn.start(t, 2);
     const whine = c.createOscillator();
     whine.type = 'sine';
-    whine.frequency.value = 2600;
+    whine.frequency.value = 1300;
     const whineG = c.createGain();
     whineG.gain.value = 0;
-    whine.connect(whineG).connect(this.sfxBus);
+    whine.connect(whineG).connect(bus);
     whine.start(t);
 
     // wind / rolling noise
@@ -1274,7 +1648,7 @@ export class GameAudio {
     const rn = c.createBufferSource();
     rn.buffer = this.noiseBuf;
     rn.loop = true;
-    rn.connect(windLp).connect(wind).connect(this.sfxBus);
+    rn.connect(windLp).connect(wind).connect(bus);
     rn.start(t, 0.5);
 
     this.eng = {
@@ -1320,29 +1694,29 @@ export class GameAudio {
     const f0 = 34 + rpm * 150; // lower ceiling: no screaming top end
     for (const fp of e.f0Params) fp.p.setTargetAtTime(f0 * fp.mul, t, 0.025);
     e.noiseBp.frequency.setTargetAtTime(f0 * 6, t, 0.05);
-    e.body.frequency.setTargetAtTime(220 + rpm * 500, t, 0.05);
+    e.body.frequency.setTargetAtTime(220 + rpm * 480, t, 0.05);
 
     const cut = e.shiftT > 0 ? 0.35 : 1;
     const load = thr * cut;
-    e.lp.frequency.setTargetAtTime(340 + rpm * 1000 + load * 1300, t, 0.06);
-    const g = active ? (0.06 + 0.04 * load + 0.03 * rpm) * (e.shiftT > 0 ? 0.75 : 1) : 0;
+    // brightness follows load, capped near 2 kHz (was 2.6 kHz with a resonant peak)
+    e.lp.frequency.setTargetAtTime(320 + rpm * 800 + load * 900, t, 0.06);
+    const g = active ? (0.06 + 0.035 * load + 0.025 * rpm) * (e.shiftT > 0 ? 0.75 : 1) : 0;
     e.gain.gain.setTargetAtTime(g, t, active ? 0.08 : 0.25);
 
-    // tyre squeal
-    // squeal layers: base hiss + tonal partials, pitched up and thickened per mini-turbo tier
-    const sq = active && drifting && s > 5 ? 0.12 + 0.12 * clamp01(s / 23) + 0.025 * driftTier : 0;
-    e.squeal.gain.setTargetAtTime(sq, t, sq > 0 ? 0.05 : 0.12);
-    e.squealBp.frequency.setTargetAtTime(1600 + 600 * clamp01(s / 23) + 220 * driftTier + rnd(-80, 80), t, 0.05);
-    const pitch = 1 + 0.06 * driftTier;
-    e.squealOsc[0].detune.setTargetAtTime(1200 * Math.log2(pitch), t, 0.06);
-    e.squealOsc[1].detune.setTargetAtTime(1200 * Math.log2(pitch * 1.02), t, 0.06);
+    // tyre squeal, pitched up and thickened a touch per mini-turbo tier
+    const sq = active && drifting && s > 5 ? 0.07 + 0.06 * clamp01(s / 23) + 0.012 * driftTier : 0;
+    e.squeal.gain.setTargetAtTime(sq, t, sq > 0 ? 0.06 : 0.12);
+    e.squealBp.frequency.setTargetAtTime(1100 + 350 * clamp01(s / 23) + 110 * driftTier + rnd(-60, 60), t, 0.08);
+    const pitch = 1 + 0.05 * driftTier;
+    e.squealOsc[0].detune.setTargetAtTime(1200 * Math.log2(pitch), t, 0.08);
+    e.squealOsc[1].detune.setTargetAtTime(1200 * Math.log2(pitch * 1.02), t, 0.08);
 
     // boost
     const b = active && boosting ? 1 : 0;
-    e.whoosh.gain.setTargetAtTime(b * 0.32, t, b ? 0.05 : 0.25);
-    e.whooshBp.frequency.setTargetAtTime(700 + rpm * 1800, t, 0.1);
-    e.whine.frequency.setTargetAtTime(2200 + rpm * 2000, t, 0.08);
-    e.whineG.gain.setTargetAtTime(b * 0.012, t, 0.1);
+    e.whoosh.gain.setTargetAtTime(b * 0.24, t, b ? 0.04 : 0.3);
+    e.whooshBp.frequency.setTargetAtTime(500 + rpm * 1100, t, 0.1);
+    e.whine.frequency.setTargetAtTime(1100 + rpm * 900, t, 0.1);
+    e.whineG.gain.setTargetAtTime(b * 0.007, t, 0.12);
 
     e.wind.gain.setTargetAtTime(active ? 0.15 * clamp01(s / 35) ** 1.5 : 0, t, 0.2);
 
@@ -1388,7 +1762,11 @@ export class GameAudio {
     g.setTargetAtTime(1, t + 0.03 + seconds * 0.4, seconds * 0.35);
   }
 
-  /** Wall-scrape grind for the player kart: intensity 0..1 (0 = silent). Call every frame. */
+  /**
+   * Wall-scrape grind for the player kart: intensity 0..1 (0 = silent). Call every frame.
+   * A mid-band grind (700-1600 Hz, Q 1.1; was a 1.8-4 kHz Q 2.5 rasp) with an irregular, noise-driven judder
+   * instead of a 37 Hz sawtooth buzz, a low body rumble and only a hint of metal grit on top.
+   */
   setScrape(intensity: number) {
     if (!this.ctx) return;
     const c = this.ctx;
@@ -1398,29 +1776,46 @@ export class GameAudio {
       g.gain.value = 0;
       const bp = c.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 2400;
-      bp.Q.value = 2.5;
+      bp.frequency.value = 900;
+      bp.Q.value = 1.1;
       const n = c.createBufferSource();
       n.buffer = this.noiseBuf;
       n.loop = true;
-      // amplitude-modulated grind (irregular rasp)
-      const am = c.createOscillator();
-      am.type = 'sawtooth';
-      am.frequency.value = 37;
-      const amG = c.createGain();
-      amG.gain.value = 0.45;
+      // judder: lowpassed noise (random, ~25 Hz) modulating the grind level
+      const jn = c.createBufferSource();
+      jn.buffer = this.noiseBuf;
+      jn.loop = true;
+      const jlp = c.createBiquadFilter();
+      jlp.type = 'lowpass';
+      jlp.frequency.value = 25;
+      const jg = c.createGain();
+      jg.gain.value = 9;
       const nG = c.createGain();
-      nG.gain.value = 0.6;
-      am.connect(amG).connect(nG.gain);
-      n.connect(bp).connect(nG).connect(g).connect(this.sfxBus);
+      nG.gain.value = 0.55;
+      jn.connect(jlp).connect(jg).connect(nG.gain);
+      n.connect(bp).connect(nG).connect(g);
+      const rum = c.createBiquadFilter();
+      rum.type = 'lowpass';
+      rum.frequency.value = 180;
+      const rumG = c.createGain();
+      rumG.gain.value = 0.9;
+      n.connect(rum).connect(rumG).connect(g);
+      const grit = c.createBiquadFilter();
+      grit.type = 'bandpass';
+      grit.frequency.value = 3400;
+      grit.Q.value = 0.8;
+      const gritG = c.createGain();
+      gritG.gain.value = 0.06;
+      n.connect(grit).connect(gritG).connect(nG);
+      g.connect(this.sfxBus);
       n.start(c.currentTime, 1.7);
-      am.start();
+      jn.start(c.currentTime, 0.3);
       this.scr = { g, bp };
     }
     const t = c.currentTime;
     const i = clamp01(intensity);
-    this.scr.g.gain.setTargetAtTime(i * 0.4, t, i > 0 ? 0.02 : 0.08);
-    this.scr.bp.frequency.setTargetAtTime(1800 + 2200 * i, t, 0.05);
+    this.scr.g.gain.setTargetAtTime(i * 0.3, t, i > 0 ? 0.03 : 0.08);
+    this.scr.bp.frequency.setTargetAtTime(700 + 900 * i, t, 0.06);
   }
 
   stopEngine() {
@@ -1430,12 +1825,16 @@ export class GameAudio {
 
   private pops() {
     const n = 2 + Math.floor(Math.random() * 3);
-    const v = this.voice(undefined, 0.5, 0.1, 0.15);
+    this.cur = CATS.kart;
+    const v = this.voice(undefined, 0.45, 0.1, 0.15);
+    this.cur = CATS.weapon;
     for (let i = 0; i < n; i++) {
       const at = 0.05 + Math.random() * 0.35;
-      this.noise(v, { type: 'bandpass', f: rnd(500, 1400), q: 1.5, at, dur: 0.05, g: 0.45 });
+      this.noise(v, { type: 'bandpass', f: rnd(400, 1100), q: 1.5, at, dur: 0.05, g: 0.45 });
       this.tone(v, { type: 'sine', f: 140, f2: 60, at, dur: 0.06, g: 0.3 });
     }
+    v.out.disconnect();
+    v.out.connect(this.engineBus);
     this.finish(v, 'wall_hit');
   }
 
@@ -1448,36 +1847,53 @@ export class GameAudio {
     const o2 = c.createOscillator();
     o2.setPeriodicWave(this.pulseWave);
     o2.detune.value = 12;
+    const sub = c.createOscillator();
+    sub.type = 'sine';
+    // each slot sits a little apart in pitch so three engines never phase into one buzz
+    const det = rnd(-25, 25);
+    o1.detune.value = det;
+    sub.detune.value = det;
     const lp = c.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 900;
-    lp.Q.value = 1.5;
+    lp.frequency.value = 700;
+    lp.Q.value = 0.7;
     const g = c.createGain();
     g.gain.value = 0;
-    const panner = this.makePanner(this.listenerPos);
-    o1.connect(lp);
-    o2.connect(lp);
-    lp.connect(g).connect(panner).connect(this.sfxBus);
+    const panner = this.makePanner(this.listenerPos, true);
+    const mixG = c.createGain();
+    mixG.gain.value = 0.55;
+    o1.connect(mixG);
+    o2.connect(mixG);
+    mixG.connect(lp);
+    const subG = c.createGain();
+    subG.gain.value = 0.5;
+    sub.connect(subG).connect(lp);
+    lp.connect(g).connect(panner).connect(this.engineBus);
     o1.start();
     o2.start();
-    return { id: null, o1, o2, lp, g, panner };
+    sub.start();
+    return { id: null, o1, o2, sub, lp, g, panner };
   }
 
-  /** Engine hum for the 3 nearest other karts. Call every frame (or every few frames). */
+  /**
+   * Engine hum for the 3 nearest other karts. Call every frame (or every few frames).
+   * Quieter than the player's (about -10 dB at the same rpm), and darker with distance on top of the panner's
+   * distance roll-off.
+   */
   setRemoteEngines(list: RemoteEngineInfo[]) {
     if (!this.ctx) return;
+    if (!list.length && !this.remotes.length) return;
     while (this.remotes.length < 3) this.remotes.push(this.buildRemote());
     const lp = this.listenerPos;
     const near = list
       .map((k) => ({ k, d: k.pos.distanceToSquared(lp) }))
       .filter((x) => x.d < 90 * 90)
       .sort((a, b) => a.d - b.d)
-      .slice(0, 3)
-      .map((x) => x.k);
-    const ids = new Set(near.map((k) => k.id));
+      .slice(0, 3);
+    const ids = new Set(near.map((x) => x.k.id));
     for (const s of this.remotes) if (s.id !== null && !ids.has(s.id)) s.id = null;
     const t = this.ctx.currentTime;
-    for (const k of near) {
+    for (const { k, d: d2 } of near) {
       let slot = this.remotes.find((s) => s.id === k.id);
       let fresh = false;
       if (!slot) {
@@ -1491,13 +1907,176 @@ export class GameAudio {
       while (gi < GEARS.length - 1 && s > GEARS[gi]) gi++;
       const lo = gi === 0 ? 0 : GEARS[gi - 1] * 0.55;
       const rpm = 0.18 + 0.82 * clamp01((s - lo) / (GEARS[gi] - lo));
-      const f0 = 36 + rpm * 190;
+      const f0 = 36 + rpm * 160;
+      const d = Math.sqrt(d2);
+      if (fresh) {
+        // a slot handed to another kart: jump to its pitch, fade in (no glide from the previous kart)
+        slot.o1.frequency.setValueAtTime(f0, t);
+        slot.o2.frequency.setValueAtTime(f0, t);
+        slot.sub.frequency.setValueAtTime(f0 * 0.5, t);
+        slot.g.gain.cancelScheduledValues(t);
+        slot.g.gain.setValueAtTime(0, t);
+      }
       slot.o1.frequency.setTargetAtTime(f0, t, 0.05);
       slot.o2.frequency.setTargetAtTime(f0, t, 0.05);
-      slot.lp.frequency.setTargetAtTime(500 + rpm * 1400, t, 0.08);
-      slot.g.gain.setTargetAtTime(0.06 + 0.07 * rpm, t, 0.1);
+      slot.sub.frequency.setTargetAtTime(f0 * 0.5, t, 0.05);
+      slot.lp.frequency.setTargetAtTime((380 + rpm * 900) / (1 + d / 40), t, 0.08);
+      slot.g.gain.setTargetAtTime(0.03 + 0.035 * rpm, t, fresh ? 0.2 : 0.1);
     }
     for (const s of this.remotes) if (s.id === null) s.g.gain.setTargetAtTime(0, t, 0.15);
+  }
+
+  // ================= ambience =================
+
+  /**
+   * Per-map ambience bed at a low level under the mix: stadium crowd, sluice water, tidebreak surf, junction city
+   * hum, harbour water, desert / proving wind, foundry machinery. Pass a map id (unknown ids get wind) or null.
+   */
+  ambience(mapId: string | null) {
+    this.ambWant = mapId;
+    if (!this.ctx) return; // started by attach() once audio unlocks
+    const kind: AmbienceKind | null = mapId ? MAP_AMBIENCE[mapId] ?? 'wind' : null;
+    if (this.amb?.kind === kind) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const old = this.amb;
+    if (old) {
+      old.out.gain.cancelScheduledValues(t);
+      old.out.gain.setTargetAtTime(0, t, 0.3);
+      for (const s of old.srcs) s.stop(t + 1.6);
+      const last = old.srcs[0];
+      const free = () => {
+        old.out.disconnect();
+        for (const n of old.nodes) n.disconnect();
+      };
+      if (last) last.onended = free;
+      else free();
+    }
+    this.amb = null;
+    if (!kind) return;
+    const out = c.createGain();
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.exponentialRampToValueAtTime(1, t + 2.5);
+    out.connect(this.ambBus);
+    const bed: AmbBed = { kind, out, srcs: [], nodes: [] };
+    // noise layer: filtered noise, optionally swelled by a slow LFO (two LFOs at unrelated rates = no audible loop)
+    const layer = (type: BiquadFilterType, f: number, q: number, g: number, lfo?: [number, number, number?], fMod?: [number, number]) => {
+      const src = c.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const flt = c.createBiquadFilter();
+      flt.type = type;
+      flt.frequency.value = f;
+      flt.Q.value = q;
+      const gn = c.createGain();
+      gn.gain.value = g;
+      src.connect(flt).connect(gn).connect(out);
+      bed.nodes.push(flt, gn);
+      if (lfo) {
+        for (const [rate, depth] of [[lfo[0], lfo[1]], [lfo[0] * 2.37, lfo[1] * (lfo[2] ?? 0.4)]]) {
+          const l = c.createOscillator();
+          l.frequency.value = rate;
+          const lg = c.createGain();
+          lg.gain.value = g * depth;
+          l.connect(lg).connect(gn.gain);
+          l.start(t);
+          bed.srcs.push(l);
+          bed.nodes.push(lg);
+        }
+      }
+      if (fMod) {
+        const l = c.createOscillator();
+        l.frequency.value = fMod[0];
+        const lg = c.createGain();
+        lg.gain.value = fMod[1];
+        l.connect(lg).connect(flt.frequency);
+        l.start(t);
+        bed.srcs.push(l);
+        bed.nodes.push(lg);
+      }
+      src.start(t, Math.random() * 2.5);
+      bed.srcs.push(src);
+      return gn;
+    };
+    const hum = (f: number, g: number) => {
+      const o = c.createOscillator();
+      o.frequency.value = f;
+      const gn = c.createGain();
+      gn.gain.value = g;
+      o.connect(gn).connect(out);
+      o.start(t);
+      bed.srcs.push(o);
+      bed.nodes.push(gn);
+    };
+    switch (kind) {
+      case 'crowd': {
+        // murmur of a big crowd: two voice bands breathing, a low body; the swell gain lifts it on big moments
+        const sw = c.createGain();
+        sw.gain.value = 1;
+        sw.connect(out);
+        bed.nodes.push(sw);
+        const g1 = layer('bandpass', 520, 0.9, 0.05, [0.11, 0.35]);
+        const g2 = layer('bandpass', 1150, 1.4, 0.022, [0.07, 0.45]);
+        g1.disconnect();
+        g2.disconnect();
+        g1.connect(sw);
+        g2.connect(sw);
+        layer('lowpass', 220, 0.7, 0.04, [0.05, 0.2]);
+        bed.swell = sw;
+        break;
+      }
+      case 'water':
+        // dam spillway: steady low rush, a spray band that breathes, a deep rumble
+        layer('lowpass', 750, 0.6, 0.07, [0.13, 0.15]);
+        layer('bandpass', 2300, 0.6, 0.012, [0.09, 0.4]);
+        layer('lowpass', 120, 0.7, 0.08);
+        break;
+      case 'surf':
+        // waves rolling in every ~9 s, the hiss riding on them, wind over the walls
+        layer('lowpass', 650, 0.6, 0.07, [0.11, 0.8, 0.25]);
+        layer('highpass', 2600, 0.5, 0.009, [0.11, 0.85, 0.2]);
+        layer('bandpass', 420, 1.3, 0.025, [0.06, 0.5], [0.08, 120]);
+        break;
+      case 'city':
+        // distant traffic swells, the low city rumble, a faint 60 Hz mains hum
+        layer('lowpass', 260, 0.7, 0.09, [0.05, 0.3]);
+        layer('bandpass', 850, 1.6, 0.018, [0.035, 0.7], [0.04, 260]);
+        hum(60, 0.012);
+        hum(120, 0.006);
+        break;
+      case 'harbor':
+        // water lapping the quay, gentle wind, a ship hum far off
+        layer('lowpass', 480, 0.8, 0.06, [0.27, 0.6, 0.3]);
+        layer('bandpass', 380, 1.2, 0.02, [0.06, 0.5], [0.07, 100]);
+        hum(48, 0.01);
+        break;
+      case 'industrial':
+        // furnace roar, machinery hum, a faint steam hiss
+        layer('lowpass', 300, 0.7, 0.08, [0.08, 0.25]);
+        layer('bandpass', 1900, 5, 0.006, [0.17, 0.6]);
+        hum(50, 0.014);
+        hum(100, 0.008);
+        hum(150, 0.004);
+        break;
+      case 'wind':
+        // gusting wind: a moving band-pass (gusts change the colour, not just the level) and a low rumble
+        layer('bandpass', 480, 1.4, 0.045, [0.07, 0.6], [0.05, 160]);
+        layer('lowpass', 160, 0.7, 0.05, [0.04, 0.3]);
+        break;
+    }
+    this.amb = bed;
+  }
+
+  /** Stadium crowd swells for a big moment (0..1). */
+  private crowdSwell(amt: number) {
+    const sw = this.amb?.swell;
+    if (!sw || !this.ctx || amt <= 0.05) return;
+    const t = this.ctx.currentTime;
+    const g = sw.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(Math.max(1, g.value), t);
+    g.linearRampToValueAtTime(1 + 1.6 * amt, t + 0.35);
+    g.setTargetAtTime(1, t + 0.9, 0.8);
   }
 
   // ================= music =================
@@ -1506,6 +2085,7 @@ export class GameAudio {
     if (m === this.mode) return;
     this.mode = m;
     if (!this.ctx) return;
+    if (m !== 'game') this.ambience(null); // beds belong to a match
     const c = this.ctx;
     const t = c.currentTime;
     const old = this.session;
@@ -1581,6 +2161,7 @@ export class GameAudio {
     // sidechain duck
     s.duck.gain.setValueAtTime(0.45, t);
     s.duck.gain.setTargetAtTime(1, t + 0.02, 0.07);
+    this.mdone(v);
   }
 
   private snare(s: MusicSession, t: number, g = 0.5) {
@@ -1600,12 +2181,14 @@ export class GameAudio {
     const v = this.mv(s, t);
     this.noise(v, { type: 'highpass', f: 7500, dur: open ? 0.22 : 0.045, g });
     this.noise(v, { type: 'bandpass', f: 10000, q: 1.5, dur: open ? 0.16 : 0.03, g: g * 0.6 });
+    this.mdone(v);
   }
 
   private crash(s: MusicSession, t: number) {
     const v = this.mv(s, t);
     this.noise(v, { type: 'highpass', f: 4500, dur: 1.6, g: 0.2 });
     this.noise(v, { type: 'bandpass', f: 6500, q: 0.6, dur: 0.9, g: 0.12 });
+    this.mdone(v);
   }
 
   private bass(s: MusicSession, t: number, m: number, dur: number, g = 0.32, bright = 1) {
@@ -1748,6 +2331,7 @@ export class GameAudio {
       const v = this.mv(s, t); // rim click
       this.noise(v, { type: 'bandpass', f: 1800, q: 3, dur: 0.05, g: 0.18 });
       this.tone(v, { type: 'triangle', f: 420, dur: 0.04, g: 0.12 });
+      this.mdone(v);
     }
     this.hat(s, t, st % 2 === 0 ? 0.03 : 0.015);
     if (st === 0 || st === 10) this.bass(s, t, ch.bass, sd * 6, 0.22, 0.15);

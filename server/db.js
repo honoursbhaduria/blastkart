@@ -23,7 +23,9 @@ export async function createStore(env = process.env, log = console.log) {
 }
 
 const rowPlayer = (r) =>
-  r ? { id: r.id, gameId: r.game_id, name: r.name, email: r.email ?? null, emailVerified: !!r.email_verified, createdAt: new Date(r.created_at).getTime() } : null;
+  r
+    ? { id: r.id, gameId: r.game_id, name: r.name, email: r.email ?? null, emailVerified: !!r.email_verified, hasPassword: !!r.password_hash, createdAt: new Date(r.created_at).getTime() }
+    : null;
 
 export class PgStore {
   constructor(url, schema, log) {
@@ -133,9 +135,9 @@ export class PgStore {
       throw e;
     }
   }
-  async setEmail(id, email) {
+  async setEmail(id, email, verified = true) {
     try {
-      const r = await this.q(`UPDATE ${this.s}.players SET email = $2, email_verified = true WHERE id = $1 RETURNING *`, [id, email]);
+      const r = await this.q(`UPDATE ${this.s}.players SET email = $2, email_verified = $3 WHERE id = $1 RETURNING *`, [id, email, verified]);
       return { player: rowPlayer(r.rows[0]) };
     } catch (e) {
       if (e.code === '23505') return { error: 'email_taken' };
@@ -144,6 +146,26 @@ export class PgStore {
   }
   async touch(id) {
     await this.q(`UPDATE ${this.s}.players SET last_seen = now() WHERE id = $1`, [id]);
+  }
+
+  /** {player, hash} for an email (hash null when the account has no password), or null */
+  async authByEmail(email) {
+    const r = (await this.q(`SELECT * FROM ${this.s}.players WHERE email = $1`, [email])).rows[0];
+    return r ? { player: rowPlayer(r), hash: r.password_hash ?? null } : null;
+  }
+  async passwordHash(id) {
+    return (await this.q(`SELECT password_hash FROM ${this.s}.players WHERE id = $1`, [id])).rows[0]?.password_hash ?? null;
+  }
+  async setPassword(id, hash) {
+    const r = await this.q(`UPDATE ${this.s}.players SET password_hash = $2 WHERE id = $1 RETURNING *`, [id, hash]);
+    return rowPlayer(r.rows[0]);
+  }
+  /** sign every device of this player out */
+  async deleteSessions(playerId) {
+    await this.q(`DELETE FROM ${this.s}.sessions WHERE player_id = $1`, [playerId]);
+  }
+  async deletePlayer(id) {
+    await this.q(`DELETE FROM ${this.s}.players WHERE id = $1`, [id]);
   }
 
   /** the whole profile jsonb ({pub: public snapshot, demo?: true, demoStatus?}) */
@@ -257,7 +279,7 @@ export class MemStore {
   async migrate() {}
   async close() {}
   pub(r) {
-    return r ? { id: r.id, gameId: r.gameId, name: r.name, email: r.email ?? null, emailVerified: !!r.email, createdAt: r.createdAt } : null;
+    return r ? { id: r.id, gameId: r.gameId, name: r.name, email: r.email ?? null, emailVerified: r.emailVerified ?? !!r.email, hasPassword: !!r.passwordHash, createdAt: r.createdAt } : null;
   }
   find(fn) {
     for (const r of this.players.values()) if (fn(r)) return r;
@@ -303,13 +325,35 @@ export class MemStore {
     r.name = name;
     return { player: this.pub(r) };
   }
-  async setEmail(id, email) {
+  async setEmail(id, email, verified = true) {
     if (this.find((r) => r.id !== id && r.email === email)) return { error: 'email_taken' };
     const r = this.players.get(id);
     r.email = email;
+    r.emailVerified = verified;
     return { player: this.pub(r) };
   }
   async touch() {}
+  async authByEmail(email) {
+    const r = this.find((x) => x.email === email);
+    return r ? { player: this.pub(r), hash: r.passwordHash ?? null } : null;
+  }
+  async passwordHash(id) {
+    return this.players.get(id)?.passwordHash ?? null;
+  }
+  async setPassword(id, hash) {
+    const r = this.players.get(id);
+    if (!r) return null;
+    r.passwordHash = hash;
+    return this.pub(r);
+  }
+  async deleteSessions(playerId) {
+    for (const [h, id] of this.sessions) if (id === playerId) this.sessions.delete(h);
+  }
+  async deletePlayer(id) {
+    this.players.delete(id);
+    for (const [h, pid] of this.sessions) if (pid === id) this.sessions.delete(h);
+    this.friends = this.friends.filter((f) => f.requester !== id && f.addressee !== id);
+  }
   async getProfile(id) {
     const r = this.players.get(id);
     return r ? (r.profile ?? {}) : null;

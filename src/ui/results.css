@@ -171,6 +171,7 @@
   .rs3-podium, .rs3-mvp, .rs3-unl, .rs3-skip, .rs3-medals { display: none; }
   .rs3-title { font-size: 72px; }
   .rs3-ch li:nth-child(n + 3) { display: none; }
+  .rs3-right { justify-content: center; }
 }
 @media (max-aspect-ratio: 5/4) { .rs3-main { grid-template-columns: 1fr; overflow-y: auto; } }
 

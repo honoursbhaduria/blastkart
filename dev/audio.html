@@ -43,7 +43,12 @@
       <label>master <input type="range" id="vm" min="0" max="1" step="0.01" value="0.8" /></label>
       <label>music <input type="range" id="vmu" min="0" max="1" step="0.01" value="0.5" /></label>
       <label>sfx <input type="range" id="vs" min="0" max="1" step="0.01" value="0.9" /></label>
+      <label>ui <input type="range" id="vui" min="0" max="1" step="0.01" value="1" /></label>
+      <label>engine <input type="range" id="veng" min="0" max="1" step="0.01" value="1" /></label>
+      <label><input type="checkbox" id="harsh" /> reduce harsh sounds</label>
     </div>
+    <h2>Ambience</h2>
+    <div class="row" id="amb"></div>
     <canvas id="scope" width="900" height="120"></canvas>
     <div id="log"></div>
     <script type="module" src="./audio.ts"></script>

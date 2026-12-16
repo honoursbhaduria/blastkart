@@ -14,6 +14,10 @@
 //   POST /api/friends/request {gameId} *  (a pending request the other way is accepted instead)
 //   POST /api/friends/accept|decline|remove {gameId} *
 //   POST /api/friends/invite {gameId} *   (you must be in a private room; the friend gets a ws 'invite')
+//   POST /api/auth/register {email, password, name?} (* optional: upgrades the guest)  -> {token|null, player}
+//   POST /api/auth/login {email, password}             -> {token, player} | 401 bad_login | 429 locked
+//   POST /api/auth/change-password {password, newPassword} *  -> {token, player} (other sessions revoked)
+//   POST /api/auth/reset/start {email} / reset/finish {email, code, newPassword} -> {token, player}
 //   POST /api/email/start {email, mode:'link'|'login'}   (* for link)  -> {ok} | 503 email_unavailable
 //   POST /api/email/verify {email, code, mode}           (* for link)  -> link: {player} / login: {token, player}
 //
@@ -23,7 +27,10 @@
 // Status: 'online' (menus) | 'lobby' (matchmaking queue / versus room lobby) | 'match' | 'offline'.
 //
 // Never returned for other players: ids, tokens, emails.
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+
+const scryptAsync = promisify(scrypt);
 
 const NAME_RE = /^[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)*$/;
 const GID_ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no I L O 0 1
@@ -68,6 +75,40 @@ export function cleanPublicProfile(raw) {
   };
   return JSON.stringify(out).length <= 3000 ? out : null;
 }
+
+// ------------------------------------------------------------------ passwords (scrypt, per-user salt)
+const SCRYPT = { N: 16384, r: 8, p: 1, len: 32 };
+/** 8-128 chars with at least one letter and one digit; null when fine, else the error code */
+export function passwordProblem(pw) {
+  if (typeof pw !== 'string' || pw.length < 8) return 'weak_password';
+  if (pw.length > 128) return 'weak_password';
+  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return 'weak_password';
+  return null;
+}
+export async function hashPassword(pw) {
+  const salt = randomBytes(16);
+  const key = await scryptAsync(pw.normalize('NFKC'), salt, SCRYPT.len, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: 64 * 1024 * 1024 });
+  return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString('base64')}$${key.toString('base64')}`;
+}
+const DUMMY_HASH = 'scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+/** constant-time check; a missing hash still burns one scrypt so timing does not reveal unknown emails */
+export async function verifyPassword(pw, stored) {
+  const parts = String(stored || DUMMY_HASH).split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+  const [, N, r, p, salt, hash] = parts;
+  const want = Buffer.from(hash, 'base64');
+  let got;
+  try {
+    got = await scryptAsync(String(pw ?? '').normalize('NFKC'), Buffer.from(salt, 'base64'), want.length, { N: Number(N), r: Number(r), p: Number(p), maxmem: 64 * 1024 * 1024 });
+  } catch {
+    return false;
+  }
+  return !!stored && got.length === want.length && timingSafeEqual(got, want);
+}
+const normEmail = (raw) => {
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return v.length <= 254 && EMAIL_RE.test(v) ? v : null;
+};
 
 export const hashToken = (t) => createHash('sha256').update(String(t)).digest('hex');
 const hashCode = (email, code) => createHash('sha256').update(`${email}|${code}`).digest('hex');
@@ -150,6 +191,26 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
     emailAddr: 3, // codes per address per 10 min
     profileView: 60, // profile cards per player per minute
     profileSave: 30, // public snapshot saves per player per hour
+    login: Number(env.LOGIN_RATE) || 10, // password logins per IP and per email per 15 min
+    register: Number(env.REGISTER_RATE) || 10, // email accounts per IP per hour
+  };
+  // consecutive wrong passwords per email: after 5, each further try waits 30 s, 60 s, ... up to 15 min
+  const fails = new Map(); // email -> {n, until}
+  const lockCheck = (addr) => {
+    const f = fails.get(addr);
+    if (f && Date.now() < f.until) throw new HttpError(429, 'locked', { retryIn: Math.ceil((f.until - Date.now()) / 1000) });
+  };
+  const noteFail = (addr) => {
+    const f = fails.get(addr) ?? { n: 0, until: 0 };
+    f.n++;
+    if (f.n >= 5) f.until = Date.now() + Math.min(900000, 30000 * 2 ** (f.n - 5));
+    fails.set(addr, f);
+    if (fails.size > 50000) fails.clear();
+  };
+  const newSession = async (playerId) => {
+    const token = randomBytes(32).toString('base64url');
+    await getStore().addSession(playerId, hashToken(token));
+    return token;
   };
   const limit = (key, max, ms) => {
     if (!limiter.allow(key, max, ms)) throw new HttpError(429, 'rate_limited');
@@ -264,7 +325,7 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
     if (!p) throw new HttpError(401, 'unauthorized');
     return p;
   }
-  const self = (p) => ({ gameId: p.gameId, name: p.name, email: p.email, emailVerified: p.emailVerified });
+  const self = (p) => ({ gameId: p.gameId, name: p.name, email: p.email, emailVerified: p.emailVerified, hasPassword: !!p.hasPassword });
   const pub = (p) => ({ gameId: p.gameId, name: p.name });
 
   /** up to 3 free variants of `base` */
@@ -497,6 +558,131 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
       const delivered = sendTo(other.id, { t: 'invite', from: pub(me), room: r.code, mode: r.versus ? r.mode : 'ffa', ...(r.versus ? { map: r.map } : {}) });
       if (!delivered) throw new HttpError(409, 'offline');
       return { ok: true };
+    },
+
+    /**
+     * Email + password account. With a guest's bearer token: upgrades that pilot (same game ID, friends, progress).
+     * Without: creates a new pilot named `name`. The email is unverified until a code confirms it (link flow).
+     */
+    'POST /api/auth/register': async (req, url, body) => {
+      const addr = normEmail(body?.email);
+      if (!addr) throw new HttpError(400, 'bad_email');
+      const bad = passwordProblem(body?.password);
+      if (bad) throw new HttpError(400, bad);
+      const ip = clientIp(req);
+      const s = getStore();
+      const me = req.headers.authorization ? await authed(req) : null;
+      if (me) {
+        if (me.hasPassword) throw new HttpError(409, 'has_password');
+        if (me.email && me.email !== addr) throw new HttpError(409, 'email_mismatch');
+      }
+      const owner = await s.playerByEmail(addr);
+      if (owner && owner.id !== me?.id) throw new HttpError(409, 'email_taken');
+      limit(`reg:${ip}`, RATE.register, 3600000);
+      const hash = await hashPassword(body.password);
+      if (me) {
+        if (!me.email) {
+          const u = await s.setEmail(me.id, addr, false);
+          if (u.error) throw new HttpError(409, 'email_taken');
+        }
+        const p = await s.setPassword(me.id, hash);
+        log(`[accounts] ${p.gameId} saved with email + password`);
+        return { token: null, player: self(p) };
+      }
+      const chk = await checkName(body?.name);
+      if (!chk.ok) throw new HttpError(chk.reason === 'invalid' ? 400 : 409, chk.reason === 'invalid' ? 'invalid_name' : 'name_taken', { suggestions: chk.suggestions ?? [] });
+      limit(`acct:${ip}`, RATE.account, 3600000);
+      const token = randomBytes(32).toString('base64url');
+      for (let i = 0; i < 6; i++) {
+        const r = await s.createPlayer({ gameId: newGameId(), name: chk.name, tokenHash: hashToken(token) });
+        if (r.error === 'name_taken') throw new HttpError(409, 'name_taken', { suggestions: await suggest(chk.name) });
+        if (!r.player) continue;
+        const u = await s.setEmail(r.player.id, addr, false);
+        if (u.error) {
+          await s.deletePlayer(r.player.id);
+          throw new HttpError(409, 'email_taken');
+        }
+        const p = await s.setPassword(r.player.id, hash);
+        log(`[accounts] new pilot ${p.gameId} (email + password)`);
+        return { token, player: self(p) };
+      }
+      throw new HttpError(503, 'try_again');
+    },
+
+    /** email + password -> a fresh session token for this device */
+    'POST /api/auth/login': async (req, url, body) => {
+      const addr = normEmail(body?.email);
+      const ip = clientIp(req);
+      limit(`login:${ip}`, RATE.login, 900000);
+      if (!addr || typeof body?.password !== 'string' || body.password.length > 128) throw new HttpError(401, 'bad_login');
+      limit(`loginaddr:${addr}`, RATE.login, 900000);
+      lockCheck(addr);
+      const a = await getStore().authByEmail(addr);
+      const ok = await verifyPassword(body.password, a?.hash ?? null);
+      if (!ok || !a) {
+        noteFail(addr);
+        throw new HttpError(401, 'bad_login');
+      }
+      fails.delete(addr);
+      const token = await newSession(a.player.id);
+      return { token, player: self(a.player) };
+    },
+
+    /** change (or first set, for code-only accounts with an email) the password; every other device is signed out */
+    'POST /api/auth/change-password': async (req, url, body) => {
+      const me = await authed(req);
+      const bad = passwordProblem(body?.newPassword);
+      if (bad) throw new HttpError(400, bad);
+      limit(`chpw:${me.id}`, RATE.login, 900000);
+      const s = getStore();
+      const cur = await s.passwordHash(me.id);
+      if (cur && !(await verifyPassword(body?.password, cur))) throw new HttpError(401, 'bad_login');
+      if (!cur && !me.email) throw new HttpError(409, 'no_email');
+      const p = await s.setPassword(me.id, await hashPassword(body.newPassword));
+      await s.deleteSessions(me.id);
+      const token = await newSession(me.id);
+      return { token, player: self(p) };
+    },
+
+    /** forgot password: a 6-digit code to the email (same answer whether or not the email has a pilot) */
+    'POST /api/auth/reset/start': async (req, url, body) => {
+      if (!email) throw new HttpError(503, 'email_unavailable');
+      const addr = normEmail(body?.email);
+      if (!addr) throw new HttpError(400, 'bad_email');
+      limit(`mailip:${clientIp(req)}`, RATE.emailIp, 3600000);
+      limit(`mail:${addr}`, RATE.emailAddr, 600000);
+      const s = getStore();
+      const owner = await s.playerByEmail(addr);
+      if (!owner) return { ok: true };
+      const code = String(randomInt(0, 1000000)).padStart(6, '0');
+      await s.putCode({ email: addr, purpose: 'reset', playerId: owner.id, codeHash: hashCode(addr, code), expires: Date.now() + CODE_TTL_MS });
+      try {
+        await email.send(addr, code);
+      } catch (e) {
+        log(`[email] send failed: ${e.message}`);
+        throw new HttpError(502, 'email_failed');
+      }
+      return { ok: true };
+    },
+
+    /** code + new password: password set, every session revoked, this device signed in (the email is now verified) */
+    'POST /api/auth/reset/finish': async (req, url, body) => {
+      if (!email) throw new HttpError(503, 'email_unavailable');
+      const addr = normEmail(body?.email);
+      const code = typeof body?.code === 'string' ? body.code.replace(/\D/g, '') : '';
+      if (!addr || code.length !== 6) throw new HttpError(400, 'bad_code');
+      const bad = passwordProblem(body?.newPassword);
+      if (bad) throw new HttpError(400, bad);
+      const s = getStore();
+      const r = await s.checkCode(addr, 'reset', hashCode(addr, code), CODE_ATTEMPTS);
+      if (!r.ok) throw new HttpError(400, r.error === 'expired' ? 'code_expired' : r.error === 'too_many' ? 'too_many_attempts' : 'bad_code');
+      await s.setPassword(r.playerId, await hashPassword(body.newPassword));
+      await s.setEmail(r.playerId, addr, true);
+      await s.deleteSessions(r.playerId);
+      fails.delete(addr);
+      const p = await s.playerById(r.playerId);
+      const token = await newSession(r.playerId);
+      return { token, player: self(p) };
     },
 
     'POST /api/email/start': async (req, url, body) => {
