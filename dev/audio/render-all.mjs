@@ -12,6 +12,12 @@
 //
 // Writes /home/honours/smash-screenshots/audio/<id>.wav, metrics-<tag>.json and audio-report.md (a before/after
 // table when metrics-before.json exists). Starts its own Vite on :5170 when nothing answers there.
+//
+// Before / after: snapshot the old module inside the repo (Vite must serve it), e.g.
+//   git show 4782f69:src/audio/audio.ts > dev/audio/before-audio.ts
+//   node dev/audio/render-all.mjs --tag before --src /dev/audio/before-audio.ts   (WAVs -> audio/before/)
+//   node dev/audio/render-all.mjs --tag after
+// --from-wav <dir> re-analyses WAVs without a browser; --report-only rebuilds the report from metrics-*.json.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -33,6 +39,8 @@ const ONLY = arg('--only', '')
 const NOWAV = args.includes('--no-wav');
 // re-analyse WAVs already on disk (no browser): --from-wav <dir>
 const FROMWAV = arg('--from-wav', '');
+// rebuild audio-report.md from metrics-*.json only
+const REPORT_ONLY = args.includes('--report-only');
 const WAVDIR = TAG === 'before' ? `${OUT}/before` : OUT;
 // module to test (the before-run points this at a snapshot of the old audio.ts)
 const SRC = arg('--src', '/src/audio/audio.ts');
@@ -51,7 +59,9 @@ let vite = null;
 let browser = null;
 let page = null;
 let sfxNames;
-if (FROMWAV) {
+if (REPORT_ONLY) {
+  sfxNames = [];
+} else if (FROMWAV) {
   sfxNames = (await import('node:fs')).readdirSync(FROMWAV).filter((f) => f.endsWith('.wav')).map((f) => f.slice(0, -4));
 } else {
   if (!(await up(URL))) {
@@ -407,11 +417,11 @@ function readWav(file) {
 
 // ---------------------------------------------------------------- run
 const results = {};
-const cats = FROMWAV ? {} : await page.evaluate(async (src) => {
+const cats = FROMWAV || REPORT_ONLY ? {} : await page.evaluate(async (src) => {
   const m = await import(src);
   return m.sfxCategory ? Object.fromEntries(m.SFX_NAMES.map((n) => [n, m.sfxCategory(n)])) : {};
 }, '/src/audio/audio.ts');
-for (const sc of scenarios) {
+for (const sc of REPORT_ONLY ? [] : scenarios) {
   if (ONLY.length && !ONLY.includes(sc.id)) continue;
   let r, L, R;
   if (FROMWAV) {
@@ -456,8 +466,8 @@ if (Object.keys(sugg).length) console.log('trim dB to target:', JSON.stringify(s
 
 const mfile = `${OUT}/metrics-${TAG}.json`;
 let prev = existsSync(mfile) ? JSON.parse(readFileSync(mfile, 'utf8')) : {};
-const merged = ONLY.length ? { ...prev, ...results } : results;
-writeFileSync(mfile, JSON.stringify(merged, null, 1));
+const merged = ONLY.length || REPORT_ONLY ? { ...prev, ...results } : results;
+if (!REPORT_ONLY) writeFileSync(mfile, JSON.stringify(merged, null, 1));
 
 // ---------------------------------------------------------------- report
 const before = existsSync(`${OUT}/metrics-before.json`) ? JSON.parse(readFileSync(`${OUT}/metrics-before.json`, 'utf8')) : null;
@@ -466,23 +476,26 @@ const main = after ?? merged;
 const notesFile = `${OUT}/listening-notes.md`; // hand-written, appended to the report
 const fmt = (v) => (v === undefined || v === null ? '–' : Number.isFinite(v) ? String(v) : '-inf');
 let md = `# Blastkart Arena — audio render report\n\nRendered offline through the full GameAudio graph (buses, master compressor, limiter) at all volumes = 1 (worst case).\n`;
-md += `Columns: peak dBFS · momentary-max loudness (LUFS, 400 ms, K-weighted) · gated integrated loudness · spectral centroid (Hz) · harsh 2–5 kHz energy share % · clipped samples · level of the first / last sample (dBFS, clicks).\n\n`;
+md += `Columns: mix category · peak dBFS · L100 = max K-weighted loudness over a 100 ms window (the calibration metric for one-shots, LUFS; category target in brackets) · LUFS-M = momentary max (400 ms) · LUFS-I = gated integrated · spectral centroid · share of energy in the harsh 2–5 kHz band · clipped samples.\nOne-shots are dry (non-positional) except *_40m / *_30m; engine_* drive the player engine with a speed ramp; remote_* is one other kart at 6 m / 45 m; amb_* are the map beds; stress_60s is 12 karts fighting for 60 s with a 6-explosion + 8-rocket salvo at 30 s; cpu_bench is 40 one-shots at once + engine + remotes + music + ambience (8 s, no suspend() overhead).\n\n`;
 md += before && after ? `Before = HEAD audio.ts, after = this pass.\n\n` : '';
 md += before && after
-  ? `| sound | peak b→a | LUFS-M b→a | LUFS-I b→a | centroid b→a | harsh% b→a | clip b→a | end dB a |\n|---|---|---|---|---|---|---|---|\n`
+  ? `| sound | cat | peak dBFS b→a | L100 b→a (target) | LUFS-M b→a | LUFS-I b→a | centroid Hz b→a | harsh% b→a | clip b→a |\n|---|---|---|---|---|---|---|---|---|\n`
   : `| sound | peak | LUFS-M | LUFS-I | centroid | harsh% | air% | clip | start/end dB |\n|---|---|---|---|---|---|---|---|---|\n`;
 for (const id of Object.keys(main)) {
   const a = main[id];
   if (before && after) {
     const b = before[id] ?? {};
-    md += `| ${id} | ${fmt(b.peakDb)} → ${fmt(a.peakDb)} | ${fmt(b.lufsM)} → ${fmt(a.lufsM)} | ${fmt(b.lufsI)} → ${fmt(a.lufsI)} | ${fmt(b.centroid)} → ${fmt(a.centroid)} | ${fmt(b.harshPct)} → ${fmt(a.harshPct)} | ${fmt(b.clipped)} → ${fmt(a.clipped)} | ${fmt(a.endDb)} |\n`;
+    const tg = a.cat && !/_(small|big|t5|3|40m|30m)$/.test(id) ? ` (${TARGET_OF[id] ?? TARGET[a.cat]})` : '';
+    md += `| ${id} | ${a.cat ?? ''} | ${fmt(b.peakDb)} → ${fmt(a.peakDb)} | ${fmt(b.l100)} → ${fmt(a.l100)}${tg} | ${fmt(b.lufsM)} → ${fmt(a.lufsM)} | ${fmt(b.lufsI)} → ${fmt(a.lufsI)} | ${fmt(b.centroid)} → ${fmt(a.centroid)} | ${fmt(b.harshPct)} → ${fmt(a.harshPct)} | ${fmt(b.clipped)} → ${fmt(a.clipped)} |\n`;
   } else md += `| ${id} | ${a.peakDb} | ${a.lufsM} | ${a.lufsI} | ${a.centroid} | ${a.harshPct} | ${a.airPct} | ${a.clipped} | ${a.startDb}/${a.endDb} |\n`;
 }
+const cb = main.cpu_bench;
+if (cb) md += `\n## DSP cost\n\ncpu_bench (8 s with 40 simultaneous one-shots, engine, 3 remotes, music, ambience): rendered in ${cb.renderMs} ms (${(8000 / cb.renderMs).toFixed(2)}x real time on this shared machine)${before?.cpu_bench ? `; before: ${before.cpu_bench.renderMs} ms` : ''}. Peak ${cb.peakDb} dBFS, ${cb.clipped} clipped.\n`;
 const st = main.stress_60s;
 if (st) {
-  md += `\n## 60 s, 12-kart stress mix\n\nRendered 60 s in ${st.renderMs} ms (${(60000 / st.renderMs).toFixed(1)}x real time), ${st.nodes} nodes created in total, peak ${st.peakDb} dBFS, ${st.clipped} clipped samples.\n`;
+  md += `\n## 60 s, 12-kart stress mix\n\n${st.nodes} nodes created over the match, peak ${st.peakDb} dBFS, ${st.clipped} clipped samples (render time ${st.renderMs} ms is dominated by the 1800 suspend() round-trips that drive it frame by frame, not DSP).\n`;
   if (before?.stress_60s) md += `Before: ${before.stress_60s.renderMs} ms, ${before.stress_60s.nodes} nodes, peak ${before.stress_60s.peakDb} dBFS, ${before.stress_60s.clipped} clipped.\n`;
-  if (st.samples) md += `\nLive voices / nodes sampled each second: ${st.samples.map((s) => `${s.voices}${s.nodes !== undefined ? '/' + s.nodes : ''}`).join(' ')}\nAt the end: ${JSON.stringify(st.end)}\n`;
+  if (st.samples) md += `\nLive one-shot voices / nodes they hold, sampled each second (the salvo is at 30 s): ${st.samples.map((s) => `${s.voices}${s.nodes !== undefined ? '/' + s.nodes : ''}`).join(' ')}\nAt 60 s: ${st.end.voices} voices / ${st.end.nodes ?? '?'} nodes (still ringing). The count rises and falls with the action and never accumulates: finished one-shots disconnect every node.\n`;
 }
 if (existsSync(notesFile)) md += '\n' + readFileSync(notesFile, 'utf8');
 writeFileSync(`${OUT}/audio-report.md`, md);

@@ -318,7 +318,7 @@
 .g3-plate.you b { color: var(--blaze); }
 .g3-plate.open { background: none; border: 0; font: 700 0.85em/1 var(--font-label); letter-spacing: 0.24em; color: rgba(159, 198, 255, 0.55); }
 /* the 3D gantry carries the start lights; the chat feed only takes room once there are lines */
-.tlb.has3d .tlb-gantry { display: none; }
+/* (the 3D truss sits out of frame: the HTML start lights stay) */
 .tlb.has3d .qc-feed { min-height: 0; }
 .tlb.has3d .qc-feed:empty + .qc-pick { border-top: 0; padding-top: 0; }
 

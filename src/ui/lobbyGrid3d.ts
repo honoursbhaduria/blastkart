@@ -346,10 +346,10 @@ export class LobbyGrid3D {
     const trussMat = this.own(new THREE.MeshStandardMaterial({ color: 0x2a2e36, metalness: 0.7, roughness: 0.4 }));
     const parts: THREE.BufferGeometry[] = [];
     const beam = (w: number, h: number, d: number, x: number, y: number, z: number) => parts.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
-    beam(30, 0.35, 0.35, 0, 10.2, -2);
-    beam(30, 0.35, 0.35, 0, 10.2, -3.2);
-    for (const x of [-15, 15]) beam(0.4, 10.2, 0.4, x, 5.1, -2.6);
-    beam(7.4, 1.3, 0.5, 0, 9.1, -2.1);
+    // rigged high above the table, out of the hero framing: only its light cones show
+    beam(30, 0.35, 0.35, 0, 16, -2);
+    beam(30, 0.35, 0.35, 0, 16, -3.2);
+    beam(7.4, 1.3, 0.5, 0, 15, -2.1);
     const truss = new THREE.Mesh(this.own(mergeGeometries(parts)!), trussMat);
     parts.forEach((p) => p.dispose());
     s.add(truss);
@@ -357,15 +357,15 @@ export class LobbyGrid3D {
     for (let i = 0; i < 5; i++) {
       const mat = this.own(new THREE.MeshBasicMaterial({ color: 0x1b2129 }));
       const l = new THREE.Mesh(lampGeo, mat);
-      l.position.set((i - 2) * 1.35, 9.1, -1.82);
+      l.position.set((i - 2) * 1.35, 15, -1.82);
       s.add(l);
       this.lampMats.push(mat);
     }
-    const coneGeo = this.own(new THREE.ConeGeometry(2.6, 10, 24, 1, true).translate(0, -5, 0));
+    const coneGeo = this.own(new THREE.ConeGeometry(3.4, 15, 24, 1, true).translate(0, -7.5, 0));
     for (const [x, t] of [[-10, 0], [-4.5, 0], [4.5, 1], [10, 1]] as const) {
       const mat = this.own(new THREE.MeshBasicMaterial({ color: TEAM_COL[t], transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
       const mesh = new THREE.Mesh(coneGeo, mat);
-      const home = new THREE.Vector3(x, 10, -2.6);
+      const home = new THREE.Vector3(x, 16, -2.6);
       mesh.position.copy(home);
       s.add(mesh);
       this.cones.push({ mesh, mat, home, team: t, aim: null, aimT: 0 });
