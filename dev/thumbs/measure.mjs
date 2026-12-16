@@ -28,7 +28,7 @@ const SCENARIOS = {
     root: '.cx-shop',
     async open(page) {
       await page.click('.ld [data-tab="shop"]');
-      await page.waitForSelector('.sh-tabs [data-t="helmets"]', { timeout: 20000 });
+      await page.waitForSelector('.sh-tabs [data-t="helmets"]', { timeout: 60000 });
       await page.click('.sh-tabs [data-t="helmets"]');
     },
   },
@@ -37,7 +37,7 @@ const SCENARIOS = {
     root: '.bk-gx',
     async open(page) {
       await page.click('.ld [data-a="garage"]');
-      await page.waitForSelector('.gx-tabs [data-t="driver"]', { timeout: 20000 });
+      await page.waitForSelector('.gx-tabs [data-t="driver"]', { timeout: 60000 });
       await page.click('.gx-tabs [data-t="driver"]');
     },
   },
@@ -46,7 +46,7 @@ const SCENARIOS = {
     root: '[data-panel="inventory"]',
     async open(page) {
       await page.click('.ld [data-tab="inventory"]');
-      await page.waitForSelector('[data-panel="inventory"] .iv-rail button', { timeout: 20000 });
+      await page.waitForSelector('[data-panel="inventory"] .iv-rail button', { timeout: 60000 });
       const all = page.locator('[data-panel="inventory"] .iv-rail button').first();
       await all.click();
     },
@@ -66,7 +66,9 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     try {
       const page = await ctx.newPage();
+      page.setDefaultTimeout(120000); // live-render baseline: the main thread is busy for seconds at a time
       page.on('pageerror', (e) => console.log('  pageerror:', String(e).slice(0, 200)));
+      page.on('console', (m) => /thumb|webgl|context/i.test(m.text()) && console.log(`  console.${m.type()}:`, m.text().slice(0, 200)));
       await page.goto(BASE + '?coins=50000&cores=100' + (live ? '&thumbs=live' : ''), { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => !!window.__game && !document.getElementById('bk-boot') && !!document.querySelector('[data-a="play"]'), null, {
         timeout: 90000,
@@ -101,6 +103,8 @@ try {
         stillPending: ms < 0 ? st.wait : 0,
         liveRenders: stats?.renders ?? null,
         staticHits: stats?.staticHits ?? null,
+        renderMsAvg: stats?.renders ? Math.round(stats.totalMs / stats.renders) : null,
+        ...(stats?.failed ? { renderFailed: stats.failed } : {}),
       };
       console.log(JSON.stringify(row));
       out.push(row);

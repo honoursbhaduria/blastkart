@@ -41,7 +41,7 @@ Every item is shown on one **neutral reference look** (stock Sprint body, Ember 
   maps its key to a manifest id and returns the static URL (`/thumbs/...webp?v=<hash>`) immediately; requests made in
   the first moments before the manifest lands are answered through `onThumbReady`. Only thumbs that depend on the
   player's own look (landing pilot portrait, lobby helmet) or items missing from the manifest are rendered live - one per
-  idle slot, newest request first, paused while the tab is hidden, dropped by `cancelPendingThumbs()`.
+  idle slot in request (DOM) order, paused while the tab is hidden, dropped by `cancelPendingThumbs()`.
   `?thumbs=live` in the page URL ignores the manifest (debugging / before-after timing).
 - **No manifest** (fresh clone, bake never run): everything falls back to live rendering, as before. `npm run build`
   does not need the bake.
