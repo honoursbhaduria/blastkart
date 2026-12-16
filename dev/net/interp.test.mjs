@@ -2,7 +2,7 @@
 import { SnapshotInterpolator } from '../../src/net/interp.ts';
 let fails = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); if (!c) fails++; };
-const st = (x, z, o = {}) => ({ x, y: 0, z, yaw: 0, vx: 0, vz: 20, hp: 100, alive: true, st: 0, f: 0, item: null, ...o });
+const st = (x, z, o = {}) => ({ x, y: 0, z, yaw: 0, vx: 0, vz: 0, hp: 100, alive: true, st: 0, f: 0, item: null, ...o });
 
 /**
  * Simulate: sender drives +z at 20 m/s, sends every 50 ms; server stamps receipt (uplink 135 ms ± jitter),
@@ -14,7 +14,7 @@ function sim({ stamped, jitter = 15, loss = 0, gapAt = -1, gapMs = 0, frames = 6
   for (let ts = 0; ts < frames * 16.7 + 2000; ts += 50) {
     if (gapAt >= 0 && ts >= gapAt && ts < gapAt + gapMs) continue;
     if (Math.random() < loss) continue;
-    const s = st(0, (ts / 1000) * 20);
+    const s = st(0, (ts / 1000) * 20, { vz: 20 });
     if (stamped) s.ts = ts;
     sends.push({ ts, recv: ts + 135 + Math.random() * jitter, s });
   }
