@@ -740,13 +740,27 @@ export class GameAudio {
         return v;
       }
       case 'ko_medal': {
-        // KO medal stamp: tight punch + two bright plucks (pitch rises with the streak via amt)
-        const v = this.voice(undefined, 0.8, 0.25, 0.0);
-        const up = Math.min(4, Math.max(0, this.amt - 1));
-        this.tone(v, { type: 'sine', f: 140, f2: 50, dur: 0.16, g: 0.6 });
+        // streak stamp: escalates with the tier (amt = tier, +0.5 when a bonus medal rides along):
+        // a deeper punch, more rising plucks, and from tier 3 a crunchy sub slam + noise crack
+        const tier = Math.max(1, Math.min(9, Math.floor(this.amt)));
+        const bonus = this.amt % 1 > 0.25;
+        const v = this.voice(undefined, 0.75 + Math.min(0.25, tier * 0.04), 0.25 + tier * 0.03, 0.0);
+        this.tone(v, { type: 'sine', f: 150 - tier * 8, f2: 40, dur: 0.18 + tier * 0.03, g: 0.6 });
         this.noise(v, { type: 'highpass', f: 3500, dur: 0.04, g: 0.35 });
-        this.tone(v, { type: 'square', f: midi(76 + up * 2), dur: 0.09, g: 0.06 });
-        this.tone(v, { type: 'triangle', f: midi(83 + up * 2), at: 0.07, dur: 0.3, g: 0.16 });
+        const n = Math.min(5, tier + 1);
+        const steps = [0, 4, 7, 12, 16];
+        for (let i = 0; i < n; i++) {
+          const m = 74 + Math.min(4, tier - 1) * 2 + steps[i];
+          this.tone(v, { type: 'triangle', f: midi(m), at: 0.05 + i * 0.055, dur: 0.28, g: 0.14 });
+          this.tone(v, { type: 'square', f: midi(m), at: 0.05 + i * 0.055, dur: 0.07, g: 0.035 });
+        }
+        if (tier >= 3) {
+          const d = this.shaper(v.out, 2 + tier * 0.5, v);
+          this.tone(v, { type: 'sine', f: 90, f2: 28, sweep: 0.5, dur: 0.6, g: 0.5 + Math.min(0.3, tier * 0.04) });
+          this.tone(v, { type: 'square', f: 55, f2: 38, dur: 0.2, g: 0.12, dest: d });
+          this.noise(v, { type: 'bandpass', f: 1400, f2: 250, sweep: 0.4, q: 1, dur: 0.45, g: 0.3 });
+        }
+        if (bonus) this.tone(v, { type: 'sine', f: midi(93), at: 0.05 + n * 0.055, dur: 0.45, g: 0.1 });
         return v;
       }
       case 'heartbeat': {

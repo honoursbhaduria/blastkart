@@ -1,57 +1,198 @@
 import '../brand/fonts';
 import './ui.css';
-import { el } from './dom';
-import { logoSvg } from '../brand/logo';
+import './pause.css';
+import { el, esc, fmtTime } from './dom';
 
-// short windows (<= 640 px tall): the full card is ~620 px and was clipped top and bottom
-const COMPACT_CSS = `@media (max-height: 640px) {
-  .bk-pause { overflow-y: auto; }
-  .bk-pause .box { gap: 14px; padding: 22px 26px 22px; margin: auto 0; }
-  .bk-pause h2 { font-size: 68px; }
-  .bk-pause .bk-controls { display: none; }
-  .bk-pause .bk-buttons .bk-btn { height: 48px; }
-}`;
-let compactStyle: HTMLStyleElement | null = null;
+/** What the pause screen shows about the running match (Match.pauseInfo()). */
+export interface PauseInfo {
+  mode: string;
+  map: string;
+  timeLeft: number;
+  online: boolean;
+  status: string;
+  me: { kills: number; deaths: number; score: number; place: number; of: number; body: string; item: string | null; number: number };
+  board: { name: string; kills: number; deaths: number; score: number; me: boolean; color: string }[];
+}
 
-/** Pause overlay. Esc handling is the caller's job; returns close(). */
-export function showPause(onResume: () => void, onQuit: () => void, onRestart?: () => void, root = document.getElementById('ui')!) {
-  if (!compactStyle) {
-    compactStyle = document.createElement('style');
-    compactStyle.textContent = COMPACT_CSS;
-    document.head.appendChild(compactStyle);
-  }
-  const layer = el('div', 'bk-layer bk-pause');
+export interface PauseOpts {
+  onResume: () => void;
+  onQuit: () => void;
+  onRestart?: () => void;
+  info?: () => PauseInfo | null;
+  /** quick settings: current values + apply */
+  quick?: {
+    music: number;
+    sfx: number;
+    preset: string;
+    apply: (patch: { music?: number; sfx?: number; preset?: 'low' | 'medium' | 'high' }) => void;
+  };
+}
+
+const CONTROLS: [string, string][] = [
+  ['W A S D / Arrows', 'Drive'],
+  ['Shift', 'Drift (release on the boost spark)'],
+  ['Space', 'Fire weapon'],
+  ['M', 'Arena map'],
+  ['Esc', 'Pause / resume'],
+];
+
+const ordinal = (n: number) => {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+};
+
+/**
+ * Pause overlay: drained live scene behind, big slanted PAUSED, a column of large actions on the left
+ * (Resume, Settings, Controls, Leave with confirm) and a panel on the right that switches between match
+ * info (mode / map / time, your line, mini scoreboard, loadout), quick settings and the controls card.
+ * Keyboard: Esc resumes (caller), arrows / Tab move between buttons. Returns close().
+ */
+export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
+  const info = o.info?.() ?? null;
+  const layer = el('div', 'bk-layer bk-pause bk-pz');
+  const q = o.quick;
   layer.innerHTML = `
-    <div class="box">
-      <div class="pz-head" style="--i:0">${logoSvg({ width: 168 })}</div>
-      <div class="pz-title" style="--i:1"><div class="bk-label">Match on hold</div><h2>Paused</h2></div>
-      <div class="bk-buttons" style="--i:2">
-        <button class="bk-btn primary" data-a="resume"><span>Resume</span><kbd>ESC</kbd></button>
-        ${onRestart ? '<button class="bk-btn" data-a="restart"><span>Restart</span></button>' : ''}
-        <button class="bk-btn" data-a="quit"><span>Quit match</span></button>
-      </div>
-      <div class="bk-controls" style="--i:3">
-        <span class="bk-key">W A S D</span><span>Drive</span>
-        <span class="bk-key">SHIFT</span><span>Drift · release on green</span>
-        <span class="bk-key">SPACE</span><span>Fire</span>
-        <span class="bk-key">M</span><span>Map</span>
-      </div>
+    <div class="pz-wash"></div>
+    <div class="pz-left">
+      <div class="pz-title"><span class="k">${info?.online ? 'Match still running' : 'Match on hold'}</span><h2>Paused</h2></div>
+      <nav class="pz-nav">
+        <button class="pz-b primary" data-a="resume"><span>Resume</span><kbd>Esc</kbd></button>
+        ${o.onRestart ? '<button class="pz-b" data-a="restart"><span>Restart</span></button>' : ''}
+        ${q ? '<button class="pz-b" data-a="settings" data-tab="settings"><span>Settings</span></button>' : ''}
+        <button class="pz-b" data-a="controls" data-tab="controls"><span>Controls</span></button>
+        <button class="pz-b danger" data-a="quit"><span>Leave match</span></button>
+      </nav>
+      ${info?.online ? '<div class="pz-note">Online: the match keeps running while this menu is open.</div>' : ''}
+    </div>
+    <div class="pz-right">
+      <section class="pz-tab on" data-tab="info">${info ? infoHtml(info) : '<div class="pz-empty">No match info</div>'}</section>
+      ${q ? `<section class="pz-tab" data-tab="settings">${settingsHtml(q)}</section>` : ''}
+      <section class="pz-tab" data-tab="controls">
+        <div class="pz-h">Controls</div>
+        <div class="pz-keys">${CONTROLS.map(([k, v]) => `<kbd>${esc(k)}</kbd><span>${esc(v)}</span>`).join('')}</div>
+        <div class="pz-h sm">Touch</div>
+        <div class="pz-keys"><kbd>Left pad</kbd><span>Steer and throttle</span><kbd>Fire / Drift</kbd><span>Right-hand buttons</span></div>
+      </section>
     </div>`;
   root.appendChild(layer);
+
+  // live scene behind: drained + darkened (one filter on the canvas, removed on close)
+  const canvas = (document.querySelector('#game canvas') ?? document.querySelector('canvas')) as HTMLElement | null;
+  const prevFilter = canvas?.style.filter ?? '';
+  if (canvas) canvas.style.filter = 'saturate(0.25) brightness(0.55)';
+
   let done = false;
+  let timer = 0;
   const close = () => {
+    if (done) return;
     done = true;
+    window.clearInterval(timer);
+    if (canvas) canvas.style.filter = prevFilter;
     layer.remove();
   };
-  // one action per overlay: a double click must not resume + quit, or restart twice
   const act = (fn: () => void) => () => {
     if (done) return;
     close();
     fn();
   };
-  layer.querySelector('[data-a=resume]')!.addEventListener('click', act(onResume));
-  layer.querySelector('[data-a=quit]')!.addEventListener('click', act(onQuit));
-  if (onRestart) layer.querySelector('[data-a=restart]')!.addEventListener('click', act(onRestart));
+  const tab = (id: string) => {
+    layer.querySelectorAll<HTMLElement>('.pz-tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === id));
+    layer.querySelectorAll<HTMLElement>('.pz-b[data-tab]').forEach((b) => b.classList.toggle('sel', b.dataset.tab === id));
+  };
+  layer.querySelector('[data-a=resume]')!.addEventListener('click', act(o.onResume));
+  if (o.onRestart) layer.querySelector('[data-a=restart]')!.addEventListener('click', act(o.onRestart));
+  layer.querySelectorAll<HTMLElement>('.pz-b[data-tab]').forEach((b) =>
+    b.addEventListener('click', () => tab(b.classList.contains('sel') ? 'info' : b.dataset.tab!)),
+  );
+  // leave: first press arms, second press confirms
+  const quit = layer.querySelector('[data-a=quit]') as HTMLElement;
+  let armT = 0;
+  quit.addEventListener('click', () => {
+    if (quit.classList.contains('arm')) return act(o.onQuit)();
+    quit.classList.add('arm');
+    quit.querySelector('span')!.textContent = 'Confirm: leave match';
+    window.clearTimeout(armT);
+    armT = window.setTimeout(() => {
+      quit.classList.remove('arm');
+      quit.querySelector('span')!.textContent = 'Leave match';
+    }, 3000);
+  });
+  // arrow keys move focus through the buttons
+  const btns = [...layer.querySelectorAll<HTMLElement>('.pz-b')];
+  layer.addEventListener('keydown', (e) => {
+    const i = btns.indexOf(document.activeElement as HTMLElement);
+    if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
+      e.preventDefault();
+      const n = btns.length;
+      btns[(i + (e.code === 'ArrowDown' ? 1 : n - 1) + n) % n].focus();
+    }
+  });
+  // quick settings
+  if (q) {
+    layer.querySelectorAll<HTMLInputElement>('input[type=range]').forEach((r) =>
+      r.addEventListener('input', () => {
+        const v = Number(r.value) / 100;
+        r.closest('.pz-rng')!.querySelector('b')!.textContent = String(r.value);
+        q.apply(r.dataset.k === 'music' ? { music: v } : { sfx: v });
+      }),
+    );
+    layer.querySelectorAll<HTMLElement>('[data-preset]').forEach((b) =>
+      b.addEventListener('click', () => {
+        layer.querySelectorAll('[data-preset]').forEach((x) => x.classList.toggle('on', x === b));
+        q.apply({ preset: b.dataset.preset as 'low' | 'medium' | 'high' });
+      }),
+    );
+  }
+  // online: the clock keeps moving underneath
+  if (info?.online && o.info) {
+    timer = window.setInterval(() => {
+      const i2 = o.info!();
+      const t = layer.querySelector('.pz-time b');
+      if (i2 && t) t.textContent = fmtTime(i2.timeLeft);
+    }, 500);
+  }
   (layer.querySelector('[data-a=resume]') as HTMLElement).focus();
   return close;
+}
+
+function infoHtml(i: PauseInfo) {
+  const m = i.me;
+  const rows = i.board
+    .map(
+      (r, ix) => `<div class="pz-row${r.me ? ' me' : ''}" style="--c:${r.color}"><span class="p">${ix + 1}</span><span class="n">${esc(r.name)}</span><span class="kd">${r.kills}<em>/</em>${r.deaths}</span><b>${r.score}</b></div>`,
+    )
+    .join('');
+  return `
+    <div class="pz-meta">
+      <div><span class="k">Mode</span><b>${esc(i.mode)}</b></div>
+      <div><span class="k">Arena</span><b>${esc(i.map)}</b></div>
+      <div class="pz-time"><span class="k">Time left</span><b>${fmtTime(i.timeLeft)}</b></div>
+    </div>
+    ${i.status ? `<div class="pz-status">${esc(i.status)}</div>` : ''}
+    <div class="pz-me">
+      <div class="pl"><b>${ordinal(m.place)}</b><span>of ${m.of}</span></div>
+      <div><b>${m.kills}</b><span>KOs</span></div>
+      <div><b>${m.deaths}</b><span>Wrecks</span></div>
+      <div><b>${m.score}</b><span>Score</span></div>
+    </div>
+    <div class="pz-h">Standings</div>
+    <div class="pz-board"><div class="pz-row hd"><span class="p">#</span><span class="n">Pilot</span><span class="kd">KO/W</span><b>Pts</b></div>${rows}</div>
+    <div class="pz-load">
+      <div><span class="k">Kart</span><b><i class="no">${String(m.number).padStart(2, '0')}</i>${esc(m.body)}</b></div>
+      <div><span class="k">Weapon</span><b>${esc(m.item ?? 'None')}</b></div>
+    </div>`;
+}
+
+function settingsHtml(q: NonNullable<PauseOpts['quick']>) {
+  const rng = (k: string, label: string, v: number) =>
+    `<label class="pz-rng"><span class="k">${label}</span><input type="range" min="0" max="100" step="5" value="${Math.round(v * 100)}" data-k="${k}"><b>${Math.round(v * 100)}</b></label>`;
+  const p = ['low', 'medium', 'high'];
+  return `
+    <div class="pz-h">Quick settings</div>
+    ${rng('music', 'Music', q.music)}
+    ${rng('sfx', 'Effects', q.sfx)}
+    <div class="pz-h sm">Graphics</div>
+    <div class="pz-seg">${p.map((x) => `<button data-preset="${x}" class="${q.preset === x ? 'on' : ''}">${x}</button>`).join('')}</div>
+    <div class="pz-note">Full options live in Settings on the main menu.</div>`;
 }

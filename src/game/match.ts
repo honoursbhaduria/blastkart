@@ -18,6 +18,9 @@ import { ICONS, ITEMS, sanitizeItemPool, type ItemId } from './items';
 import { setTouchFireItem } from '../ui/touch';
 import type { GameAudio, SfxName } from '../audio/audio';
 import { Hud } from '../ui/hud';
+import { MEDALS, streakTier } from '../ui/deathcam';
+import type { PauseInfo } from '../ui/pause';
+import { kartColor } from '../ui/dom';
 import { readControls, type Controls } from '../input';
 import { HELMETS, PAINTS, type Settings, lookFromSettings } from '../settings';
 import type { NetClient, RemoteKartSync } from '../net/client';
@@ -182,6 +185,16 @@ export class Match {
   private killCam = false;
   /** last kart that took the player out (KO medal "Payback") */
   private nemesis: Kart | null = null;
+  /** everyone who has knocked the player out this match (Revenge medal) */
+  private killedBy = new Set<Kart>();
+  /** knock-outs by anyone this match (First Blood) */
+  private koTotal = 0;
+  /** life streak the last victim had when it went down (Shutdown) */
+  private victimStreak = 0;
+  private deathsNoKO = 0;
+  private lastKoT = -10;
+  /** medals + streak callouts earned this match: id -> count (see medalList()) */
+  readonly medals = new Map<string, number>();
   /** life streak per kart (kill feed tag); reset when that kart is knocked out */
   private lifeKOs = new Map<Kart, number>();
   /** elimination modes: kart picked with "next player" (overrides the mode's spectate target) */
@@ -317,7 +330,7 @@ export class Match {
       weapons: this.weapons,
       fx: this.fx,
       hudLayer: this.hudLayer,
-      toast: (t) => this.hud.toast(t),
+      toast: (t, o) => this.hud.toast(t, o),
       sound: (n, p) => o.audio.play(n as SfxName, p),
       end: () => this.end(),
     };
@@ -489,14 +502,16 @@ export class Match {
       if (k !== P) return;
       audio.play('crate_break');
       audio.play('pickup');
-      this.hud.toast(`${ITEMS[item].name}`);
+      this.hud.toast(`+ ${ITEMS[item].name}`, { size: 'minor', tone: 'neutral', icon: ICONS[item], sfx: null });
     };
 
     w.onKill = (killer, victim, weapon) => {
       if (killer && killer !== victim && killer.alive) killer.mesh.driver?.celebrate();
       const ks = killer && killer !== victim ? (this.lifeKOs.get(killer) ?? 0) + 1 : 0;
       if (killer && killer !== victim) this.lifeKOs.set(killer, ks);
+      this.victimStreak = this.lifeKOs.get(victim) ?? 0;
       this.lifeKOs.delete(victim);
+      if (killer && killer !== victim) this.koTotal++;
       this.hud.killFeed(killer?.name ?? null, victim.name, weapon, P.name, { streak: ks, ally: this.allyColor(killer) });
       this.wreckKart(victim, killer);
       // the room host reports the deaths of the bots it drives (the server scores them like players)
@@ -533,6 +548,7 @@ export class Match {
         audio.play('respawn');
         audio.unmuffle(0.2);
         this.hud.hideRespawn();
+        this.hud.backIn(P.invulnTime);
         this.deathKiller = null;
         this.deathT = -1;
         this.killCam = false;
@@ -582,16 +598,28 @@ export class Match {
     this.syncBotAuthority();
     if (net.match) this.timeLeft = net.phaseTimeLeft();
     this.unsub.push(
-      net.on('join', (m) => add(m.p)),
+      net.on('join', (m) => {
+        const fresh = !this.remotes.has(m.p.id) && !this.netBots.has(m.p.id);
+        add(m.p);
+        if (fresh && !m.p.bot && m.p.id !== net.id) this.hud.toast(`${m.p.name.toUpperCase()} JOINED`, { size: 'minor', tone: 'good' });
+      }),
       // a join that landed between the lobby closing and this match wiring up; host changes move the bots
       net.on('room', (m) => {
         m.room.players.forEach(add);
         for (const id of [...this.netBots.keys()]) if (!m.room.players.some((p) => p.id === id)) removeKart(id);
         this.syncBotAuthority();
       }),
-      net.on('leave', (m) => removeKart(m.id)),
+      net.on('leave', (m) => {
+        const k = this.remotes.get(m.id);
+        if (k && !this.netBots.has(m.id)) this.hud.toast(`${k.name.toUpperCase()} LEFT THE MATCH`, { size: 'minor', tone: 'bad' });
+        removeKart(m.id);
+      }),
       // quick-play room: the bot driver left, someone else (maybe this client) takes the bots over
-      net.on('host', () => this.syncBotAuthority()),
+      net.on('host', () => {
+        this.syncBotAuthority();
+        if (net.isHost) this.hud.toast('YOU ARE HOST', { size: 'normal', tone: 'good' });
+        else this.hud.toast('HOST MIGRATED', { size: 'minor', tone: 'neutral' });
+      }),
       net.on('ev', ({ from, e }) => {
         const k = this.remotes.get(from);
         if (!k) return;
@@ -604,7 +632,9 @@ export class Match {
           const killer = this.kartById(e.killerId);
           const ks = killer && killer !== k ? (this.lifeKOs.get(killer) ?? 0) + 1 : 0;
           if (killer && killer !== k) this.lifeKOs.set(killer, ks);
+          this.victimStreak = this.lifeKOs.get(k) ?? 0;
           this.lifeKOs.delete(k);
+          if (killer && killer !== k) this.koTotal++;
           this.hud.killFeed(killer?.name ?? null, k.name, e.weapon, this.player.name, { streak: ks, ally: this.allyColor(killer) });
           if (killer === this.player) {
             this.o.audio.play('kill_confirm');
@@ -716,6 +746,8 @@ export class Match {
         if (n > 0) {
           audio.play('countdown_beep');
           this.showOverlay(String(n), false);
+          // spawn stamp over the 3-2-1 (the mode's name as the tag)
+          if (n === 3) this.hud.toast('GET READY', { size: 'big', tone: 'neutral', sub: this.runner?.mode.name, duration: 2600, sfx: null });
         } else {
           audio.play('countdown_go');
           this.showOverlay('GO!', true);
@@ -1032,6 +1064,8 @@ export class Match {
     });
     this.deathKiller = killer;
     this.nemesis = killer;
+    if (killer) this.killedBy.add(killer);
+    this.deathsNoKO++;
     this.deathT = 0;
     this.killCam = false;
     this.skipHeld = true; // a held fire button must be released before it skips
@@ -1045,10 +1079,74 @@ export class Match {
 
   /** KO medal + sting for the player's knock-out of `victim`. */
   private koMedal(victim: Kart, weapon: string) {
+    const P = this.player;
+    const md: string[] = [];
+    if (this.time - this.lastKoT < 0.35) md.push('multi_ko');
+    this.lastKoT = this.time;
+    if (this.koTotal === 1) md.push('first_blood');
     const payback = !!this.nemesis && victim === this.nemesis;
-    if (payback) this.nemesis = null;
-    this.hud.koMedal(Math.max(1, this.streak), victim, weapon, payback);
-    this.o.audio.play('ko_medal', undefined, Math.max(1, this.streak));
+    if (payback) {
+      this.nemesis = null;
+      md.push('payback');
+    } else if (this.killedBy.has(victim)) md.push('revenge');
+    if (this.victimStreak >= 3) md.push('shutdown');
+    if (P.alive && P.hp > 0 && P.hp < 10) md.push('close_call');
+    if (Math.hypot(victim.pos.x - P.pos.x, victim.pos.z - P.pos.z) > 40) md.push('long_shot');
+    if (P.hopY > 0.35) md.push('airborne');
+    if (this.deathsNoKO >= 3) md.push('comeback');
+    this.deathsNoKO = 0;
+    const mid = this.runner?.mode.id;
+    if ((mid === 'royale' && this.karts.filter((k) => k.alive).length <= 2) || (this.phase === 'playing' && this.timeLeft < 10)) md.push('last_stand');
+    const tier = Math.max(1, this.streak);
+    const bump = (id: string) => this.medals.set(id, (this.medals.get(id) ?? 0) + 1);
+    if (tier >= 2) bump(`streak_${Math.min(9, tier)}`);
+    for (const m of md) bump(m);
+    this.hud.koMedal(tier, victim, weapon, md);
+    this.o.audio.play('ko_medal', undefined, tier + (md.length ? 0.5 : 0));
+  }
+
+  /** Snapshot for the pause screen (src/ui/pause.ts). */
+  pauseInfo(): PauseInfo {
+    const r = this.runner;
+    const P = this.player;
+    const rk = r ? r.rank(this.karts) : this.karts.slice();
+    const look = P.mesh.look as KartLook;
+    return {
+      mode: r?.mode.name ?? 'Match',
+      map: this.o.map.name,
+      timeLeft: Math.max(0, this.timeLeft),
+      online: !!this.o.online,
+      status: r?.status() ?? '',
+      me: {
+        kills: P.kills,
+        deaths: P.deaths,
+        score: P.score,
+        place: rk.indexOf(P) + 1,
+        of: rk.length,
+        body: BODIES[look.body]?.name ?? 'Kart',
+        item: P.item ? ITEMS[P.item].name : null,
+        number: look.number ?? 0,
+      },
+      board: rk.slice(0, 6).concat(rk.indexOf(P) >= 6 ? [P] : []).map((k) => ({
+        name: k.name,
+        kills: k.kills,
+        deaths: k.deaths,
+        score: k.score,
+        me: k === P,
+        color: r?.kartColor(k) ?? kartColor(k),
+      })),
+    };
+  }
+
+  /** Medals + streak callouts the player earned this match, for the results screen (most notable first). */
+  medalList(): { id: string; name: string; count: number }[] {
+    const out: { id: string; name: string; count: number }[] = [];
+    for (const [id, count] of this.medals) {
+      const name = id.startsWith('streak_') ? streakTier(Number(id.slice(7))).name : (MEDALS[id] ?? id);
+      out.push({ id, name, count });
+    }
+    const rank = (id: string) => (id.startsWith('streak_') ? 100 + Number(id.slice(7)) : 10);
+    return out.sort((a, b) => rank(b.id) - rank(a.id) || b.count - a.count);
   }
 
   /** Team modes: the team colour when `killer` is on the player's side (kill feed highlight). */

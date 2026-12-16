@@ -21,7 +21,7 @@ import { rank } from './ui/hud';
 import { addCoins, addXp, CHALLENGE_POOL, equippedVictory, getProfile, recordMatch, WEEKLY_POOL } from './ui/profile';
 import { toastChallenges } from './ui/challengeToast';
 import { notify, callout, NOTIFY_ICONS, type NotifyKind, type NotifyOpts } from './ui/notify';
-import { loadSettings, lookFromSettings, saveSettings, type Settings } from './settings';
+import { applyGfxTier, loadSettings, lookFromSettings, saveSettings, type Settings } from './settings';
 import { NetClient, RemoteKartSync, type RoomConfig, type VersusModeId } from './net/client';
 import type { Controls } from './input';
 import { flushInvites, hasPendingInvites, initAccount } from './net/account';
@@ -304,6 +304,11 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
 
   performance.mark('bk-load-arena');
   const arena = mapDef.build(look.renderer);
+  try {
+    performance.measure('bk-load-arena', 'bk-load-arena');
+  } catch {
+    /* marks cleared */
+  }
   intro.stage('arena', 1);
   await nextFrame();
   if (stale()) {
@@ -331,6 +336,11 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
   });
   match = m;
   warming = m;
+  try {
+    performance.measure('bk-load-grid', 'bk-load-grid');
+  } catch {
+    /* marks cleared */
+  }
   stats = new MatchStats(m);
   intro.setGrid(
     m.karts.map((k) => ({
@@ -704,11 +714,28 @@ function pauseGame() {
     audio.suspend();
   }
   const m = match;
-  closeOverlay = showPause(
-    () => resumeGame(),
-    () => openMenu(),
-    net ? undefined : () => match === m && start(lastMode, settings, lastRoom, lastCreate),
-  );
+  closeOverlay = showPause({
+    onResume: () => resumeGame(),
+    onQuit: () => openMenu(),
+    onRestart: net ? undefined : () => match === m && start(lastMode, settings, lastRoom, lastCreate),
+    info: () => (match === m ? m.pauseInfo() : null),
+    quick: {
+      music: settings.music,
+      sfx: settings.sfx,
+      preset: settings.gfxPreset,
+      apply: (p) => {
+        if (p.music !== undefined) settings.music = p.music;
+        if (p.sfx !== undefined) settings.sfx = p.sfx;
+        if (p.preset) {
+          applyGfxTier(settings, p.preset);
+          settings.gfxPreset = p.preset;
+          applyGfx(settings);
+        }
+        audio.setVolumes(settings.master, settings.music, settings.sfx);
+        saveSettings(settings);
+      },
+    },
+  });
 }
 
 function resumeGame() {

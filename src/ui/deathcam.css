@@ -23,48 +23,63 @@
 .bk-death.on .dk-flash { animation: dk-flash 420ms ease-out forwards; }
 @keyframes dk-flash { 0% { opacity: 0.62; } 100% { opacity: 0; } }
 
-/* 2. kill cam banner */
+/* 2. banner: skull crest slam, huge word, killer card */
 .dk-banner {
-  position: absolute; left: 50%; top: 11%; min-width: 24em; max-width: min(40em, 86vw);
-  padding: 0.95em 1.5em 0.85em 1.4em; border-radius: var(--hud-r, 0.75em);
-  background: var(--plate); box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 1.5px 0 0 #3a4352, 0 3px 0 rgba(0, 0, 0, 0.4);
-  transform-origin: 50% 0; opacity: 0; transform: translate(-50%, -0.8em) scale(0.96);
+  position: absolute; left: 50%; top: 5%; width: max-content; max-width: 92vw; display: flex; flex-direction: column; align-items: center;
+  transform: translateX(-50%); transform-origin: 50% 0; --skull-stripe: var(--red); --skull-ink: #0b0d12;
 }
-.dk-banner::before { /* red rail down the left edge */
-  content: ''; position: absolute; left: 0; top: 0.9em; bottom: 0.9em; width: 0.32em; border-radius: 0 2px 2px 0; background: var(--red);
+.bk-death.on .dk-banner.slam { animation: dk-shake 300ms linear 560ms; }
+@keyframes dk-shake {
+  0%, 100% { transform: translateX(-50%); } 15% { transform: translate(calc(-50% - 7px), 3px); } 30% { transform: translate(calc(-50% + 6px), -3px); }
+  45% { transform: translate(calc(-50% - 4px), 2px); } 60% { transform: translate(calc(-50% + 3px), -1px); } 80% { transform: translate(calc(-50% - 1px), 0); }
 }
-.bk-death.on .dk-banner { animation: dk-banner 460ms var(--spring, var(--slow)) 380ms forwards; transition: transform 380ms var(--slow), opacity 300ms var(--ease); }
-.bk-death.skipped .dk-banner { animation: none; opacity: 0.94; transform: translate(-50%, -2.2em) scale(0.8); }
-@keyframes dk-banner { to { opacity: 1; transform: translate(-50%, 0); } }
-.dk-kicker { display: flex; gap: 0.5em; align-items: baseline; margin-bottom: 0.3em; }
-.dk-kicker span { font: 700 0.85em/1 var(--font-label); letter-spacing: 0.18em; text-transform: uppercase; color: var(--red); }
-.dk-name { display: flex; align-items: center; gap: 0.5em; min-width: 0; }
-.dk-name .no {
-  flex: none; font: 900 italic 1.7em/1 var(--font-display); padding: 0.08em 0.3em 0.04em 0.25em; border-radius: 0.18em;
-  color: #0c0f14; background: var(--kc, var(--text));
+.bk-death.skipped .dk-banner { transform: translateX(-50%) scale(0.72); opacity: 0.95; transition: transform 380ms var(--slow); animation: none; }
+.dk-crest { position: relative; width: 8.5em; height: 8.5em; opacity: 0; transform: scale(2.6) rotate(-8deg); }
+.bk-death.on .dk-crest { animation: dk-slam 300ms cubic-bezier(0.55, 0, 0.9, 0.35) 300ms forwards; }
+@keyframes dk-slam { 0% { opacity: 0; transform: scale(2.6) rotate(-8deg); } 70% { opacity: 1; transform: scale(0.92) rotate(1deg); } 100% { opacity: 1; transform: none; } }
+.dk-skull { position: relative; width: 100%; height: 100%; color: #ece6da; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.55)); }
+.dk-banner.env .dk-skull { --skull-stripe: #8d929b; }
+.dk-cracks { position: absolute; left: -45%; top: -25%; width: 190%; height: 150%; overflow: visible; }
+.dk-cracks line { stroke: var(--red); stroke-width: 1.1; vector-effect: non-scaling-stroke; stroke-dasharray: 60; stroke-dashoffset: 60; opacity: 0.9; }
+.bk-death.on .dk-cracks line { animation: dk-crack 260ms ease-out 560ms forwards; }
+.bk-death.on .dk-cracks line:nth-child(even) { animation-delay: 610ms; }
+@keyframes dk-crack { to { stroke-dashoffset: 0; } }
+.dk-word { margin-top: -0.35em; opacity: 0; transform: translateY(0.3em) scaleY(1.3); }
+.bk-death.on .dk-word { animation: dk-word 260ms var(--slow) 520ms forwards; }
+@keyframes dk-word { to { opacity: 1; transform: none; } }
+.dk-word b {
+  display: block; font: 900 italic 6.4em/0.82 var(--font-display); text-transform: uppercase; letter-spacing: 0.005em; padding: 0 0.12em;
+  color: #f2efe8; text-shadow: 0.05em 0.05em 0 #6e0a1c;
 }
-.dk-name b {
-  font: 900 italic 3.6em/0.86 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em; padding-right: 0.12em;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text);
+.dk-banner:not(.env) .dk-word b { color: var(--red); text-shadow: 0.05em 0.05em 0 #2a050c; }
+.dk-card {
+  display: flex; align-items: center; gap: 0.7em; margin-top: 0.7em; padding: 0.55em 1.1em 0.55em 0.9em; max-width: 92vw;
+  border-radius: var(--hud-r-sm, 0.45em); background: #0b0d12; box-shadow: inset 0 0 0 1.5px #3a1018, inset 0.32em 0 0 0 var(--red), 0 3px 0 rgba(0, 0, 0, 0.45);
+  opacity: 0; transform: translateY(0.6em);
 }
-.dk-name.wiped b { color: var(--text); }
-.dk-meta { display: flex; align-items: center; justify-content: space-between; gap: 1.2em; margin-top: 0.6em; }
-.dk-meta .wp { display: flex; align-items: center; gap: 0.5em; min-width: 0; }
-.dk-meta .wp i { display: grid; place-items: center; width: 1.9em; height: 1.9em; flex: none; border-radius: 0.3em; color: var(--ic); background: var(--plate-2); box-shadow: inset 0 0 0 1.5px var(--edge); }
-.dk-meta .wp svg { width: 1.35em; height: 1.35em; }
-.dk-meta .wp b { font: 800 italic 1.3em/1 var(--font-display); text-transform: uppercase; color: var(--ic); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dk-banner.env .dk-meta .wp b { color: var(--text-dim); font: 600 1em/1.2 var(--font-text); text-transform: none; }
-.dk-meta .khp { display: grid; grid-template-columns: auto 6.5em 2em; align-items: center; gap: 0.5em; flex: none; }
-.dk-meta .khp .bar { height: 0.55em; border-radius: 1px; background: #1d232d; overflow: hidden; }
-.dk-meta .khp .bar i { display: block; height: 100%; background: var(--volt); transform-origin: 0 50%; transition: transform 260ms var(--ease); }
-.dk-meta .khp.low .bar i { background: var(--red); }
-.dk-meta .khp > b { font: 900 italic 1.4em/1 var(--font-display); text-align: right; font-variant-numeric: tabular-nums; }
+.bk-death.on .dk-card { animation: dk-panel-in 320ms var(--slow) 720ms forwards; }
+@keyframes dk-panel-in { to { opacity: 1; transform: none; } }
+.dk-card .by { font: 700 0.8em/1 var(--font-label); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-dim); margin-left: 0.3em; }
+.dk-card .no { flex: none; font: 900 italic 1.5em/1 var(--font-display); padding: 0.08em 0.28em 0.04em 0.22em; border-radius: 0.16em; color: #0c0f14; background: var(--kc, var(--text)); }
+.dk-card .nm { font: 900 italic 2.3em/0.9 var(--font-display); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 11em; padding-right: 0.1em; }
+.dk-card .wp { display: flex; align-items: center; gap: 0.45em; padding-left: 0.6em; border-left: 1px solid #262c37; }
+.dk-card.env .wp { border-left: 0; padding-left: 0.2em; }
+.dk-card .wp i { display: grid; place-items: center; width: 1.9em; height: 1.9em; border-radius: 0.3em; color: var(--ic); background: #151a22; box-shadow: inset 0 0 0 1.5px #262c37; }
+.dk-card .wp svg { width: 1.35em; height: 1.35em; }
+.dk-card .wp em { font: 800 italic 1.15em/1 var(--font-display); text-transform: uppercase; color: var(--ic); white-space: nowrap; }
+.dk-card .sub { font: 600 0.95em/1.2 var(--font-text); color: var(--text-dim); }
+.dk-card .khp { display: grid; grid-template-columns: auto 5em 1.8em; align-items: center; gap: 0.45em; padding-left: 0.6em; border-left: 1px solid #262c37; }
+.dk-card .khp .bar { height: 0.5em; border-radius: 1px; background: #1d232d; overflow: hidden; }
+.dk-card .khp .bar i { display: block; height: 100%; background: var(--volt); transform-origin: 0 50%; transition: transform 260ms var(--ease); }
+.dk-card .khp.low .bar i { background: var(--red); }
+.dk-card .khp > b { font: 900 italic 1.3em/1 var(--font-display); text-align: right; font-variant-numeric: tabular-nums; }
 .dk-life {
-  display: flex; align-items: baseline; gap: 1.1em; margin-top: 0.75em; padding-top: 0.6em; border-top: 1px solid #222934;
-  font: 600 0.85em/1 var(--font-label); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim);
+  display: flex; align-items: baseline; gap: 1.1em; margin-top: 0.55em; padding: 0.4em 0.9em; border-radius: var(--hud-r-sm, 0.45em); background: rgba(11, 13, 18, 0.88);
+  font: 600 0.85em/1 var(--font-label); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); opacity: 0;
 }
+.bk-death.on .dk-life { animation: dk-fade 300ms var(--ease) 880ms forwards; }
 .dk-life b { font: 800 italic 1.3em/1 var(--font-display); color: var(--text); margin-right: 0.15em; font-variant-numeric: tabular-nums; }
-.bk-death.skipped .dk-life { opacity: 0; transition: opacity 200ms; }
+.bk-death.skipped .dk-life { opacity: 0 !important; animation: none; transition: opacity 200ms; }
 
 /* 3. respawn panel */
 .dk-panel {
@@ -119,9 +134,14 @@
 
 /* small screens / phone landscape: tighter plates, banner and panel never collide */
 @media (max-height: 520px) {
-  .dk-banner { top: 4%; min-width: 0; padding: 0.7em 1.1em 0.6em 1.1em; }
-  .dk-name b { font-size: 2.6em; }
-  .dk-life { margin-top: 0.5em; padding-top: 0.4em; }
+  .dk-banner { top: 2%; }
+  .dk-crest { width: 4.6em; height: 4.6em; }
+  .dk-word b { font-size: 3.6em; }
+  .dk-card { margin-top: 0.4em; padding: 0.35em 0.8em; }
+  .dk-card .nm { font-size: 1.7em; }
+  .dk-life { display: none; }
+  .bk-ko { top: 16%; }
+  .bk-ko .skulls i { width: 1.8em; height: 2.4em; }
   .dk-panel { bottom: 4%; padding: 0.5em 1.1em 0.5em 0.6em; }
   .dk-ring { width: 5em; height: 5em; }
   .dk-ring .n { font-size: 2.6em; }
@@ -134,26 +154,47 @@
   .dk-skip::before, .dk-hint::before { content: 'Tap'; }
 }
 
-/* ---------- KO medal (the player's knock-outs) ---------- */
-.bk-ko { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); pointer-events: none; z-index: 4; opacity: 0; }
-.bk-ko.on { animation: ko-life 1.6s linear forwards; }
-.bk-ko .plate {
-  display: flex; flex-direction: column; align-items: center; gap: 0.3em; padding: 0.45em 1.3em 0.55em;
-  border-radius: var(--hud-r-sm, 0.45em); background: var(--hud-plate, #0c0f14);
-  box-shadow: inset 0 0 0 1.5px #2a313d, 0 3px 0 rgba(0, 0, 0, 0.4);
-}
-.bk-ko.on .plate { animation: ko-stamp 360ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
-.bk-ko .t { display: flex; align-items: center; gap: 0.5em; }
-.bk-ko .t b { font: 900 italic 2.6em/0.9 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em; color: var(--blaze, #ff5a14); padding-right: 0.1em; }
-.bk-ko .plate.big .t b { font-size: 3.1em; color: var(--gold, #ffc83d); }
-.bk-ko .tag { font: 800 italic 1.1em/1 var(--font-display); text-transform: uppercase; padding: 0.15em 0.4em 0.1em; border-radius: 0.2em; background: #f2efe8; color: #0c0f14; }
-.bk-ko .v { display: flex; align-items: center; gap: 0.4em; font: 700 0.85em/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim); }
-.bk-ko .v::before { content: ''; width: 0.28em; height: 0.95em; border-radius: 1px; background: var(--vc, var(--text-mute)); }
+/* ---------- streak callouts (the player's knock-outs) ---------- */
+.bk-ko { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); pointer-events: none; z-index: 4; opacity: 0; --tc: #f2efe8; --life: 1600ms; }
+.bk-ko.on { animation: ko-life var(--life) linear forwards; }
+.bk-ko .plate { display: flex; flex-direction: column; align-items: center; gap: 0.25em; --skull-ink: #0b0d12; }
+.bk-ko .skulls { display: flex; gap: 0.25em; }
+.bk-ko .skulls i { display: block; width: 2.6em; height: 3.4em; color: var(--tc); opacity: 0; filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.6)); }
+.bk-ko .skulls svg { width: 100%; height: 100%; }
+.bk-ko.on .skulls i { animation: ko-skull 240ms cubic-bezier(0.55, 0, 0.9, 0.35) forwards; animation-delay: calc(var(--s) * 70ms); }
+.bk-ko .plate.tier1 .skulls i { width: 2.2em; height: 2.9em; }
+@keyframes ko-skull { 0% { opacity: 0; transform: scale(2.4) translateY(-0.4em); } 75% { opacity: 1; transform: scale(0.9); } 100% { opacity: 1; transform: none; } }
+.bk-ko .t { padding: 0.12em 0.7em 0.16em; border-radius: var(--hud-r-sm, 0.45em); background: #0b0d12; box-shadow: inset 0 -0.18em 0 0 var(--tc), 0 3px 0 rgba(0, 0, 0, 0.45); }
+.bk-ko.on .t { animation: ko-stamp 300ms cubic-bezier(0.2, 1.5, 0.4, 1) 120ms both; }
+.bk-ko .t b { display: block; font: 900 italic 2.7em/0.95 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em; color: var(--tc); padding-right: 0.08em; white-space: nowrap; }
+.bk-ko .plate.tier3 .t b, .bk-ko .plate.tier4 .t b { font-size: 3.2em; }
+.bk-ko .plate.tier5 .t b { font-size: 3.7em; }
+.bk-ko .v { display: flex; align-items: center; gap: 0.4em; margin-top: 0.15em; padding: 0.25em 0.6em; border-radius: 0.3em; background: rgba(11, 13, 18, 0.85); font: 700 0.85em/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text); }
 .bk-ko .v i { display: grid; place-items: center; }
 .bk-ko .v svg { width: 1.2em; height: 1.2em; }
-@keyframes ko-stamp { 0% { transform: scale(1.7); opacity: 0; } 100% { transform: none; opacity: 1; } }
-@keyframes ko-life { 0% { opacity: 1; } 85% { opacity: 1; transform: translateX(-50%); } 100% { opacity: 0; transform: translateX(-50%) translateY(-0.6em); } }
-.bk-ko.on:has(.plate.big) { animation-duration: 2.1s; }
+.bk-ko .v .bk-skull.x { width: 0.9em; height: 1.2em; color: var(--red, #ff2d48); }
+.bk-ko .v span { border-left: 0.25em solid var(--vc, var(--text-mute)); padding-left: 0.35em; }
+.bk-ko .mds { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.35em; margin-top: 0.3em; max-width: 30em; }
+.bk-ko .md {
+  font: 800 italic 1.05em/1 var(--font-display); text-transform: uppercase; padding: 0.22em 0.55em 0.18em; border-radius: 0.2em;
+  background: #f2efe8; color: #0b0d12; opacity: 0;
+}
+.bk-ko.on .md { animation: ko-stamp 260ms cubic-bezier(0.2, 1.5, 0.4, 1) forwards; animation-delay: calc(360ms + var(--s) * 110ms); }
+@keyframes ko-stamp { 0% { transform: scale(1.8); opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes ko-life { 0% { opacity: 1; } 88% { opacity: 1; transform: translateX(-50%); } 100% { opacity: 0; transform: translateX(-50%) translateY(-0.6em); } }
+
+/* ---------- respawn stamp ("Back in"), same skull language as the death screen ---------- */
+.bk-backin { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); pointer-events: none; opacity: 0; z-index: 4; }
+.bk-backin.on { animation: bi-life 1500ms linear forwards; }
+.bk-backin .plate {
+  display: flex; align-items: center; gap: 0.6em; padding: 0.35em 1em 0.4em 0.8em; border-radius: var(--hud-r-sm, 0.45em);
+  background: #0b0d12; box-shadow: inset 0 -0.18em 0 0 var(--ion, #3cc4f0), 0 3px 0 rgba(0, 0, 0, 0.45);
+}
+.bk-backin.on .plate { animation: ko-stamp 280ms cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+.bk-backin .bi { width: 1.5em; height: 2em; color: var(--ion, #3cc4f0); }
+.bk-backin b { font: 900 italic 2.3em/0.95 var(--font-display); text-transform: uppercase; color: #f2efe8; padding-right: 0.08em; }
+.bk-backin span { font: 700 0.8em/1 var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ion, #3cc4f0); }
+@keyframes bi-life { 0% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-0.5em); } }
 
 /* ---------- spawn shield strip (above the HP plate after a respawn) ---------- */
 .bk-spawnsh {
@@ -168,7 +209,11 @@
 .bk-spawnsh .bar i { display: block; height: 100%; background: var(--ion, #3cc4f0); transform-origin: 0 50%; }
 
 /* ---------- kill feed additions ---------- */
-.bk-feed .e .ko { font: 800 italic 0.95em/1 var(--font-display); text-transform: uppercase; color: var(--gold, #ffc83d); margin-left: 0.1em; }
+.bk-feed .e .sk { display: grid; place-items: center; color: var(--danger, #ff2d48); }
+.bk-feed .e .sk .bk-skull { width: 0.95em; height: 1.25em; }
+.bk-feed .e .ko { display: flex; align-items: center; gap: 0.08em; color: var(--gold, #ffc83d); }
+.bk-feed .e .ko .bk-skull { width: 0.7em; height: 0.95em; }
+.bk-feed .e .ko em { font: 800 italic 0.95em/1 var(--font-display); font-style: italic; margin-left: 0.15em; }
 .bk-feed .e.self .w { opacity: 0.85; }
 .bk-feed .e .why { font: 600 0.8em/1 var(--font-label); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-mute); }
 .bk-feed .e.ally { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ally, #3cc4f0) 55%, transparent), 0 2px 0 rgba(0, 0, 0, 0.3); }
@@ -178,5 +223,7 @@
   .bk-death.on .dk-banner, .bk-death.on .dk-panel, .bk-death.on .dk-skip { animation-duration: 1ms; animation-delay: 0ms; }
   .dk-ring .n.tick, .bk-death.on .dk-rs .dots i { animation: none; }
   .dk-rs .dots i { opacity: 0.6; }
-  .bk-ko.on .plate { animation: none; }
+  .bk-ko.on .skulls i, .bk-ko.on .t, .bk-ko.on .md { animation: none; opacity: 1; }
+  .bk-death.on .dk-crest, .bk-death.on .dk-word, .bk-death.on .dk-card, .bk-death.on .dk-life { animation: dk-fade 1ms forwards; transform: none; }
+  .bk-death.on .dk-cracks line { animation: none; stroke-dashoffset: 0; }
 }

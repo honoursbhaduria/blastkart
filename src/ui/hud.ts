@@ -7,9 +7,14 @@ import type { Kart } from '../game/kart';
 import { ICONS, ITEMS } from '../game/items';
 import { el, esc, fmtTime, kartColor } from './dom';
 import { DeathCam, KoMedal, type DeathCause } from './deathcam';
+import { skullGlyph } from './skull';
 import { Minimap, type RunnerLike } from './minimap';
-import { callout, type CalloutTone } from './notify';
+import { callout, NOTIFY_ICONS, type CalloutTone, type CalloutOpts } from './notify';
+import { X_ICONS } from './icons-extra';
 import type { Arena } from '../game/arena';
+/** in-match callout icons (time warnings, lead changes) */
+const CLOCK = X_ICONS.clock;
+const LEAD = NOTIFY_ICONS.level;
 
 /** Gauge sweep as a fraction of the full circle (270 deg, open at the bottom). */
 const ARC = 75;
@@ -191,7 +196,14 @@ export class Hud {
     // timer
     const ts = Math.max(0, Math.ceil(timeLeft));
     if (ts !== this.last.time) {
+      const prevT = this.last.time;
       this.last.time = ts;
+      // time warnings, only when the clock runs down across the mark (never at a match that starts below it)
+      if (prevT > 0 && ts < prevT) {
+        if (prevT > 120 && ts <= 120) this.toast('2:00 LEFT', { tone: 'warn', size: 'normal', icon: CLOCK });
+        else if (prevT > 60 && ts <= 60) this.toast('FINAL MINUTE', { tone: 'warn', size: 'big', icon: CLOCK });
+        else if (prevT > 10 && ts <= 10) this.toast('10 SECONDS', { tone: 'bad', size: 'normal', icon: CLOCK });
+      }
       this.timerT.textContent = fmtTime(ts);
       this.timerEl.classList.toggle('low', ts <= 30);
       const urgent = ts <= 10 && ts > 0;
@@ -270,6 +282,7 @@ export class Hud {
 
     // leaderboard (rebuild only when it changes)
     const sorted = rank(karts);
+    this.leaderCallout(sorted[0], player);
     for (const k of karts) this.colors.set(k.name, this.teamColorOf?.(k) ?? kartColor(k));
     const top = sorted.slice(0, 5);
     const myPos = sorted.indexOf(player);
@@ -437,11 +450,12 @@ export class Hud {
     if (kc) e.style.setProperty('--kc', kc);
     if (vc) e.style.setProperty('--vc', vc);
     const st = opts.streak ?? 0;
-    const tag = !self && st >= 2 ? `<span class="ko">x${st}</span>` : '';
+    const tag = !self && st >= 2 ? `<span class="ko">${skullGlyph()}${st >= 3 ? skullGlyph() : ''}${st >= 5 ? skullGlyph() : ''}<em>${st}</em></span>` : '';
+    const sk = `<span class="sk">${skullGlyph()}</span>`;
     const why = self ? `<span class="why">${killer === victim ? 'own blast' : weapon === 'wall' ? 'wrecked' : 'arena'}</span>` : '';
     e.innerHTML = !self
-      ? `<span class="kl">${esc(killer!)}</span><span class="w" style="color:${color}">${icon}</span><span class="x">${esc(victim)}</span>${tag}`
-      : `<span class="w" style="color:${color}">${icon}</span><span class="x">${esc(victim)}</span>${why}`;
+      ? `<span class="kl">${esc(killer!)}</span>${tag}<span class="w" style="color:${color}">${icon}</span>${sk}<span class="x">${esc(victim)}</span>`
+      : `<span class="w" style="color:${color}">${icon}</span>${sk}<span class="x">${esc(victim)}</span>${why}`;
     this.feedEl.prepend(e);
     // trim: the oldest live entries slide out instead of vanishing
     const live = [...this.feedEl.children].filter((c) => !c.classList.contains('out'));
@@ -454,8 +468,8 @@ export class Hud {
   }
 
   /** In-match callout (centre-top race plate, src/ui/notify.ts). Tone is guessed from the text when omitted. */
-  toast(text: string, tone?: CalloutTone) {
-    callout(text, { tone, host: this.toastsEl });
+  toast(text: string, o?: CalloutTone | CalloutOpts) {
+    callout(text, { ...(typeof o === 'string' ? { tone: o } : o), host: this.toastsEl });
   }
 
   /**
@@ -534,10 +548,42 @@ export class Hud {
     this.death.setSpectating(name);
   }
 
-  /** The player's knock-out medal (streak, victim, weapon). */
-  koMedal(streak: number, victim: Kart, item: string | null, payback = false) {
-    this.ko.show(streak, victim.name, this.teamColorOf?.(victim) ?? kartColor(victim), { payback, item });
+  /** "YOU TAKE THE LEAD" / "X TAKES THE LEAD" when first place changes hands (scored, throttled to one per 4 s). */
+  private leader: Kart | null = null;
+  private leaderAt = 0;
+  private leaderCallout(top: Kart | undefined, P: Kart) {
+    if (!top || top === this.leader || top.score <= 0) return;
+    const prev = this.leader;
+    this.leader = top;
+    const now = performance.now();
+    if (!prev || now - this.leaderAt < 4000 || this.karts.length < 2) return;
+    this.leaderAt = now;
+    const color = this.teamColorOf?.(top) ?? kartColor(top);
+    if (top === P) this.toast('YOU TAKE THE LEAD', { tone: 'reward', size: 'normal', icon: LEAD });
+    else if (prev === P) this.toast(`${top.name.toUpperCase()} TAKES THE LEAD`, { tone: 'bad', size: 'normal', icon: LEAD, color });
+    else this.toast(`${top.name.toUpperCase()} TAKES THE LEAD`, { size: 'minor', icon: LEAD, color });
   }
+
+  /** The player's knock-out medal (streak, victim, weapon). */
+  koMedal(streak: number, victim: Kart, item: string | null, medals: string[] = []) {
+    this.ko.show(streak, victim.name, this.teamColorOf?.(victim) ?? kartColor(victim), { medals, item });
+  }
+
+  /**
+   * Respawn stamp in the death screen's skull language. Kept behind this one method so it can move onto the
+   * shared in-match callout system when that lands.
+   */
+  backIn(shieldSecs: number) {
+    if (!this.backEl) {
+      this.backEl = el('div', 'bk-backin');
+      this.el.appendChild(this.backEl);
+    }
+    this.backEl.innerHTML = `<div class="plate">${skullGlyph('bi')}<b>Back in</b><span>Shield ${shieldSecs.toFixed(0)}s</span></div>`;
+    this.backEl.classList.remove('on');
+    void this.backEl.offsetWidth;
+    this.backEl.classList.add('on');
+  }
+  private backEl: HTMLElement | null = null;
 
   /** Spawn protection strip above the HP bar while the player's invulnerability runs. */
   private updateSpawnShield(P: Kart) {

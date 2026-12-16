@@ -1,6 +1,7 @@
 import './deathcam.css';
 import { ICONS, ITEMS } from '../game/items';
 import { el, esc } from './dom';
+import { ensureSkullCss, skullGlyph, skullSvg } from './skull';
 
 /** Kept for callers that still log per-attacker damage (hud.recordDamage). */
 export interface DamageRow {
@@ -96,6 +97,7 @@ export class DeathCam {
   skipped = false;
 
   constructor(parent: HTMLElement) {
+    ensureSkullCss();
     this.el = el('div', 'bk-death');
     parent.appendChild(this.el);
   }
@@ -109,27 +111,37 @@ export class DeathCam {
     const out = info.seconds <= 0;
     this.total = Math.max(0.1, info.seconds);
 
-    // --- kill cam banner
-    let banner: string;
+    // --- banner: skull crest slams in, huge ELIMINATED / WRECKED, then the killer card
+    let card: string;
     if (info.cause === 'kill' && k) {
       const hp = Math.max(0, Math.round(k.hp));
-      banner = `
-        <div class="dk-kicker"><span>Eliminated by</span></div>
-        <div class="dk-name" style="--kc:${k.color}">
+      card = `
+        <div class="dk-card" style="--kc:${k.color}">
+          <span class="by">By</span>
           ${k.number !== undefined ? `<span class="no">${String(k.number).padStart(2, '0')}</span>` : ''}
-          <b>${esc(k.name)}</b>
-        </div>
-        <div class="dk-meta">
-          <span class="wp" style="--ic:${itemColor(info.item)}"><i>${icon(info.item)}</i><b>${esc(itemName(info.item))}</b></span>
+          <b class="nm">${esc(k.name)}</b>
+          <span class="wp" style="--ic:${itemColor(info.item)}"><i>${icon(info.item)}</i><em>${esc(itemName(info.item))}</em></span>
           <span class="khp"><span class="lbl">HP</span><span class="bar"><i style="transform:scaleX(${(hp / 100).toFixed(3)})"></i></span><b>${hp}</b></span>
         </div>`;
     } else {
       const [t, sub] = CAUSE_TEXT[info.cause === 'kill' ? 'arena' : info.cause];
-      banner = `
-        <div class="dk-kicker"><span>Wiped out</span></div>
-        <div class="dk-name wiped"><b>${esc(t)}</b></div>
-        <div class="dk-meta"><span class="wp" style="--ic:${itemColor(info.item)}"><i>${icon(info.item === 'wall' ? 'wall' : info.item)}</i><b>${esc(sub)}</b></span></div>`;
+      card = `
+        <div class="dk-card env">
+          <span class="wp" style="--ic:${itemColor(info.item)}"><i>${icon(info.item === 'wall' ? 'wall' : info.item)}</i></span>
+          <b class="nm">${esc(t)}</b><span class="sub">${esc(sub)}</span>
+        </div>`;
     }
+    const word = info.cause === 'kill' && k ? 'Eliminated' : 'Wrecked';
+    const cracks = [-160, -118, -62, -20, 24, 70, 124, 168]
+      .map((a, i) => `<line x1="0" y1="0" x2="${(Math.cos((a * Math.PI) / 180) * (i % 2 ? 46 : 38)).toFixed(1)}" y2="${(Math.sin((a * Math.PI) / 180) * (i % 2 ? 30 : 40)).toFixed(1)}"/>`)
+      .join('');
+    const banner = `
+      <div class="dk-crest">
+        <svg class="dk-cracks" viewBox="-50 -50 100 100" preserveAspectRatio="none" aria-hidden="true">${cracks}</svg>
+        ${skullSvg('dk-skull')}
+      </div>
+      <div class="dk-word"><b>${word}</b></div>
+      ${card}`;
     const L = info.life;
     const stats = `
       <div class="dk-life">
@@ -180,7 +192,7 @@ export class DeathCam {
 
     this.el.innerHTML = `
       <div class="dk-flash"></div>
-      <div class="dk-banner${info.cause === 'kill' && k ? '' : ' env'}">${banner}${stats}</div>
+      <div class="dk-banner${info.cause === 'kill' && k ? '' : ' env'}${calm ? '' : ' slam'}">${banner}${stats}</div>
       ${panel}
       <div class="dk-skip"><kbd>Space</kbd><span>Skip</span></div>`;
     this.el.classList.toggle('calm', calm);
@@ -289,36 +301,78 @@ export class DeathCam {
 }
 
 /**
- * KO medal: a stamped plate under the crosshair when the player knocks someone out.
- * Streak names are our own; "Payback" when the victim was the last kart to take you out.
+ * Streak callouts: a centre-screen stamp when the player knocks someone out. Skulls multiply with the tier
+ * (1-5), the title and colour climb, and bonus medals (First Blood, Payback, Shutdown...) stack underneath.
+ * Names are Blastkart's own.
  */
-const STREAK = ['', 'KO', 'Double KO', 'Triple KO', 'Wrecking Crew', 'Scrapyard', 'Arena Boss'];
-export function streakName(n: number) {
-  return STREAK[Math.min(STREAK.length - 1, Math.max(1, n))];
+export interface StreakTier {
+  name: string;
+  color: string;
 }
+const TIERS: StreakTier[] = [
+  { name: 'KO', color: '#f2efe8' },
+  { name: 'Double KO', color: '#ffc83d' },
+  { name: 'Triple KO', color: '#ff8a1f' },
+  { name: 'Pileup', color: '#ff5a14' },
+  { name: 'Total Wreckage', color: '#ff2d48' },
+  { name: 'Demolition', color: '#ff2d8a' },
+  { name: 'Skull Crusher', color: '#c04dff' },
+  { name: 'Apex Predator', color: '#3cc4f0' },
+  { name: 'King of the Pit', color: '#36e08a' },
+];
+export function streakTier(n: number): StreakTier {
+  return TIERS[Math.min(TIERS.length, Math.max(1, n)) - 1];
+}
+/** kept for older callers */
+export function streakName(n: number) {
+  return streakTier(n).name;
+}
+
+/** Bonus medals (ids are stable: the results screen reads them from match.medalList()). */
+export const MEDALS: Record<string, string> = {
+  first_blood: 'First Blood',
+  payback: 'Payback',
+  revenge: 'Revenge',
+  shutdown: 'Shutdown',
+  close_call: 'Close Call',
+  long_shot: 'Long Shot',
+  airborne: 'Airborne',
+  comeback: 'Comeback',
+  multi_ko: 'Multi-KO',
+  last_stand: 'Last Stand',
+};
 
 export class KoMedal {
   readonly el: HTMLElement;
   private timer = 0;
 
   constructor(parent: HTMLElement) {
+    ensureSkullCss();
     this.el = el('div', 'bk-ko');
     parent.appendChild(this.el);
   }
 
-  show(streak: number, victim: string, victimColor: string, opts: { payback?: boolean; item?: string | null } = {}) {
-    const title = streakName(streak);
-    const tag = opts.payback ? '<span class="tag">Payback</span>' : streak >= 2 ? `<span class="tag">x${streak}</span>` : '';
+  /** streak: quick-succession tier (1 = single KO). medals: MEDALS ids earned with this KO. */
+  show(streak: number, victim: string, victimColor: string, opts: { item?: string | null; medals?: string[] } = {}) {
+    const t = streakTier(streak);
+    const n = Math.min(5, Math.max(1, streak));
+    const skulls = Array.from({ length: n }, (_, i) => `<i style="--s:${i}">${skullGlyph()}</i>`).join('');
+    const medals = (opts.medals ?? []).map((m, i) => `<span class="md" style="--s:${i}">${esc(MEDALS[m] ?? m)}</span>`).join('');
+    this.el.style.setProperty('--tc', t.color);
     this.el.innerHTML = `
-      <div class="plate${streak >= 2 ? ' big' : ''}">
-        <div class="t"><b>${esc(title)}${streak === 1 ? '!' : ''}</b>${tag}</div>
-        <div class="v" style="--vc:${victimColor}"><i>${icon(opts.item ?? null)}</i><span>${esc(victim)}</span></div>
+      <div class="plate tier${Math.min(5, streak)}">
+        <div class="skulls">${skulls}</div>
+        <div class="t"><b>${esc(t.name)}${streak === 1 ? '!' : ''}</b></div>
+        <div class="v" style="--vc:${victimColor}"><i>${icon(opts.item ?? null)}</i>${skullGlyph('x')}<span>${esc(victim)}</span></div>
+        ${medals ? `<div class="mds">${medals}</div>` : ''}
       </div>`;
     this.el.classList.remove('on');
     void this.el.offsetWidth;
     this.el.classList.add('on');
     window.clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.el.classList.remove('on'), streak >= 2 ? 2100 : 1600);
+    const life = 1500 + Math.min(4, streak) * 250 + (opts.medals?.length ?? 0) * 200;
+    this.el.style.setProperty('--life', `${life}ms`);
+    this.timer = window.setTimeout(() => this.el.classList.remove('on'), life);
   }
 
   destroy() {
