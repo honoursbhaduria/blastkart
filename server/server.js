@@ -49,7 +49,7 @@ const MAX_MSG_BYTES = 4096;
 const RATE_PER_SEC = 80;
 const RATE_KICK_STRIKES = 5;
 const PROTOCOL_VERSION = 1;
-const ITEMS = new Set(['rocket', 'blaster', 'mine', 'pulse', 'shield', 'nitro', 'harpoon', 'slick', 'lance', 'mortar', 'ram']);
+const ITEMS = new Set(['rocket', 'blaster', 'mine', 'pulse', 'shield', 'nitro', 'harpoon', 'slick', 'lance', 'mortar', 'ram', 'carom', 'drone', 'emp', 'magnet']);
 
 const now = () => Date.now();
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -875,7 +875,9 @@ wss.on('connection', (ws, req) => {
   // trust X-Forwarded-For only from a local reverse proxy (dev proxy / nginx on the same host)
   // TRUST_PROXY=1 on hosts behind a load balancer (Render/Fly/Railway): every socket comes from the proxy
   const local = TRUST_PROXY || addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
-  c.ip = (local && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : addr) || '';
+  // Behind a hosting proxy the RIGHTMOST X-Forwarded-For entry is the one the proxy appended (clients can forge the left part).
+  const xff = req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',').map((s) => s.trim()).filter(Boolean) : [];
+  c.ip = (local && xff.length ? (TRUST_PROXY ? xff[xff.length - 1] : xff[0]) : addr) || '';
   const perIp = (conns.get(c.ip) || 0) + 1;
   conns.set(c.ip, perIp);
   ws.on('close', () => {
