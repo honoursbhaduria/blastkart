@@ -40,6 +40,9 @@ export interface TunnelSpec {
   /** number of real point lights inside (no shadows) */
   lights?: number;
   lightColor?: THREE.ColorRepresentation;
+  /** point-light intensity (default 60) and drop below the ceiling in metres (default 0.8) */
+  lightIntensity?: number;
+  lightDrop?: number;
   /** skip the side mass on one side (when it is provided by other geometry) */
   noSide?: -1 | 1;
 }
@@ -168,7 +171,7 @@ export class Field {
     for (let i = 0; i < n; i++) {
       const a = t.a0 + ((i + 0.5) / n) * L;
       const [x, z] = P(a, t.c);
-      this.light(t.lightColor ?? 0xffc27a, 60, Math.min(30, L / n + 8), x, t.h - 0.8, z);
+      this.light(t.lightColor ?? 0xffc27a, t.lightIntensity ?? 60, Math.min(30, L / n + 8), x, t.h - (t.lightDrop ?? 0.8), z);
     }
     const [vx0, vz0] = P(t.a0, t.c - inner);
     const [vx1, vz1] = P(t.a1, t.c + inner);

@@ -57,6 +57,14 @@ function tameHdr(t: THREE.DataTexture, KNEE = 1.6, CEIL = 3.2) {
     const b = get(i + 2);
     const m = Math.max(r, g, b);
     if (m <= KNEE) continue;
+    // half-float sun texels can be +Infinity (or NaN): Inf/Inf = NaN rendered as a BLACK disc in the sky.
+    // Non-finite texels become the clamp ceiling in white instead.
+    if (!Number.isFinite(m) || !Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+      set(i, CEIL);
+      set(i + 1, CEIL);
+      set(i + 2, CEIL);
+      continue;
+    }
     const x = m - KNEE;
     const k = (KNEE + x / (1 + x / (CEIL - KNEE))) / m;
     set(i, r * k);
@@ -352,6 +360,7 @@ export class Match {
     this.hud.teamColorOf = this.runner.mode.teams > 0 ? (k) => this.runner.kartColor(k) : null;
     this.hud.modeLine = () => this.deathModeLine();
     o.audio.musicMode('game');
+    o.audio.ambience(o.map.id);
     o.audio.updateListener(this.player.pos, this.player.yaw);
     this.chase.update(0, this.player);
     if (!o.online) {
@@ -1353,6 +1362,7 @@ export class Match {
     this.hud.destroy();
     this.overlay.remove();
     this.o.audio.setRemoteEngines([]);
+    this.o.audio.ambience(null);
     this.o.audio.stopEngine();
     // free GPU memory: geometries, materials and their textures (three re-uploads any shared/cached
     // resource transparently if a later match uses it again)

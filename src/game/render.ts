@@ -117,6 +117,30 @@ const GradeShader = {
   `,
 };
 
+/**
+ * Clamps the linear HDR scene before bloom + tone mapping. The scene renders into a half-float target:
+ * anything over 65504 (a sun texel, a near-mirror sun glint, additive stacks) becomes Inf, ACES turns
+ * Inf / Inf into NaN, and bloom's blur smears that NaN into a black disc ("black circle in the sky").
+ * 256 is far above anything that should read as "white"; NaN from the scene shader is zeroed too.
+ */
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null as THREE.Texture | null } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      // NaN fails every comparison: route it to 0, then clamp Inf / huge values
+      vec3 v = vec3(c.r == c.r ? c.r : 0.0, c.g == c.g ? c.g : 0.0, c.b == c.b ? c.b : 0.0);
+      gl_FragColor = vec4(clamp(v, 0.0, 256.0), c.a);
+    }
+  `,
+};
+
 const FX_KEYS = ['speed', 'damage', 'heal', 'lines', 'dmgDirAmt'] as const;
 
 export interface Look {
@@ -155,6 +179,7 @@ export function createRenderer(host: HTMLElement, quality: Quality): Look {
   const grade = new ShaderPass(GradeShader);
   const smaa = new SMAAPass();
   composer.addPass(renderPass);
+  composer.addPass(new ShaderPass(SanitizeShader));
   composer.addPass(bloom);
   composer.addPass(output);
   composer.addPass(grade);

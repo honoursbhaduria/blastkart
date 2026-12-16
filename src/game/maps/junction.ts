@@ -127,7 +127,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   const noise = pbr('rusty_metal_02', { aniso, metalness: 0.4, color: 0x5a6a5c, roughness: 0.75 });
   const rebar = new THREE.MeshStandardMaterial({ color: 0x6a3a24, metalness: 0.6, roughness: 0.7 });
   const pool = new THREE.MeshBasicMaterial({ map: poolTex(), color: new THREE.Color(1, 0.55, 0.2).multiplyScalar(0.2), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4 });
-  const glow = [teamGlow(0, 3), teamGlow(1, 3)];
+  const glow = [teamGlow(0, 1.6), teamGlow(1, 1.3)]; // glare pass: 3 flared the base canopies (cyan reads brighter)
   // light wash on the retaining faces under each wall-pack (additive, double-sided)
   const wash = new THREE.MeshBasicMaterial({ map: poolTex(), color: new THREE.Color(1, 0.6, 0.25).multiplyScalar(0.16), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
   const cloth = [teamCloth(0), teamCloth(1)];
@@ -215,7 +215,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     berm(tx + s * inner, s * HALF, -ARM_W, ARM_W);
     F.tunnel({
       axis: 'z', c: tx, a0: -ARM_W, a1: ARM_W, w: inner * 2, h: 5.6, side: 0.01, top: TOP, wall: tunnelCon, roof: concrete, mass: retaining,
-      portal: concrete, lamp: tunnelLamp, lights: 3, lightColor: 0xdfefff, // 3 soft fills: walls + floor read with no hot spot
+      portal: concrete, lamp: tunnelLamp, lights: 3, lightColor: 0xdfefff, lightIntensity: 24, lightDrop: 2.2, // 3 soft fills: walls + floor read with no hot spot
     });
     B.box(asphaltNew, tx, TOP + 0.03, 0, inner * 2 + 0.6, 0.06, ARM_W * 2 - 0.4, { uv: 4 });
     const sign = new THREE.MeshStandardMaterial({ map: signTex([{ text: 'TUNNEL 9' + (s < 0 ? 'W' : 'E'), size: 90, color: '#f2efe8' }, { text: 'HEADLIGHTS ON', size: 44, color: '#f2c94c' }], '#123a24'), roughness: 0.5 });
