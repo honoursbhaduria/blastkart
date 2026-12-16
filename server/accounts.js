@@ -8,7 +8,9 @@
 //   POST /api/me/name {name} *            -> {player} | 409 {error:'name_taken', suggestions}
 //   POST /api/logout *                    -> {ok}  (forgets this device's token)
 //   GET  /api/players/search?q= *         -> {results:[{gameId,name,status,relation}]}  (exact game ID or exact name)
-//   GET  /api/friends *                   -> {friends:[{gameId,name,status,room?,mode?}], incoming[], outgoing[]}
+//   GET  /api/friends *                   -> {friends:[{gameId,name,status,room?,mode?,level?,rank?,since}], incoming[], outgoing[]}
+//   GET  /api/players/profile?id=BK-XXXXX *  -> {player:{gameId,name,relation,status,room?,since,mutual,profile|null}}
+//   POST /api/me/profile {profile} *      public snapshot shown on profile cards (validated, capped)
 //   POST /api/friends/request {gameId} *  (a pending request the other way is accepted instead)
 //   POST /api/friends/accept|decline|remove {gameId} *
 //   POST /api/friends/invite {gameId} *   (you must be in a private room; the friend gets a ws 'invite')
@@ -37,6 +39,35 @@ const RESERVED = new Set(
   ['vortex', 'rook', 'kestrel', 'blitz', 'nova', 'havoc', 'sable', 'torque', 'jinx', 'ronin', 'piston', 'mako', 'cinder', 'wraith', 'gauge', 'ember',
     'pilot', 'racer', 'you', 'bot', 'guest', 'admin', 'administrator', 'moderator', 'mod', 'staff', 'system', 'server', 'blastkart', 'blaze', 'ion'],
 );
+
+/**
+ * The public profile snapshot a client may publish (shown to other players on the friend profile card). Everything is
+ * re-validated and capped here: unknown keys dropped, numbers clamped, strings trimmed to a safe charset.
+ */
+const PSTR = (v, n) => (typeof v === 'string' ? v.replace(/[^A-Za-z0-9 _.\-#]/g, '').slice(0, n) : '');
+const PINT = (v, lo, hi) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Math.round(Number(v)))) : lo);
+export function cleanPublicProfile(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const st = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
+  const k = raw.kart && typeof raw.kart === 'object' ? raw.kart : {};
+  const out = {
+    level: PINT(raw.level, 1, 999),
+    xp: PINT(raw.xp, 0, 1e7),
+    xpNext: PINT(raw.xpNext, 1, 1e7),
+    rank: PSTR(raw.rank, 12),
+    stats: {
+      matches: PINT(st.matches, 0, 1e7), wins: PINT(st.wins, 0, 1e7), kills: PINT(st.kills, 0, 1e8),
+      podiums: PINT(st.podiums, 0, 1e7), bestStreak: PINT(st.bestStreak, 0, 1e5), deaths: PINT(st.deaths, 0, 1e8),
+    },
+    recent: (Array.isArray(raw.recent) ? raw.recent : []).slice(0, 5).map((r) => ({
+      mode: PSTR(r?.mode, 16), map: PSTR(r?.map, 24), position: PINT(r?.position, 0, 15), kills: PINT(r?.kills, 0, 999), xp: PINT(r?.xp, 0, 1e5),
+    })),
+    badges: (Array.isArray(raw.badges) ? raw.badges : []).slice(0, 16).map((b) => PSTR(b, 20)).filter(Boolean),
+    kart: { body: PINT(k.body, 0, 63), paint: /^#[0-9a-fA-F]{6}$/.test(k.paint ?? '') ? k.paint : '#e8471c', number: PINT(k.number, 0, 99) },
+    at: Date.now(),
+  };
+  return JSON.stringify(out).length <= 3000 ? out : null;
+}
 
 export const hashToken = (t) => createHash('sha256').update(String(t)).digest('hex');
 const hashCode = (email, code) => createHash('sha256').update(`${email}|${code}`).digest('hex');
@@ -117,6 +148,8 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
     rename: 10, // per player per hour
     emailIp: 10, // codes per IP per hour
     emailAddr: 3, // codes per address per 10 min
+    profileView: 60, // profile cards per player per minute
+    profileSave: 30, // public snapshot saves per player per hour
   };
   const limit = (key, max, ms) => {
     if (!limiter.allow(key, max, ms)) throw new HttpError(429, 'rate_limited');
@@ -140,9 +173,15 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
     }
     return e;
   };
+  // dev only (DEMO_PRESENCE=1): seeded demo pilots (profile.demo) show a fixed status so the friends UI can be previewed
+  const DEMO = env.DEMO_PRESENCE === '1';
+  const demoStatus = new Map(); // playerId -> {status, room?, mode?}
+  const noteDemo = (id, profile) => {
+    if (DEMO && profile?.demo && profile.demoStatus) demoStatus.set(id, { status: String(profile.demoStatus.status || 'online'), ...(profile.demoStatus.mode ? { mode: String(profile.demoStatus.mode) } : {}) });
+  };
   function statusOf(id) {
     const e = online.get(id);
-    if (!e) return { status: 'offline' };
+    if (!e) return demoStatus.get(id) ?? { status: 'offline' };
     let best = null;
     for (const c of e.game) {
       if (c.queued) {
@@ -332,6 +371,46 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
       return { results: [{ ...pub(found), relation, ...st }] };
     },
 
+    /** a player's profile card: public snapshot + relation; live status / room only for friends and yourself */
+    'GET /api/players/profile': async (req, url) => {
+      const me = await authed(req);
+      limit(`pview:${me.id}`, RATE.profileView, 60000);
+      const gid = normGameId(url.searchParams.get('id') ?? '');
+      if (!gid) throw new HttpError(400, 'bad_game_id');
+      const s = getStore();
+      const p = await s.playerByGameId(gid);
+      if (!p) throw new HttpError(404, 'not_found');
+      const prof = (await s.getProfile(p.id)) ?? {};
+      noteDemo(p.id, prof);
+      let relation = 'none';
+      let since = null;
+      if (p.id === me.id) relation = 'self';
+      else {
+        const r = await s.relation(me.id, p.id);
+        if (r) relation = r.status === 'accepted' ? 'friend' : r.requester === me.id ? 'outgoing' : 'incoming';
+        if (relation === 'friend') since = await s.friendsSince(me.id, p.id);
+      }
+      const st = relation === 'friend' || relation === 'self' ? statusOf(p.id) : { status: statusOf(p.id).status };
+      let mutual = 0;
+      if (relation !== 'self') {
+        const [a, b] = await Promise.all([s.friendIds(me.id), s.friendIds(p.id)]);
+        const mine = new Set(a);
+        mutual = b.filter((x) => mine.has(x)).length;
+      }
+      const card = prof.pub ? cleanPublicProfile(prof.pub) : null;
+      return { player: { ...pub(p), relation, ...st, since, mutual, joined: p.createdAt ?? null, demo: !!prof.demo, profile: card } };
+    },
+
+    /** publish this player's public snapshot (level, rank, stats, last matches, kart look) */
+    'POST /api/me/profile': async (req, url, body) => {
+      const me = await authed(req);
+      limit(`psave:${me.id}`, RATE.profileSave, 3600000);
+      const clean = cleanPublicProfile(body?.profile);
+      if (!clean) throw new HttpError(400, 'bad_profile');
+      await getStore().setPublicProfile(me.id, clean);
+      return { ok: true };
+    },
+
     'GET /api/friends': async (req) => {
       const me = await authed(req);
       const rows = await getStore().friendRows(me.id);
@@ -339,7 +418,9 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
       const incoming = [];
       const outgoing = [];
       for (const r of rows) {
-        if (r.status === 'accepted') friends.push({ ...pub(r.other), ...statusOf(r.other.id) });
+        noteDemo(r.other.id, r.profile);
+        const lv = r.profile?.pub ? { level: r.profile.pub.level, rank: r.profile.pub.rank } : {};
+        if (r.status === 'accepted') friends.push({ ...pub(r.other), ...lv, since: r.since, ...statusOf(r.other.id) });
         else (r.outgoing ? outgoing : incoming).push({ ...pub(r.other), since: r.since });
       }
       const rank = { match: 0, lobby: 1, online: 2, offline: 3 };

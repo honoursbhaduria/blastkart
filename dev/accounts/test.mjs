@@ -393,6 +393,41 @@ async function main() {
     g.close();
   });
 
+  await test('public profile: publish (validated) + profile card (relation, since, mutual, no private fields)', async () => {
+    const P = await newAcct(`Pp${tag}`);
+    const Q = await newAcct(`Pq${tag}`);
+    const R = await newAcct(`Pr${tag}`);
+    for (const [x, y] of [[P, Q], [P, R], [Q, R]]) {
+      await api('POST', '/api/friends/request', { token: x.token, body: { gameId: y.gameId } });
+      await api('POST', '/api/friends/accept', { token: y.token, body: { gameId: x.gameId } });
+    }
+    assert.equal((await api('POST', '/api/me/profile', { token: Q.token, body: { profile: 'nope' } })).status, 400);
+    const pub = { level: 9999, rank: 'Pro<b>', stats: { matches: 5, wins: 2, kills: -4 }, recent: Array(9).fill({ mode: 'ffa', map: 'sluice', position: 2, kills: 3 }), kart: { body: 2, paint: 'javascript:', number: 7 }, extra: 'x' };
+    assert.equal((await api('POST', '/api/me/profile', { token: Q.token, body: { profile: pub } })).body.ok, true);
+    const c = await api('GET', `/api/players/profile?id=${Q.gameId}`, { token: P.token });
+    assert.equal(c.status, 200);
+    const pl = c.body.player;
+    assert.equal(pl.relation, 'friend');
+    assert.equal(pl.mutual, 1);
+    assert.ok(pl.since > 0);
+    assert.equal(pl.profile.level, 999);
+    assert.equal(pl.profile.rank, 'Prob');
+    assert.equal(pl.profile.stats.kills, 0);
+    assert.equal(pl.profile.recent.length, 5);
+    assert.equal(pl.profile.kart.paint, '#e8471c');
+    assert.equal(pl.profile.extra, undefined);
+    assert.equal(pl.email, undefined);
+    assert.equal(pl.id, undefined);
+    const fl = (await api('GET', '/api/friends', { token: P.token })).body.friends.find((f) => f.gameId === Q.gameId);
+    assert.equal(fl.level, 999);
+    assert.equal((await api('GET', `/api/players/profile?id=BK-22222`, { token: P.token })).status, 404);
+    assert.equal((await api('GET', `/api/players/profile?id=zz`, { token: P.token })).status, 400);
+    assert.equal((await api('GET', `/api/players/profile?id=${Q.gameId}`)).status, 401);
+    const self = (await api('GET', `/api/players/profile?id=${P.gameId}`, { token: P.token })).body.player;
+    assert.equal(self.relation, 'self');
+    assert.equal(self.profile, null);
+  });
+
   sB.close();
   sC.close();
   console.log(`\n${passed} passed (${PG ? 'neon' : 'memory'})`);

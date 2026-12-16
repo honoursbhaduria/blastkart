@@ -128,7 +128,9 @@ async function api<T = Record<string, unknown>>(method: 'GET' | 'POST', path: st
   }
 }
 
-function setAccount(token: string, p: { gameId: string; name: string; email?: string | null; emailVerified?: boolean }) {
+function setAccount(token: string, p: { gameId: string; name: string; email?: string | null; emailVerified?: boolean } | undefined) {
+  // a reply without a player (proxy / old server / partial outage) must never wipe or corrupt the stored account
+  if (!p || typeof p.gameId !== 'string' || typeof p.name !== 'string') return;
   acct = { token, gameId: p.gameId, name: p.name, email: p.email ?? null, emailVerified: !!p.emailVerified };
   writeStore();
   social.start();

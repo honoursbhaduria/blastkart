@@ -146,6 +146,24 @@ export class PgStore {
     await this.q(`UPDATE ${this.s}.players SET last_seen = now() WHERE id = $1`, [id]);
   }
 
+  /** the whole profile jsonb ({pub: public snapshot, demo?: true, demoStatus?}) */
+  async getProfile(id) {
+    const r = await this.q(`SELECT profile FROM ${this.s}.players WHERE id = $1`, [id]);
+    return r.rows[0]?.profile ?? null;
+  }
+  /** replace the public snapshot only (demo flags stay) */
+  async setPublicProfile(id, pub) {
+    await this.q(`UPDATE ${this.s}.players SET profile = jsonb_set(profile, '{pub}', $2::jsonb) WHERE id = $1`, [id, JSON.stringify(pub)]);
+  }
+  /** accepted-friendship date (ms) between a and b, or null */
+  async friendsSince(a, b) {
+    const r = await this.q(
+      `SELECT updated_at FROM ${this.s}.friendships WHERE status = 'accepted' AND ((requester = $1 AND addressee = $2) OR (requester = $2 AND addressee = $1))`,
+      [a, b],
+    );
+    return r.rows[0] ? new Date(r.rows[0].updated_at).getTime() : null;
+  }
+
   /** the friendship row between a and b (either direction) */
   async relation(a, b) {
     const r = await this.q(
@@ -184,7 +202,7 @@ export class PgStore {
         ORDER BY p.name_lower`,
       [id],
     );
-    return r.rows.map((x) => ({ other: rowPlayer(x), status: x.status, outgoing: x.requester === id, since: new Date(x.updated_at).getTime() }));
+    return r.rows.map((x) => ({ other: rowPlayer(x), status: x.status, outgoing: x.requester === id, since: new Date(x.updated_at).getTime(), profile: x.profile ?? {} }));
   }
   async countRows(id) {
     const r = await this.q(
@@ -292,6 +310,18 @@ export class MemStore {
     return { player: this.pub(r) };
   }
   async touch() {}
+  async getProfile(id) {
+    const r = this.players.get(id);
+    return r ? (r.profile ?? {}) : null;
+  }
+  async setPublicProfile(id, pub) {
+    const r = this.players.get(id);
+    if (r) r.profile = { ...(r.profile ?? {}), pub };
+  }
+  async friendsSince(a, b) {
+    const f = this.friends[this.pairIdx(a, b)];
+    return f && f.status === 'accepted' ? f.updated : null;
+  }
   pairIdx(a, b) {
     return this.friends.findIndex((f) => (f.requester === a && f.addressee === b) || (f.requester === b && f.addressee === a));
   }
@@ -320,7 +350,10 @@ export class MemStore {
   async friendRows(id) {
     return this.friends
       .filter((f) => f.requester === id || f.addressee === id)
-      .map((f) => ({ other: this.pub(this.players.get(f.requester === id ? f.addressee : f.requester)), status: f.status, outgoing: f.requester === id, since: f.updated }))
+      .map((f) => {
+        const o = this.players.get(f.requester === id ? f.addressee : f.requester);
+        return { other: this.pub(o), status: f.status, outgoing: f.requester === id, since: f.updated, profile: o.profile ?? {} };
+      })
       .sort((a, b) => a.other.name.toLowerCase().localeCompare(b.other.name.toLowerCase()));
   }
   async countRows(id) {

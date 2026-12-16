@@ -253,14 +253,26 @@
 .np-lead b { color: var(--gold); }
 .np-alt[hidden] { display: none; }
 
-/* ---- SIGN IN: top-bar entry + two-choice screen */
-.ld .ld-topr .ld-ib.ld-si { width: auto; padding: 0 14px 0 11px; gap: 8px; display: inline-flex; align-items: center; color: var(--text); border: 1px solid rgba(242, 239, 232, 0.22); border-radius: 0;
-  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); background: #151a21; }
-.ld .ld-topr .ld-ib.ld-si:hover, .ld .ld-topr .ld-ib.ld-si:focus-visible { border-color: var(--hl); }
-.ld-si .si-lbl { font: 800 italic 15px/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; max-width: 15em; overflow: hidden; text-overflow: ellipsis; }
-.ld .ld-topr .ld-ib.ld-si.signed { background: transparent; border-color: transparent; color: var(--text-dim); }
-.ld .ld-topr .ld-ib.ld-si.signed .si-lbl { font: 700 12px/1 var(--font-label); font-style: normal; letter-spacing: 0.08em; }
-@media (max-width: 900px) { .ld .ld-topr .ld-ib.ld-si.signed .si-lbl { display: none; } .ld .ld-topr .ld-ib.ld-si.signed { padding: 0 8px; } }
+/* ---- SIGN IN: top-bar entry (same height / baseline as the coin and ping items; solid plate so it reads over the
+   3D garage; hover = text only) + the two-choice screen */
+.ld .ld-topr .ld-ib.ld-si {
+  width: auto; height: max(36px, 2.4em); padding: 0 0.95em 0 0.75em; gap: 0.55em; display: inline-flex; align-items: center; flex: none; min-width: 0;
+  background: #0e1217; border: 1px solid rgba(242, 239, 232, 0.22); border-radius: 0; clip-path: none; color: var(--text-dim); transform: none;
+}
+/* the top bar strips every button to a bare icon (!important): the SIGN IN plate keeps its fill + hairline, 36px tall, centred */
+.ld .ld-top .ld-topr > button.ld-si { width: auto; height: 36px; margin: 0 6px; padding: 0 14px 0 11px; gap: 8px; background: #0e1217 !important; border: 1px solid rgba(242, 239, 232, 0.22) !important; color: #aeb5c0; }
+.ld .ld-top .ld-topr > button.ld-si:hover, .ld .ld-top .ld-topr > button.ld-si:focus-visible { color: #fff; }
+.ld .ld-top .ld-topr > button.ld-si svg { width: 15px; height: 15px; }
+.ld .ld-topr .ld-ib.ld-si svg { width: max(14px, 0.95em); height: max(14px, 0.95em); flex: none; }
+.ld .ld-topr .ld-ib.ld-si:hover, .ld .ld-topr .ld-ib.ld-si:focus-visible { transform: none; border-color: rgba(242, 239, 232, 0.22); color: #fff; outline: none; }
+.ld .ld-topr .ld-ib.ld-si:focus-visible { outline: 2px solid var(--hl); outline-offset: 2px; }
+.ld-si .si-lbl { display: inline-flex; align-items: baseline; gap: 0.6em; min-width: 0; font: 700 max(11px, 0.76em)/1 var(--font-label); font-style: normal; letter-spacing: 0.16em; text-transform: uppercase; color: var(--text); white-space: nowrap; transition: color 140ms; }
+.ld .ld-topr .ld-ib.ld-si:hover .si-lbl { color: #fff; }
+.ld-si .si-n { min-width: 0; max-width: 9.5em; overflow: hidden; text-overflow: ellipsis; }
+.ld-si .si-g { flex: none; color: var(--text-mute); letter-spacing: 0.1em; font-variant-numeric: tabular-nums; }
+.ld .ld-topr .ld-ib.ld-si.signed .si-lbl { letter-spacing: 0.1em; }
+@media (max-width: 1100px) { .ld-si .si-g { display: none; } }
+@media (max-width: 760px) { .ld .ld-topr .ld-ib.ld-si .si-lbl { display: none; } .ld .ld-topr .ld-ib.ld-si { padding: 0 0.7em; } }
 
 .si-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
 .si-opts[hidden], .si-flow[hidden], .si-lead[hidden] { display: none; }
@@ -301,14 +313,28 @@
 .ps-gid[data-st='down'] .ps-si { background: #1b2028; color: var(--text); border: 1px solid #2b333e; }
 .ps-si:hover, .ps-si:focus-visible { outline: 2px solid var(--hl); outline-offset: 1px; }
 
-/* pilot header: the v3 hero plate (dark plate, paint accent line, licence bottom-left) without the 3D driver;
-   the driver's space on the right carries the race number, big and cropped, in the paint colour */
-.ld .ld-panel.ld-profsheet .ps-hero { height: clamp(190px, calc(25 * var(--vh, 1vh)), 280px); }
-.ld-profsheet .ps-back { position: absolute; right: 0; top: 0; bottom: 0; width: 60%; overflow: hidden; pointer-events: none; }
-.ld-profsheet .ps-back b { position: absolute; right: 0.08em; bottom: -0.13em; font: 900 italic 270px/1 var(--font-display); letter-spacing: -0.05em;
-  color: var(--pc); font-variant-numeric: tabular-nums; }
-.ld-profsheet .ps-id { z-index: 1; width: 70%; }
-.ld-profsheet .ps-namebox .pf-name { max-width: calc(100% - 50px); }
+/* ================= pilot colours: racing red is the signature (independent of the kart paint).
+   Ink surfaces, bone-white text, red as a FILL only (header slab, bars, primary buttons; no outlines or edge lines),
+   gold only for rank / rewards. Contrast: bone #f2efe8 on red #b3122b = 6.1:1, on ink #0a0d11 = 17:1. */
+.ld-profsheet, .ld-side .ld-pilot, .pc-pop { --bk-red: #b3122b; --bk-red-hi: #d4243e; --bk-red-ink: #5e0a17; --bone: #f2efe8; }
+.ld .ld-panel.ld-profsheet .ps-hero { height: clamp(190px, 25vh, 280px); background: #0a0d11; }
+.ld-profsheet .ps-hero::after { display: none; } /* no edge lines: red is a fill only */
+.ld-profsheet .ps-back { position: absolute; right: 0; top: 0; bottom: 0; width: 44%; overflow: hidden; pointer-events: none; background: var(--bk-red);
+  clip-path: polygon(30% 0, 100% 0, 100% 100%, 0 100%); }
+.ld-profsheet .ps-back::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 30%; background: var(--bk-red-ink); clip-path: polygon(100% 0, 100% 0, 18% 100%, 0 100%); }
+.ld-profsheet .ps-back b { position: absolute; right: 0.08em; bottom: -0.13em; font: 900 italic 270px/1 var(--font-display); letter-spacing: -0.05em; font-variant-numeric: tabular-nums;
+  color: var(--bk-red-ink); }
+.ld-profsheet .ps-id { z-index: 1; width: 66%; }
+.ld-profsheet .ps-namebox .pf-name { max-width: calc(100% - 50px); color: var(--bone); }
+.ld-profsheet .ps-gid { background: rgba(10, 13, 17, 0.9); }
+.ld-profsheet .ps-bar i, .ld-side .pc-bar i, .pc-pop .ps-bar i { background: var(--bk-red-hi); }
+.ld-profsheet .ps-lv { color: var(--bone); }
+.ld-profsheet .ps-tabs [data-pst].on::after { background: var(--bk-red-hi); }
+.ld-profsheet .ps-tile b { color: var(--bone); }
+.ld-profsheet .ps-si, .ld-profsheet .ac-btn.primary, .pc-pop .ac-btn.primary { background: var(--bk-red); border-color: var(--bk-red); color: var(--bone); }
+.ld-profsheet .ps-si:hover, .ld-profsheet .ac-btn.primary:hover:not(:disabled), .pc-pop .ac-btn.primary:hover:not(:disabled) { background: var(--bk-red-hi); border-color: var(--bk-red-hi); }
+.ld-profsheet .ps-next small { color: var(--gold); }
+/* pilot card (top-left): red XP bar only (no red edge) */
 @media (max-height: 760px) { .ld .ld-panel.ld-profsheet .ps-hero { height: 176px; } .ld-profsheet .ps-back b { font-size: 180px; } }
 @media (max-height: 520px) { .ld .ld-panel.ld-profsheet .ps-hero { height: 112px; } .ld-profsheet .ps-back b { font-size: 116px; } }
 
@@ -325,9 +351,10 @@ button.fr-who:focus-visible { outline: none; }
 /* ---- player profile card */
 .pc-pop .pp-card { max-height: calc(100dvh - 24px); }
 .pcd { display: flex; flex-direction: column; gap: 12px; }
-.pcd-hero { position: relative; height: 150px; overflow: hidden; background: #0a0d11; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%); }
-.pcd-hero::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--pc); }
-.pcd-num { position: absolute; right: -0.03em; bottom: -0.22em; font: 900 italic 200px/1 var(--font-display); letter-spacing: -0.05em; color: var(--pc); opacity: 0.9; }
+.pcd-hero { --acc: var(--bk-red); position: relative; height: 150px; overflow: hidden; background: #0a0d11; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%); }
+.pcd-hero[data-rank='racer'] { --acc: #1f8f55; } .pcd-hero[data-rank='pro'] { --acc: #a8841c; } .pcd-hero[data-rank='ace'] { --acc: var(--bk-red); } .pcd-hero[data-rank='legend'] { --acc: #1d6fb8; } .pcd-hero[data-rank='rookie'] { --acc: #4a5260; }
+.pcd-hero::before { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 46%; background: var(--acc); clip-path: polygon(30% 0, 100% 0, 100% 100%, 0 100%); }
+.pcd-num { position: absolute; right: 0.06em; bottom: -0.16em; font: 900 italic 170px/1 var(--font-display); letter-spacing: -0.05em; color: rgba(0, 0, 0, 0.32); }
 .pcd-kart { position: absolute; right: 2%; bottom: 6px; width: 46%; height: 82%; object-fit: contain; object-position: 100% 100%; }
 .pcd-id { position: absolute; left: 18px; top: 16px; bottom: 18px; width: 58%; z-index: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
 .pcd-name { font: 900 italic 38px/0.95 var(--font-display); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6); }
@@ -367,6 +394,20 @@ button.fr-who:focus-visible { outline: none; }
 .pcd-acts .ac-out { margin-left: auto; }
 .pcd-acts .ac-out.armed { border-color: rgba(255, 107, 95, 0.6); background: #2a1416; }
 .pcd-none { color: var(--text-dim); }
+@media (max-height: 820px) {
+  .pcd { gap: 8px; }
+  .pcd-hero { height: 112px; }
+  .pcd-num { font-size: 130px; }
+  .pcd-name { font-size: 30px; }
+  .pcd-id { top: 10px; bottom: 12px; gap: 6px; }
+  .pcd-gid .fr-copy { height: 28px; }
+  .pcd-live { padding: 7px 12px; }
+  .pcd-stats .ps-tile { padding: 7px 10px 6px; gap: 5px; }
+  .pcd-stats .ps-tile b { font-size: 20px; }
+  .pcd-recent li { min-height: 26px; }
+  .pcd-recent li:nth-child(n + 4) { display: none; }
+  .pcd-acts .ac-btn { height: 40px; }
+}
 @media (max-height: 560px) {
   .pcd { gap: 8px; }
   .pcd-hero { height: 104px; }

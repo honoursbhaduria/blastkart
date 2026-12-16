@@ -791,7 +791,7 @@ export function openPlayerCard(gameId: string, o: { onInvite?(f: FriendRow): voi
     title: 'Pilot',
     kicker: gameId,
     icon: I.user,
-    size: 'md',
+    size: 'lg',
     className: 'np-pop pc-pop',
     body: '<div class="pcd"><div class="fr-state"><span class="fr-spin" aria-hidden="true"></span><b>Loading pilot…</b></div></div>',
     actions: [{ label: 'Close' }],
@@ -834,7 +834,7 @@ export function openPlayerCard(gameId: string, o: { onInvite?(f: FriendRow): voi
     p.el.querySelector('.pp-head h3')!.textContent = c.name;
     p.el.querySelector('.pp-kick')!.textContent = c.demo ? 'Demo pilot' : 'Pilot profile';
     box.innerHTML = `
-      <div class="pcd-hero st-${c.status}" style="--pc:${esc(pr?.kart.paint ?? '#2a313b')}">
+      <div class="pcd-hero st-${c.status}" data-rank="${esc(rank.toLowerCase())}" style="--pc:${esc(pr?.kart.paint ?? '#2a313b')}">
         <span class="pcd-num" aria-hidden="true">${pr ? pr.kart.number : ''}</span>
         ${kartImg ? `<img class="pcd-kart" src="${esc(kartImg)}" alt="" draggable="false">` : ''}
         <div class="pcd-id">

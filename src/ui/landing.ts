@@ -518,7 +518,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const si = q('[data-a=signin]');
     const signed = !!acc?.email;
     si.classList.toggle('signed', signed);
-    si.querySelector('.si-lbl')!.textContent = signed ? `${acc!.name} · ${acc!.gameId}` : 'Sign in';
+    si.querySelector('.si-lbl')!.innerHTML = signed ? `<span class="si-n">${esc(acc!.name)}</span><span class="si-g">${esc(acc!.gameId)}</span>` : 'Sign in';
     si.title = signed ? 'Account' : 'Sign in or play as guest';
     si.setAttribute('aria-label', signed ? `Account: ${acc!.name}` : 'Sign in');
   };
@@ -1467,6 +1467,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         r.style.setProperty('--p', `${((v - min) / (max - min)) * 100}%`);
         (r.nextElementSibling as HTMLElement).textContent = k === 'bots' ? String(v) : String(Math.round(v * 100));
         saveSettings(s);
+        if (k !== 'bots') window.dispatchEvent(new CustomEvent('bka:audio', { detail: s })); // volumes apply live
         drawMode();
       }),
     );
