@@ -249,7 +249,17 @@ class Room {
     }
     const n = this.teamCounts();
     if (this.phase === 'countdown' && (!n[0] || !n[1])) this.toLobby(false);
-    else if (this.phase === 'playing' && (!n[0] || !n[1])) this.endVs('forfeit'); // one side walked out: the other side wins
+    else this.checkForfeit();
+  }
+  /**
+   * playing, one side empty: the other side wins. A side whose last pilot only dropped (seat held for a reconnect:
+   * reload, network blip) is not forfeited until that grace runs out (re-checked by the tick).
+   */
+  checkForfeit() {
+    if (this.phase !== 'playing') return;
+    const n = this.teamCounts();
+    for (const h of this.held.values()) if (h.team === 0 || h.team === 1) n[h.team]++;
+    if (!n[0] || !n[1]) this.endVs('forfeit');
   }
   canStart() {
     const n = this.teamCounts();
@@ -445,7 +455,9 @@ class Room {
       }
     }
     if (this.versus) {
-      for (const [k, h] of this.held) if (t >= h.expires) this.held.delete(k);
+      let expired = false;
+      for (const [k, h] of this.held) if (t >= h.expires) { this.held.delete(k); expired = true; }
+      if (expired) this.checkForfeit();
       for (const p of this.players.values()) {
         if (p.pendingReady !== undefined && t - p.readyAt >= READY_APPLY_MS) {
           const v = p.pendingReady;

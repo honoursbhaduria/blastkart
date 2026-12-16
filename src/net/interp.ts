@@ -85,9 +85,15 @@ export class SnapshotInterpolator {
   private lastTick = NaN;
 
   /** delay the timeline wants: covers the age of arriving samples plus their jitter */
+  /** slowly decaying peak sample age: one late packet raises the delay at once, it relaxes over seconds */
+  agePeak = 0;
+  /** smoothed timeline spacing between consecutive samples of a kart (ms) */
+  spacing = 50;
   get targetDelay() {
     if (!Number.isFinite(this.ageMean)) return 100;
-    return Math.min(this.maxDelayMs, Math.max(this.minDelayMs, this.ageMean + 2.5 * this.ageDev + 12));
+    // the newest sample keeps ageing until the next one lands: cover its age on arrival plus one sample spacing
+    const base = Math.max(this.ageMean + 2 * this.ageDev, this.agePeak - 40) + this.spacing;
+    return Math.min(this.maxDelayMs, Math.max(this.minDelayMs, base + 10));
   }
 
   /**
@@ -118,16 +124,23 @@ export class SnapshotInterpolator {
     if (prev && raw <= prev.raw) return; // duplicate / out of order
     let t = raw;
     if (prev && !stamped) {
-      // receipt times jitter with the uplink: lock onto the sender's cadence, follow slow drift
+      // receipt times jitter with the uplink. A moving kart carries its own clock: the distance between two states
+      // over their speed is the time that really passed between them. Slow / parked karts follow the sender's
+      // cadence instead (a lost state = a double gap: whole send intervals are counted, never squeezed into one).
       const gap = raw - prev.raw;
-      if (gap > 0 && gap < 4 * tr.iv) tr.iv += (Math.min(gap, 200) - tr.iv) * 0.05;
-      const pred = prev.t + tr.iv;
-      t = gap > 4 * tr.iv ? raw : pred + (raw - pred) * 0.2;
+      const n = Math.max(1, Math.round(gap / tr.iv));
+      if (gap > 0 && Math.abs(gap / n - tr.iv) < tr.iv * 0.25) tr.iv += (Math.min(gap / n, 200) - tr.iv) * 0.05;
+      const v = (Math.hypot(prev.s.vx, prev.s.vz) + Math.hypot(s.vx, s.vz)) / 2;
+      const d = Math.hypot(s.x - prev.s.x, s.z - prev.s.z);
+      const moving = prev.s.alive && s.alive && v > 4 && d > 0.1 && d < SNAP_DIST;
+      const pred = prev.t + (moving ? Math.min(400, Math.max(15, (d / v) * 1000)) : n * tr.iv);
+      t = n > 6 ? raw : pred + (raw - pred) * 0.05;
       if (Math.abs(t - raw) > 120) t = raw;
       t = Math.max(t, prev.t + 5);
     } else if (prev) t = Math.max(t, prev.t + 1);
     tr.stamped = stamped;
     const cut = !!prev && ((!prev.s.alive && s.alive) || Math.hypot(s.x - prev.s.x, s.z - prev.s.z) > SNAP_DIST);
+    if (prev && !cut) this.spacing += (Math.min(250, t - prev.t) - this.spacing) * 0.05;
     b.push({ t, raw, s, cut });
     if (b.length > 60) b.splice(0, b.length - 60);
     // age of fresh data at arrival -> render delay (fast to grow, slow to shrink)
@@ -135,9 +148,11 @@ export class SnapshotInterpolator {
     if (Number.isFinite(age) && age > -2000 && age < 5000) {
       if (!Number.isFinite(this.ageMean)) {
         this.ageMean = age;
+        this.agePeak = age;
         this.ageDev = 15;
         this.delayMs = this.targetDelay;
       } else {
+        this.agePeak = Math.max(age, this.agePeak - 3);
         const d = age - this.ageMean;
         this.ageMean += d * (d > 0 ? 0.08 : 0.02);
         this.ageDev += (Math.abs(d) - this.ageDev) * 0.05;

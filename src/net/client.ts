@@ -411,9 +411,10 @@ export class RemoteKartSync {
    * A kill event for `id` arrived: its snapshots (drawn ~one ping behind) still say alive for a moment. Treat it as
    * down from now until the delayed snapshots agree (max 1.5 s), so the wreck plays once and is not cut short.
    */
-  markDead(id: number) {
-    this.dead.set(id, performance.now() + 1500);
+  markDead(id: number, now = performance.now()) {
+    this.dead.set(id, now + 1500);
   }
+
 
   dispose() {
     for (const u of this.offUnsubs) u();

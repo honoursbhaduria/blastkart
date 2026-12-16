@@ -65,6 +65,9 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 export class WreckSystem {
   private wrecks = new Map<Kart, Wreck>();
+  /** wreck system clock (s) and when each kart's last wreck started */
+  private clock = 0;
+  private started = new Map<Kart, number>();
   /** respawn drop-ins: kart -> seconds since the drop started */
   private drops = new Map<Kart, { t: number; heavy: boolean; acc: number; landed: boolean }>();
   private dropSpare: { t: number; heavy: boolean; acc: number; landed: boolean }[] = [];
@@ -113,6 +116,12 @@ export class WreckSystem {
     add(2, 6);
   }
 
+  /** a wreck for `k` started within the last `s` seconds (still burning or not) */
+  startedWithin(k: Kart, s: number) {
+    const t = this.started.get(k);
+    return t !== undefined && this.clock - t < s;
+  }
+
   isWrecked(k: Kart) {
     return this.wrecks.get(k)?.on ?? false;
   }
@@ -123,6 +132,7 @@ export class WreckSystem {
    */
   start(k: Kart, dirX: number, dirZ: number, heavy: boolean) {
     if (this.wrecks.get(k)?.on) return;
+    this.started.set(k, this.clock);
     const w = this.spare.pop() ?? ({ hidWheels: [] as THREE.Object3D[] } as Wreck);
     const dl = Math.hypot(dirX, dirZ) || 1;
     const dx = dirX / dl;
@@ -293,6 +303,18 @@ export class WreckSystem {
     r.visible = k.alive;
   }
 
+  /** A kart left the match: drop its wreck / drop-in (no sparks or burn where it was). */
+  forget(k: Kart) {
+    const w = this.wrecks.get(k);
+    if (w?.on) this.finish(w);
+    const d = this.drops.get(k);
+    if (d) {
+      this.drops.delete(k);
+      this.dropSpare.push(d);
+    }
+    this.started.delete(k);
+  }
+
   /** Hand the kart mesh back (alive again, or burn finished). */
   release(k: Kart) {
     const w = this.wrecks.get(k);
@@ -318,6 +340,7 @@ export class WreckSystem {
   }
 
   update(dt: number) {
+    this.clock += dt;
     for (const w of this.wrecks.values()) {
       if (w.k.alive) {
         this.finish(w);

@@ -653,6 +653,7 @@ export class Hud {
       let t = this.tags.get(k);
       if (!t) {
         const e = el('div', 'bk-tag', `<div class="n"></div><div class="b"><i></i></div>`);
+        e.dataset.kid = String(k.id); // team tint matches the kart, not the name (src/game/modes/common.ts TagTinter)
         this.tagsEl.appendChild(e);
         t = { el: e, fill: e.querySelector('i')!, name: e.querySelector('.n')!, seen: false };
         t.name.textContent = k.name;

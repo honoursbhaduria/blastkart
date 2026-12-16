@@ -56,6 +56,14 @@ export abstract class TeamModeBase implements GameMode {
   }
 
   update(dt: number, ctx: ModeContext) {
+    // online: a kart that left the match takes its ring with it (no ghost marker where it was)
+    if (this.markers.size > ctx.karts.length) {
+      for (const [k, m] of this.markers) {
+        if (ctx.karts.includes(k)) continue;
+        m.dispose(ctx.scene);
+        this.markers.delete(k);
+      }
+    }
     for (const k of ctx.karts) {
       let m = this.markers.get(k);
       if (!m) {

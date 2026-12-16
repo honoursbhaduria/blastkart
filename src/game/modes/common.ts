@@ -256,7 +256,7 @@ export function esc(s: string) {
 }
 
 /**
- * Tints HUD name tags (rendered by src/ui/hud.ts as `.bk-tag .n`) by matching kart names.
+ * Tints HUD name tags (rendered by src/ui/hud.ts as `.bk-tag[data-kid] .n`) by kart id.
  * Throttled; harmless if the HUD is absent.
  */
 export class TagTinter {
@@ -265,10 +265,19 @@ export class TagTinter {
     this.acc -= dt;
     if (this.acc > 0) return;
     this.acc = 0.2;
+    // by kart id (two pilots can share a name: "Pilot", a guest named like a bot...), name only as a fallback
+    const byId = new Map<number, string | null>();
     const byName = new Map<string, string | null>();
-    for (const k of karts) byName.set(k.name, color(k));
-    document.querySelectorAll<HTMLElement>('.bk-tag .n').forEach((n) => {
-      const c = byName.get(n.textContent ?? '');
+    for (const k of karts) {
+      const c = color(k);
+      byId.set(k.id, c);
+      byName.set(k.name, c);
+    }
+    document.querySelectorAll<HTMLElement>('.bk-tag').forEach((tag) => {
+      const n = tag.querySelector<HTMLElement>('.n');
+      if (!n) return;
+      const id = tag.dataset.kid === undefined ? NaN : Number(tag.dataset.kid);
+      const c = byId.has(id) ? byId.get(id) : byName.get(n.textContent ?? '');
       if (c !== undefined) n.style.color = c ?? '#fff';
     });
   }

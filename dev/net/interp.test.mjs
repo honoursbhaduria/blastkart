@@ -51,7 +51,7 @@ for (const stamped of [true, false]) {
   console.log(stamped ? 'stamped' : 'receipt-time', JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, +v.toFixed(1)]))));
   ok(Math.abs(r.mean - 20) < 1, `${stamped ? 'ts' : 'recv'}: mean drawn speed ~20 m/s (${r.mean.toFixed(2)})`);
   ok(r.p95 < 24 && r.p05 > 16, `${stamped ? 'ts' : 'recv'}: speed steady p05..p95 ${r.p05.toFixed(1)}..${r.p95.toFixed(1)}`);
-  ok(r.delay > 150 && r.delay < 400, `${stamped ? 'ts' : 'recv'}: adaptive delay covers ~270 ms ping (${r.delay.toFixed(0)} ms)`);
+  ok(r.delay > 150 && r.delay < (stamped ? 480 : 400), `${stamped ? 'ts' : 'recv'}: adaptive delay covers ~270 ms ping (${r.delay.toFixed(0)} ms)`);
   ok(r.ex < 30, `${stamped ? 'ts' : 'recv'}: rarely extrapolates (${r.ex} frames of 480)`);
 }
 const g = sim({ stamped: true, gapAt: 5000, gapMs: 400 });

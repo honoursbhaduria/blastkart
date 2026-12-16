@@ -7,6 +7,7 @@
     "dev": "vite --host",
     "server": "node server/server.js",
     "server:db": "node --env-file=server/.env server/server.js",
+    "test:net": "node dev/net/interp.test.mjs && node dev/net/bundle.mjs dev/net/client.test.ts && node dev/net/server.test.mjs",
     "test:accounts": "node dev/accounts/test.mjs && node dev/accounts/test.mjs --pg",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",

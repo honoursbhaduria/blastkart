@@ -24,6 +24,7 @@ import { kartColor } from '../ui/dom';
 import { readControls, type Controls } from '../input';
 import { HELMETS, PAINTS, type Settings, lookFromSettings } from '../settings';
 import type { NetClient, RemoteKartSync } from '../net/client';
+import { driveRemotes, remoteDown } from '../net/remoteLife';
 import { getMode, ModeRunner, teamOf } from './modes';
 import { VictoryShow } from './victory';
 import { ChargeMeter, DamageNumbers, HitMarker, ItemRoulette, LockReticle, ThreatIndicator } from './weaponHud';
@@ -593,6 +594,7 @@ export class Match {
     const removeKart = (id: number) => {
       const k = this.remotes.get(id) ?? this.netBots.get(id);
       if (!k) return;
+      this.wreck.forget(k);
       this.scene.remove(k.mesh.root);
       this.remotes.delete(id);
       this.netBots.delete(id);
@@ -651,12 +653,11 @@ export class Match {
             this.streakTimer = 4;
             this.koMedal(k, e.weapon);
           }
-          this.fx.explosion(k.pos.clone(), 1.2);
-          // the delayed snapshots still say alive for ~a ping: hold it down so the wreck plays once, in full
-          this.o.online?.sync.markDead(k.id);
-          k.alive = false;
-          k.hp = 0;
-          this.wreckKart(k, killer);
+          // the delayed snapshots still say alive for ~a ping: held down now, so the wreck plays once, in full
+          if (remoteDown(k, sync, this.wreck)) {
+            this.fx.explosion(k.pos.clone(), 1.2);
+            this.wreckKart(k, killer);
+          }
         }
       }),
       net.on('score', (m) => {
@@ -789,12 +790,8 @@ export class Match {
     // online remotes are driven by interpolation
     if (this.o.online) {
       const now = performance.now();
-      for (const k of this.remotes.values()) {
-        const was = k.alive;
-        this.o.online.sync.apply(k, now);
-        // remote respawn (snapshot alive false -> true): hand the mesh back from any wreck, then the drop-in
-        if (!was && k.alive) this.remoteRespawned(k);
-      }
+      // remote respawn (snapshot alive false -> true) hands the mesh back from any wreck, then the drop-in
+      driveRemotes(this.remotes.values(), this.o.online.sync, this.wreck, now);
       this.o.online.net.sendState(P, false, this.brains.length ? this.brains.map((b) => b.kart) : undefined);
     }
     this.collideKarts();
@@ -1038,14 +1035,6 @@ export class Match {
 
   /** Point the screen-edge damage arc toward a world position. */
   // ---------------------------------------------------------------- knock-outs
-  /** A remote kart came back (snapshots): restore its mesh fully and play the drop-in like a local respawn. */
-  private remoteRespawned(k: Kart) {
-    this.wreck.release(k);
-    this.wreck.restoreMesh(k);
-    k.applyVisuals();
-    this.wreck.dropIn(k, false);
-  }
-
   /** Turn a knocked-out kart into a tumbling, burning wreck (heavy version for the player / up close). */
   private wreckKart(victim: Kart, killer: Kart | null) {
     let dx = 0;
