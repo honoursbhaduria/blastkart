@@ -10,6 +10,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.PORT) || 8787;
@@ -28,6 +29,8 @@ const LOBBY_PER_SEC = 8;
 const CAP_COOLDOWN_MS = 4000;
 const SEAT_GRACE_MS = Number(process.env.SEAT_GRACE_MS) || 15000; // a dropped versus player keeps id/team/host/score this long
 const MAX_ROOMS_PER_IP = 8; // private rooms alive per creating address
+const MAX_CONN_PER_IP = Number(process.env.MAX_CONN_PER_IP) || 32; // open sockets per address (LAN parties / school NAT fit)
+const MAX_CONN = Number(process.env.MAX_CONN) || 1500; // whole-server socket cap (free instance memory)
 const LOBBY_IDLE_MS = 30 * 60 * 1000; // a versus lobby with no action for this long is closed
 const READY_APPLY_MS = 250; // rate-dropped ready toggles settle to the last click at this pace
 const DEFAULT_TEAM_SIZE = 4; // versus: seats per side FILL WITH BOTS fills up to (more if a side already has more)
@@ -427,7 +430,7 @@ class Client {
     this.kicked = false;
     this.ip = '';
     /** reconnect token (sent in welcome) */
-    this.token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    this.token = randomBytes(16).toString('hex');
     this.rateWindow = now();
     this.rateCount = 0;
     this.lobbyCount = 0;
@@ -530,7 +533,7 @@ function sanitizeState(s) {
     x: r2(clamp(s.x, -1000, 1000)),
     y: r2(clamp(s.y, -50, 100)),
     z: r2(clamp(s.z, -1000, 1000)),
-    yaw: Math.round(s.yaw * 1000) / 1000,
+    yaw: Math.round(clamp(s.yaw, -1e4, 1e4) * 1000) / 1000, // huge finite values overflowed to Infinity (sent as null)
     vx: r2(clamp(s.vx, -200, 200)),
     vz: r2(clamp(s.vz, -200, 200)),
     hp: Math.round(clamp(s.hp, 0, 1000)),
@@ -550,7 +553,7 @@ function handleEvent(c, e, sender = c) {
   switch (e.type) {
     case 'fire': {
       if (!ITEMS.has(e.weapon) || !vec3(e.origin) || !vec3(e.dir)) return;
-      const out = { type: 'fire', weapon: e.weapon, origin: e.origin.map(r2), dir: e.dir.map((n) => Math.round(n * 1000) / 1000) };
+      const out = { type: 'fire', weapon: e.weapon, origin: e.origin.map((n) => r2(clamp(n, -1000, 1000))), dir: e.dir.map((n) => Math.round(clamp(n, -10, 10) * 1000) / 1000) };
       if (Number.isInteger(e.targetId) && room.players.has(e.targetId)) out.targetId = e.targetId;
       room.broadcast({ t: 'ev', from: c.id, e: out }, sender);
       return;
@@ -619,6 +622,14 @@ function handleEvent(c, e, sender = c) {
 }
 
 function onMessage(c, raw, isBinary) {
+  try {
+    handleMessage(c, raw, isBinary);
+  } catch (err) {
+    console.error('[net] message handler error', err);
+  }
+}
+
+function handleMessage(c, raw, isBinary) {
   if (isBinary || raw.length > MAX_MSG_BYTES) return;
   // rate limit (fixed 1s window)
   const t = now();
@@ -826,24 +837,37 @@ function log(s) {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url || '/', 'http://x');
+  let url;
+  try {
+    url = new URL(req.url || '/', 'http://x');
+  } catch {
+    return res.writeHead(400).end();
+  }
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     // rooms = rooms with someone connected; held = empty rooms only kept for a dropped player's 15 s reconnect seat
     const live = [...rooms.values()].filter((r) => r.humans > 0).length;
     return res.end(JSON.stringify({ ok: true, rooms: live, held: rooms.size - live, players: [...rooms.values()].reduce((a, r) => a + r.humans, 0), bots: [...rooms.values()].reduce((a, r) => a + r.bots, 0) }));
   }
-  let p = path.normalize(path.join(root, decodeURIComponent(url.pathname)));
-  if (!p.startsWith(root)) return res.writeHead(403).end();
+  let rel;
+  try {
+    rel = decodeURIComponent(url.pathname);
+  } catch {
+    return res.writeHead(400).end(); // malformed %-escape: used to throw and crash the whole server
+  }
+  let p = path.normalize(path.join(root, rel));
+  if (p !== root && !p.startsWith(root + path.sep)) return res.writeHead(403).end();
   if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');
   if (!fs.existsSync(p)) {
     res.writeHead(404);
     return res.end('not found (build with `npm run build` to serve the client here)');
   }
-  res.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream' });
-  fs.createReadStream(p).pipe(res);
+  res.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream', 'x-content-type-options': 'nosniff' });
+  fs.createReadStream(p).on('error', () => res.destroy()).pipe(res);
 });
 
+/** open sockets per address */
+const conns = new Map();
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MSG_BYTES * 4 });
 wss.on('connection', (ws, req) => {
   const c = new Client(ws);
@@ -852,15 +876,27 @@ wss.on('connection', (ws, req) => {
   // TRUST_PROXY=1 on hosts behind a load balancer (Render/Fly/Railway): every socket comes from the proxy
   const local = TRUST_PROXY || addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
   c.ip = (local && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : addr) || '';
+  const perIp = (conns.get(c.ip) || 0) + 1;
+  conns.set(c.ip, perIp);
+  ws.on('close', () => {
+    const n = (conns.get(c.ip) || 1) - 1;
+    if (n > 0) conns.set(c.ip, n);
+    else conns.delete(c.ip);
+  });
+  if (wss.clients.size > MAX_CONN || perIp > MAX_CONN_PER_IP) {
+    c.send({ t: 'error', msg: 'server busy' });
+    return ws.close(4006, 'server busy');
+  }
   ws.isAlive = true;
   ws.on('pong', () => (ws.isAlive = true));
   ws.on('message', (raw, isBinary) => onMessage(c, raw, isBinary));
   ws.on('close', (code) => onClose(c, code));
   ws.on('error', () => {});
   // must say hello within 5s
-  setTimeout(() => {
+  const helloTimer = setTimeout(() => {
     if (!c.room && ws.readyState === 1) ws.close(4003, 'no hello');
   }, 5000);
+  ws.on('close', () => clearTimeout(helloTimer));
 });
 
 const heartbeat = setInterval(() => {
@@ -900,5 +936,13 @@ const shutdown = () => {
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 500).unref();
 };
+// last-resort guards: a stray throw/rejection must not drop every live room. Startup failures (port in use,
+// no permission) still exit so the host restarts us; anything else is logged with its stack and the process keeps serving.
+process.on('unhandledRejection', (err) => console.error('[net] unhandledRejection', err));
+process.on('uncaughtException', (err) => {
+  console.error('[net] uncaughtException', err);
+  if (err && (err.code === 'EADDRINUSE' || err.code === 'EACCES')) process.exit(1);
+});
+server.on('clientError', (_err, socket) => socket.destroy()); // malformed HTTP: drop that socket only
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

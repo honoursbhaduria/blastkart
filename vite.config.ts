@@ -4,13 +4,18 @@ import { defineConfig, type Plugin } from 'vite';
 
 // Never ship third-party / scratch folders that happen to sit under public/.
 const EXCLUDE_FROM_DIST = ['assets/crashkarts'];
-const stripPrivate = (): Plugin => ({
-  name: 'bk-strip-private-public',
-  apply: 'build',
-  closeBundle() {
-    for (const rel of EXCLUDE_FROM_DIST) rmSync(resolve(__dirname, 'dist', rel), { recursive: true, force: true });
-  },
-});
+const stripPrivate = (): Plugin => {
+  // honour --outDir / build.outDir (a hard-coded 'dist' let `vite build --outDir x` ship the private folders)
+  let outDir = resolve(__dirname, 'dist');
+  return {
+    name: 'bk-strip-private-public',
+    apply: 'build',
+    configResolved(c) { outDir = resolve(c.root, c.build.outDir); },
+    closeBundle() {
+      for (const rel of EXCLUDE_FROM_DIST) rmSync(resolve(outDir, rel), { recursive: true, force: true });
+    },
+  };
+};
 
 export default defineConfig({
   plugins: [stripPrivate()],
