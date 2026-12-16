@@ -54,7 +54,10 @@ const TABLE_Z = -5;
 const TABLE_H = 1.0;
 const STAGE_H = TABLE_H;
 const STAGE_Z = TABLE_Z;
-const DROP_S = 0.75;
+const APPEAR_S = 0.35;
+/** one fixed framing of the two rows (no drift, no cuts) */
+const HERO_POS = [0, 15, 34];
+const HERO_LOOK = [0, 0, -1];
 
 /** pad `index` on `team`: a V opening away from the camera, front pads closest to the centre line */
 function padPos(team: 0 | 1, index: number) {
@@ -230,6 +233,11 @@ export class LobbyGrid3D {
     this.canvas.className = 'tlb-3d';
     host.appendChild(this.canvas);
     this.build();
+    // calm version: no scan line, no haze, no join burst
+    this.scan.visible = false;
+    this.haze.visible = false;
+    this.burst.visible = false;
+    this.vs.visible = false; // the HUD's own "4 VS 4" sits in front
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
     this.resize();
@@ -342,35 +350,6 @@ export class LobbyGrid3D {
     this.title.position.set(0, top + 0.03, TABLE_Z - TABLE_D / 2 + 3.2);
     s.add(this.title);
 
-    // ---- truss (one merged mesh), start lamps, light cones
-    const trussMat = this.own(new THREE.MeshStandardMaterial({ color: 0x2a2e36, metalness: 0.7, roughness: 0.4 }));
-    const parts: THREE.BufferGeometry[] = [];
-    const beam = (w: number, h: number, d: number, x: number, y: number, z: number) => parts.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
-    // rigged high above the table, out of the hero framing: only its light cones show
-    beam(30, 0.35, 0.35, 0, 16, -2);
-    beam(30, 0.35, 0.35, 0, 16, -3.2);
-    beam(7.4, 1.3, 0.5, 0, 15, -2.1);
-    const truss = new THREE.Mesh(this.own(mergeGeometries(parts)!), trussMat);
-    parts.forEach((p) => p.dispose());
-    s.add(truss);
-    const lampGeo = this.own(new THREE.CircleGeometry(0.42, 20));
-    for (let i = 0; i < 5; i++) {
-      const mat = this.own(new THREE.MeshBasicMaterial({ color: 0x1b2129 }));
-      const l = new THREE.Mesh(lampGeo, mat);
-      l.position.set((i - 2) * 1.35, 15, -1.82);
-      s.add(l);
-      this.lampMats.push(mat);
-    }
-    const coneGeo = this.own(new THREE.ConeGeometry(3.4, 15, 24, 1, true).translate(0, -7.5, 0));
-    for (const [x, t] of [[-10, 0], [-4.5, 0], [4.5, 1], [10, 1]] as const) {
-      const mat = this.own(new THREE.MeshBasicMaterial({ color: TEAM_COL[t], transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-      const mesh = new THREE.Mesh(coneGeo, mat);
-      const home = new THREE.Vector3(x, 16, -2.6);
-      mesh.position.copy(home);
-      s.add(mesh);
-      this.cones.push({ mesh, mat, home, team: t, aim: null, aimT: 0 });
-    }
-
     // ---- pads: turntable discs, rings (per-instance colour), contact shadows
     const discGeo = this.own(new THREE.CylinderGeometry(1.9, 2.05, 0.16, 36));
     this.discs = new THREE.InstancedMesh(discGeo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.8, roughness: 0.35 })), MAX_PADS * 2);
@@ -449,8 +428,8 @@ export class LobbyGrid3D {
   setLineup(seats: GridSeat[], open: { team: 0 | 1; index: number }[] = []) {
     if (this.dead) return;
     const want = new Map<string, GridSeat | null>();
-    for (const st of seats) if (st.index < MAX_PADS) want.set(`${st.team}:${st.index}`, st);
-    for (const o of open) if (o.index < MAX_PADS && !want.has(`${o.team}:${o.index}`)) want.set(`${o.team}:${o.index}`, null);
+    for (const st of seats) if (st.index < MAX_KARTS) want.set(`${st.team}:${st.index}`, st);
+    for (const o of open) if (o.index < MAX_KARTS && !want.has(`${o.team}:${o.index}`)) want.set(`${o.team}:${o.index}`, null);
     this.padSeat = want;
     // karts
     const seen = new Set<string>();
@@ -490,9 +469,8 @@ export class LobbyGrid3D {
       this.discs.setColorAt(n, this.col.setHex(t === 0 ? 0x3a2a24 : 0x24303a));
       const rc = !st ? (t === 0 ? 0x5a2a14 : 0x1d4a5c) : st.ready || st.bot ? READY_COL : st.you ? 0xffffff : TEAM_COL[t];
       this.rings.setMatrixAt(n, this.m4.makeTranslation(p.x, p.y + 0.17, p.z));
-      this.rings.setColorAt(n, this.col.setHex(rc));
+      this.rings.setColorAt(n, this.col.setHex(rc).multiplyScalar(0.45));
       n++;
-      this.label(pk, t, i, st);
     }
     this.discs.count = this.rings.count = n;
     for (const im of [this.discs, this.rings]) {
@@ -552,14 +530,8 @@ export class LobbyGrid3D {
     return (this._labelGeo ??= this.own(new THREE.PlaneGeometry(3.6, 1.12).rotateX(-Math.PI / 2)));
   }
 
-  /** join: a cone snaps to the pad and a light ring bursts */
-  private joined(p: THREE.Vector3, team: 0 | 1) {
-    const cone = this.cones.find((c) => c.team === team && Math.abs(c.home.x) < 6) ?? this.cones[0];
-    cone.aim = p.clone();
-    cone.aimT = 2.4;
-    this.burst.position.set(p.x, p.y + 0.2, p.z);
-    this.burstT = 0;
-  }
+  /** join: the kart just scales in (calm version: no spotlight, no burst) */
+  private joined(_p: THREE.Vector3, _team: 0 | 1) {}
 
   /** READY: ring is set by setLineup; headlights flash, the kart revs, the VS pulses. */
   flash(key: string) {
@@ -568,16 +540,10 @@ export class LobbyGrid3D {
     this.vsPulse = 1;
   }
 
-  /** START: cones swing to the centre, the camera pushes through the VS. */
-  swoop(seconds = 2.8) {
-    this.swoopT = 0;
-    this.swoopLen = seconds;
-    this.swoopFrom.copy(this.camera.position);
-  }
-  /** countdown aborted: back to the idle cameras */
-  resetCamera() {
-    this.swoopT = -1;
-  }
+  /** START: the camera stays put (calm version) */
+  swoop(_seconds = 2.8) {}
+  /** countdown aborted: nothing to undo */
+  resetCamera() {}
 
   private drop(k: Parked) {
     this.scene.remove(k.root);
@@ -627,74 +593,26 @@ export class LobbyGrid3D {
     this.last = now;
     this.time += dt;
     const t = this.time;
-    // karts: drop in with a bounce, turn slowly on the pad toward the other side, idle shake, rev on READY
+    // calm: a newcomer scales in quickly; READY only flashes the headlights. No idle motion, static camera.
     let si = 0;
     for (const k of this.karts.values()) {
-      if (k.t < 1) k.t = Math.min(1, k.t + dt / DROP_S);
-      const u = k.t;
-      const bounce = u < 0.7 ? 4.5 * (1 - Math.pow(u / 0.7, 2)) : 0.35 * Math.sin(((u - 0.7) / 0.3) * Math.PI) * (1 - u) * 3;
-      k.flash = Math.max(0, k.flash - dt * 1.3);
-      const rev = 1 + k.flash * 4;
-      k.root.position.set(k.to.x, k.to.y + 0.16 + Math.max(0, bounce) + 0.012 * rev * Math.sin(t * 38 + k.phase), k.to.z);
-      k.root.rotation.y = k.yaw;
-      k.root.rotation.z = 0.006 * rev * Math.sin(t * 31 + k.phase);
-      k.root.rotation.x = -0.025 * k.flash;
-      if (k.head) k.head.emissiveIntensity = 2 + k.flash * 10 * (0.6 + 0.4 * Math.sin(t * 40));
+      if (k.t < 1) k.t = Math.min(1, k.t + dt / APPEAR_S);
+      const e = 1 - Math.pow(1 - k.t, 3);
+      k.root.position.set(k.to.x, k.to.y + 0.16, k.to.z);
+      k.root.rotation.set(0, k.yaw, 0);
+      k.root.scale.setScalar(0.6 + 0.4 * e);
+      k.root.visible = k.t > 0.02;
+      if (k.flash > 0) k.flash = Math.max(0, k.flash - dt * 1.6);
+      if (k.head) k.head.emissiveIntensity = 2 + k.flash * 10;
       this.shadows.setMatrixAt(si++, this.m4.makeTranslation(k.to.x, k.to.y + 0.18, k.to.z));
     }
     this.shadows.count = si;
     this.shadows.instanceMatrix.needsUpdate = true;
-    // hologram: a slow scan line across the table, the grid creeping
-    this.scan.position.z = TABLE_Z - TABLE_D / 2 + ((t * 2.2) % TABLE_D);
-    this.gridTex.offset.y = (t * 0.02) % 1;
-    // haze drifts
-    for (let i = 0; i < 7; i++) {
-      const a = i * 1.7 + t * 0.03;
-      this.m4.makeTranslation(Math.sin(a) * 12, STAGE_H + 0.25 + 0.15 * i / 7, STAGE_Z + 6 + Math.cos(a * 0.8) * 9);
-      this.haze.setMatrixAt(i, this.m4);
-    }
-    this.haze.instanceMatrix.needsUpdate = true;
-    // cones: slow sweep, snap to a newcomer, swing to the centre on START
-    for (const c of this.cones) {
-      if (c.aimT > 0) c.aimT -= dt;
-      const target = this.swoopT >= 0 ? _d.set(0, STAGE_H, 0) : c.aimT > 0 && c.aim ? _d.copy(c.aim) : _d.set(c.home.x * 0.75, STAGE_H, -1.5);
-      _d.sub(c.home).normalize();
-      _q.setFromUnitVectors(_down, _d);
-      c.mesh.quaternion.slerp(_q, Math.min(1, dt * (c.aimT > 0 ? 8 : 2)));
-      c.mat.opacity = 0.06 + (c.aimT > 0 ? 0.05 : 0) + (this.swoopT >= 0 ? 0.05 : 0);
-    }
-    // burst
-    if (this.burstT < 1) {
-      this.burstT = Math.min(1, this.burstT + dt / 0.7);
-      const sc = 1 + this.burstT * 7;
-      this.burst.scale.set(sc, 1, sc);
-      (this.burst.material as THREE.MeshBasicMaterial).opacity = 1 - this.burstT;
-    }
-    // camera
     const cam = this.camera;
-    this.shot(t, this.camPos, this.camLook);
-    if (this.swoopT >= 0) {
-      this.swoopT = Math.min(1, this.swoopT + dt / this.swoopLen);
-      const e = this.swoopT * this.swoopT * (3 - 2 * this.swoopT);
-      // START: rise over the table, then dive into the arena on its surface
-      if (e < 0.5) {
-        const a = e / 0.5;
-        this.camPos.lerpVectors(this.swoopFrom, _d.set(0, 20, 1), a);
-        this.camLook.set(0, STAGE_H, THREE.MathUtils.lerp(-4.5, TABLE_Z, a));
-      } else {
-        const b = (e - 0.5) / 0.5;
-        this.camPos.set(0, THREE.MathUtils.lerp(20, STAGE_H + 1.2, b * b), THREE.MathUtils.lerp(1, TABLE_Z + 0.5, b));
-        this.camLook.set(0, STAGE_H, TABLE_Z - 1);
-      }
-    }
-    cam.position.copy(this.camPos);
-    cam.lookAt(this.camLook);
+    cam.position.set(HERO_POS[0], HERO_POS[1], HERO_POS[2]);
+    cam.lookAt(HERO_LOOK[0], HERO_LOOK[1], HERO_LOOK[2]);
     cam.updateMatrixWorld();
-    // VS faces the camera and pulses on READY
-    this.vsPulse = Math.max(0, this.vsPulse - dt * 2.2);
     this.vs.quaternion.copy(cam.quaternion);
-    const ps = 1 + 0.18 * this.vsPulse;
-    this.vs.scale.set(ps, ps, 1);
     this.renderer.render(this.scene, cam);
     this.raf = requestAnimationFrame(this.loop);
   };

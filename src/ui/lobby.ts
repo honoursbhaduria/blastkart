@@ -415,7 +415,6 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     if (thud) o.sfx?.('mount_click');
     if (readied) {
       o.sfx?.('item_slot');
-      if (grid3d) o.sfx?.('boost_kick'); // the kart on stage revs
     }
   }
 
@@ -425,10 +424,10 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     // card size follows the line-up: 1v1-3v3 big, 4v4-5v5 medium, 6v6-8v8 compact (two cards a line);
     // each grid hugs its seats
     // with the 3D face-off the cards are a slim single column at each edge (the karts own the centre)
-    const tier = grid3d ? (maxRows <= 4 ? 'mid' : 'compact') : maxRows <= 3 ? 'big' : maxRows <= 5 ? 'mid' : 'compact';
+    const tier = maxRows <= 3 ? 'big' : maxRows <= 5 ? 'mid' : 'compact';
     el.dataset.size = tier;
     el.classList.toggle('dense', maxRows > 5);
-    cols.forEach((c, t) => c.style.setProperty('--n', String(tier === 'compact' && !grid3d ? Math.ceil(rowsFor(t) / 2) : rowsFor(t))));
+    cols.forEach((c, t) => c.style.setProperty('--n', String(tier === 'compact' ? Math.ceil(rowsFor(t) / 2) : rowsFor(t))));
     renderCol(0);
     renderCol(1);
     firstPaint = false;

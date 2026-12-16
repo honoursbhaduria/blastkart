@@ -285,22 +285,10 @@
 .tlb-weapons em { font: 900 italic 1.05em/1 var(--font-display); font-style: italic; letter-spacing: 0.02em; color: var(--text); padding: 0.18em 0.4em; background: var(--bg-3); border-radius: var(--r-xs); }
 .tlb-weapons em:empty { display: none; }
 
-/* ---------- 3D face-off layout (lobbyGrid3d.ts): karts own the centre, cards become slim edge columns ---------- */
-.tlb > .tlb-plates { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-.tlb.has3d .tlb-bg::after { background: color-mix(in srgb, var(--mc) 4%, rgba(8, 10, 14, 0.18)); }
-.tlb.has3d .tlb-main { grid-template-columns: minmax(17em, 23em) minmax(0, 1fr) minmax(17em, 23em); gap: 1.6em; align-items: stretch; }
-.tlb.has3d .tlb-team { align-self: center; }
-.tlb.has3d .tlb-slots { grid-template-columns: 1fr !important; padding: 0 0.3em; }
-.tlb.has3d .ls { grid-template-columns: var(--helm) minmax(0, 1fr) auto auto auto; gap: 0.6em; padding: 0 0.7em 0 0.5em; }
-.tlb.has3d .t1 .ls { padding: 0 0.5em 0 0.7em; }
-.tlb.has3d .ls-pos { display: none; }
-.tlb.has3d .ls-lamp { min-width: 0; }
-.tlb.has3d .ls-lamp:not(.bot) b { display: none; }
-.tlb.has3d .ls-add { grid-column: 4 / 6; }
-.tlb.has3d .tlb-team header > b { font-size: 2.6em; }
-.tlb.has3d .tlb-mid { justify-content: space-between; align-self: stretch; }
-.tlb.has3d .tlb-score { font-size: 5em; }
-.tlb.has3d .tlb-chat { max-width: 19em; margin-top: auto; padding: 0.8em 1em; background: rgba(12, 14, 18, 0.88); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: var(--r-sm); }
+/* ---------- 3D face-off backdrop (lobbyGrid3d.ts): the karts are a calm background layer, the normal cards stay
+   in front as the main UI (same layout as without 3D). A darker veil keeps the cards readable. */
+.tlb > .tlb-plates { display: none; }
+.tlb.has3d .tlb-bg::after { background: color-mix(in srgb, var(--mc) 4%, rgba(8, 10, 14, 0.58)); }
 /* floating name plates over the karts */
 .g3-plate {
   position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 0.45em; padding: 0.3em 0.6em 0.28em;
@@ -343,4 +331,4 @@
 @keyframes qc-open { from { opacity: 0; transform: translateY(0.5em); } }
 .tlb .qc-wrap .qc-feed { min-height: 0; }
 .tlb .qc-wrap .qc-feed:empty + .qc-pick { border-top: 0; padding-top: 0; }
-.tlb.has3d .tlb-mid { justify-content: flex-start; }
+
