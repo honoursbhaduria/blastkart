@@ -4,6 +4,7 @@ import type { Arena } from '../arena';
 import type { WeaponSystem } from '../weapons';
 import type { FX } from '../fx';
 import type { ItemId } from '../items';
+import type { CalloutOpts } from '../../ui/notify';
 
 /** What a mode can see and do inside a running match (provided by src/game/match.ts). */
 export interface ModeContext {
@@ -13,8 +14,8 @@ export interface ModeContext {
   player: Kart;
   weapons: WeaponSystem;
   fx: FX;
-  /** show a centered banner/toast to the local player */
-  toast(text: string): void;
+  /** in-match callout (src/ui/notify.ts): size / tone / team colour are guessed from the text unless given */
+  toast(text: string, opts?: CalloutOpts): void;
   /** play a one-shot sound: see SfxName in src/audio/audio.ts */
   sound(name: string, pos?: THREE.Vector3): void;
   /** end the match now (results screen will show) */

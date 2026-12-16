@@ -247,7 +247,9 @@ export class GameAudio {
     this.muffleLp.type = 'lowpass';
     this.muffleLp.frequency.value = 20000;
     this.muffleLp.Q.value = 0.7;
-    this.post = glue;
+    const postSfx = c.createGain(); // clear-of-muffle sfx still follow the Effects volume
+    postSfx.connect(glue);
+    this.post = postSfx;
     this.mix.connect(this.muffleLp).connect(glue).connect(limiter).connect(clip).connect(this.masterVol).connect(c.destination);
 
     this.sfxBus = c.createGain();
@@ -332,6 +334,7 @@ export class GameAudio {
     set(this.masterVol.gain, this.vol.master * this.vol.master);
     set(this.musicBus.gain, this.vol.music * this.vol.music * 0.8);
     set(this.sfxBus.gain, this.vol.sfx);
+    if (this.post) set((this.post as GainNode).gain, this.vol.sfx);
   }
 
   private tick() {
@@ -732,6 +735,13 @@ export class GameAudio {
         this.noise(v, { type: 'lowpass', f: 1800, f2: 120, sweep: 1.2, q: 0.7, dur: 1.5, g: 0.7 });
         this.noise(v, { type: 'bandpass', f: 1300, f2: 500, sweep: 0.3, q: 2.5, at: 0.05, dur: 0.35, g: 0.35 }); // crunch
         this.tone(v, { type: 'sawtooth', f: 180, f2: 120, at: 0.18, a: 0.05, dur: 0.7, g: 0.05 }); // groan
+        // struck visor: a sharp glass crack + a few high tinkles, then a low drone under the death screen
+        const clear = this.post ?? undefined; // the crack cuts through the muffle
+        this.noise(v, { type: 'highpass', f: 2800, dur: 0.06, g: 0.4, dest: clear });
+        this.noise(v, { type: 'bandpass', f: 4200, f2: 2200, sweep: 0.25, q: 4, at: 0.02, dur: 0.3, g: 0.22, dest: clear });
+        for (let i = 0; i < 4; i++) this.tone(v, { type: 'sine', f: 3000 + Math.random() * 3500, at: 0.05 + i * 0.045 + Math.random() * 0.03, dur: 0.12, g: 0.025, dest: clear });
+        this.tone(v, { type: 'sawtooth', f: 46, at: 0.1, a: 0.35, hold: 0.9, dur: 2.1, g: 0.07, dest: d });
+        this.tone(v, { type: 'sine', f: 55, at: 0.1, a: 0.3, hold: 1, dur: 2.2, g: 0.18 });
         // ears ringing: a thin tone that skips the muffle filter
         if (this.post) {
           this.tone(v, { type: 'sine', f: 3150, at: 0.05, a: 0.08, hold: 0.5, dur: 1.6, g: 0.035, dest: this.post });

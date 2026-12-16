@@ -9,7 +9,7 @@ import { el, esc, fmtTime, kartColor } from './dom';
 import { DeathCam, KoMedal, type DeathCause } from './deathcam';
 import { skullGlyph } from './skull';
 import { Minimap, type RunnerLike } from './minimap';
-import { callout, NOTIFY_ICONS, type CalloutTone, type CalloutOpts } from './notify';
+import { callout, holdCallouts, NOTIFY_ICONS, type CalloutTone, type CalloutOpts } from './notify';
 import { X_ICONS } from './icons-extra';
 import type { Arena } from '../game/arena';
 /** in-match callout icons (time warnings, lead changes) */
@@ -50,6 +50,10 @@ export interface DeathOpts {
   place?: { n: number; of: number };
   /** the player's team colour (css) in team modes */
   teamColor?: string | null;
+  /** screen side the fatal shot came from (-1 left, 1 right, 0 unknown) */
+  side?: number;
+  /** the killer's KO streak this life (skull pips on the killer card) */
+  killerStreak?: number;
 }
 
 interface Tag {
@@ -519,6 +523,8 @@ export class Hud {
               color: killer ? (this.teamColorOf?.(killer) ?? kartColor(killer)) : (this.colors.get(kname) ?? '#6c6b66'),
               hp: killer ? killer.hp : 0,
               number: killer ? (killer.mesh.look as { number?: number }).number : undefined,
+              kos: killer ? killer.kills : undefined,
+              streak: o.killerStreak,
             }
           : null,
       item,
@@ -528,6 +534,7 @@ export class Hud {
       place: o.place,
       modeLine: this.modeLine?.() ?? '',
       teamColor: o.teamColor ?? null,
+      side: o.side ?? 0,
     });
     this.el.classList.add('dead');
     this.respawnEl.classList.remove('on');
@@ -566,24 +573,14 @@ export class Hud {
 
   /** The player's knock-out medal (streak, victim, weapon). */
   koMedal(streak: number, victim: Kart, item: string | null, medals: string[] = []) {
+    holdCallouts(1700); // the medal stamps where the callout lane lives: other callouts wait it out
     this.ko.show(streak, victim.name, this.teamColorOf?.(victim) ?? kartColor(victim), { medals, item });
   }
 
-  /**
-   * Respawn stamp in the death screen's skull language. Kept behind this one method so it can move onto the
-   * shared in-match callout system when that lands.
-   */
+  /** Respawn stamp: a big callout (skull block, "BACK IN", shield seconds) in the shared lane (src/ui/notify.ts). */
   backIn(shieldSecs: number) {
-    if (!this.backEl) {
-      this.backEl = el('div', 'bk-backin');
-      this.el.appendChild(this.backEl);
-    }
-    this.backEl.innerHTML = `<div class="plate">${skullGlyph('bi')}<b>Back in</b><span>Shield ${shieldSecs.toFixed(0)}s</span></div>`;
-    this.backEl.classList.remove('on');
-    void this.backEl.offsetWidth;
-    this.backEl.classList.add('on');
+    this.toast('BACK IN', { size: 'big', tone: 'good', icon: skullGlyph('bi'), sub: `SHIELD ${Math.max(1, Math.round(shieldSecs))}s`, priority: 4, duration: 1600, sfx: null });
   }
-  private backEl: HTMLElement | null = null;
 
   /** Spawn protection strip above the HP bar while the player's invulnerability runs. */
   private updateSpawnShield(P: Kart) {

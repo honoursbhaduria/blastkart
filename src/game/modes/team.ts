@@ -237,7 +237,7 @@ export class TeamBattle extends TeamModeBase {
       const w = this.teamScore.findIndex((s) => s >= this.target);
       if (w >= 0) {
         this.ended = true;
-        ctx.toast(`${TEAMS[w].name} WINS`);
+        ctx.toast(`${TEAMS[w].name} WINS`, { color: TEAMS[w].color });
         ctx.end();
       }
     }

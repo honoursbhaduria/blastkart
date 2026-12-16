@@ -172,7 +172,7 @@ export class CaptureCore extends TeamModeBase {
     const mine = teamOf(ctx.player);
     if (k === ctx.player) ctx.toast('YOU HAVE THE CORE!');
     else if (c.team === mine) ctx.toast('YOUR CORE WAS TAKEN!');
-    else if (teamOf(k) === mine) ctx.toast(`${k.name.toUpperCase()} HAS THE ${TEAMS[c.team].name} CORE`);
+    else if (teamOf(k) === mine) ctx.toast(`${k.name.toUpperCase()} HAS THE ${TEAMS[c.team].name} CORE`, { color: TEAMS[mine].color });
   }
 
   private drop(c: Core, at: THREE.Vector3, ctx: ModeContext) {
@@ -315,10 +315,10 @@ export class CaptureCore extends TeamModeBase {
     ctx.fx.shockwave(p, 9, TEAMS[team].color);
     ctx.fx.pickupSparkle(p, TEAMS[team].color);
     ctx.sound(team === teamOf(ctx.player) ? 'kill_confirm' : 'explosion', p);
-    ctx.toast(k === ctx.player ? 'CORE CAPTURED!' : `${TEAMS[team].name} CAPTURED — ${k.name.toUpperCase()}`);
+    ctx.toast(k === ctx.player ? 'CORE CAPTURED!' : `${TEAMS[team].name} CAPTURED — ${k.name.toUpperCase()}`, { color: TEAMS[team].color });
     this.goHome(c, ctx, false);
     if (!this.netScored && this.teamScore[team] >= this.target && this.endT < 0) {
-      ctx.toast(`${TEAMS[team].name} WINS`);
+      ctx.toast(`${TEAMS[team].name} WINS`, { color: TEAMS[team].color });
       this.endT = 2;
     }
   }

@@ -533,9 +533,20 @@ function finish(m: Match) {
         lobby: !!vsNet?.connected,
         captures: m.runner.mode.id === 'flag',
         sfx: (n, amt) => audio.play(n, undefined, amt),
+        medals: medalsOf(m),
       },
     );
   }, won ? 700 : 1000);
+}
+
+/** The player's medals for the results screen (older match builds without medalList(): none). */
+function medalsOf(m: Match) {
+  try {
+    const f = (m as Match & { medalList?: () => { id: string; name: string; count: number }[] }).medalList;
+    return typeof f === 'function' ? f.call(m) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** What the profile gained since `before` (level-ups, unlocks, challenge ticks) for the results screen. */

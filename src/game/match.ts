@@ -1105,6 +1105,11 @@ export class Match {
     if (tier >= 2) bump(`streak_${Math.min(9, tier)}`);
     for (const m of md) bump(m);
     this.hud.koMedal(tier, victim, weapon, md);
+    // screen punch: FOV kick + shake grow with the tier
+    if (!calm()) {
+      this.chase.punch(3 + Math.min(5, tier) * 1.4);
+      this.chase.shake(Math.min(0.7, 0.2 + tier * 0.1));
+    }
     this.o.audio.play('ko_medal', undefined, tier + (md.length ? 0.5 : 0));
   }
 

@@ -64,6 +64,14 @@ function standIn(mat: THREE.Material, geo: THREE.BufferGeometry): THREE.Object3D
   return o;
 }
 
+function measure(name: string, from: string) {
+  try {
+    performance.measure(name, from);
+  } catch {
+    /* marks cleared */
+  }
+}
+
 function texturesOf(mats: Iterable<THREE.Material>, out: Set<THREE.Texture>) {
   for (const mt of mats) {
     for (const v of Object.values(mt)) if (v && (v as THREE.Texture).isTexture) out.add(v as THREE.Texture);
@@ -139,6 +147,7 @@ export async function prewarmMatch(m: Match, look: Look, report: WarmReport, sta
   m.scene.add(warm);
 
   // ---- textures: upload in time slices
+  performance.mark('bk-warm-tex');
   const texs = new Set<THREE.Texture>();
   texturesOf(sceneMaterials(m.scene), texs);
   if (m.scene.background && (m.scene.background as THREE.Texture).isTexture) texs.add(m.scene.background as THREE.Texture);
@@ -160,13 +169,17 @@ export async function prewarmMatch(m: Match, look: Look, report: WarmReport, sta
     }
   }
   report('textures', 1, `${tl.length} / ${tl.length}`);
+  measure('bk-warm-textures', 'bk-warm-tex');
   await frame();
   if (stale()) return cleanup();
 
   // ---- shaders: compile chunk by chunk against the match scene's lights / fog / environment, into the
   // post-processing target (tone mapping / colour space are keyed on it), then one real frame for the rest
   const cam = m.chase.camera;
-  const chunks: THREE.Object3D[] = [...m.scene.children.filter((c) => c !== warm), ...warm.children];
+  // big groups (the arena) are split one level down so no single compile blocks for long
+  const expand = (o: THREE.Object3D) => (o.children.length > 1 && !(o as THREE.Mesh).isMesh ? o.children.slice() : [o]);
+  const chunks: THREE.Object3D[] = [...m.scene.children.filter((c) => c !== warm).flatMap(expand), ...warm.children];
+  performance.mark('bk-warm-compile');
   const prevRT = renderer.getRenderTarget();
   let done = 0;
   report('shaders', 0, `0 / ${chunks.length}`);
@@ -181,11 +194,14 @@ export async function prewarmMatch(m: Match, look: Look, report: WarmReport, sta
     done++;
     report('shaders', (done / chunks.length) * 0.9, `${done} / ${chunks.length}`);
     if (stale()) return cleanup();
-    if (done % 4 === 0) await yieldTask();
+    if (done % 3 === 0) await yieldTask();
   }
+  measure('bk-warm-shaders', 'bk-warm-compile');
   renderer.setRenderTarget(prevRT);
   // one real frame: shadow-map depth programs, post passes, the exact output variants
+  performance.mark('bk-warm-frame');
   look.render(0);
+  measure('bk-warm-firstframe', 'bk-warm-frame');
   await frame();
   report('shaders', 1, `${chunks.length} / ${chunks.length}`);
   warm.visible = false; // stays parented: its materials keep their programs alive until the match is disposed

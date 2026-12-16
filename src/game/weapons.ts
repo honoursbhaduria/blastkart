@@ -29,7 +29,7 @@ const MORTAR = { flight: 1.3, cone: Math.cos(35 * DEG), range: 48, dmg: 55, edge
 const RAM = { time: 5, minClose: 4, knock: 24, cd: 0.6, front: 0.5 };
 // ---- weapons wave 3 (see GAME-IDEAS.md "Weapons wave 3")
 /** CAROM ricochet saw: harder after every wall bounce; can clip its owner after the first bounce */
-const CAROM = { speed: 30, life: 2.4, bounces: 3, dmg: 26, perBounce: 10, knock: 9, hitR: KART_RADIUS + 0.35, y: 0.55, max: 12 };
+const CAROM = { speed: 33, life: 2.4, bounces: 3, dmg: 30, perBounce: 10, knock: 9, hitR: KART_RADIUS + 0.45, y: 0.55, max: 12 };
 /** GADFLY hunter drone: slower than every kart's top speed, dies to any shot / blast / STATIC */
 const DRONE = { speed: 17, turn: 2.6, life: 8, arm: 0.5, range: 60, dmg: 42, splash: 3.5, splashDmg: 18, knock: 12, hitR: KART_RADIUS + 0.45, y: 1.45, shotR: 0.8, max: 8 };
 /** STATIC jammer burst */

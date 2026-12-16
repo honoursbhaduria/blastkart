@@ -215,7 +215,10 @@ export function createRenderer(host: HTMLElement, quality: Quality): Look {
     setBloom(b) {
       bloomBase = { ...b };
       applyBloom();
-      if (gfx) direct = !bloom.enabled && !gfx.post && !gfx.aa;
+      if (!gfx) return;
+      const was = direct;
+      direct = !bloom.enabled && !gfx.post && !gfx.aa;
+      if (was !== direct) look.resize(window.innerWidth, window.innerHeight);
     },
     setScene(sc, cam) {
       scene = sc;
@@ -227,7 +230,9 @@ export function createRenderer(host: HTMLElement, quality: Quality): Look {
     resize(w, h) {
       renderer.setSize(w, h);
       composer.setPixelRatio(renderer.getPixelRatio());
-      composer.setSize(w, h);
+      // direct path (Low): the composer's half-float targets + bloom mips are unused, so keep them 1x1 (~15-30 MB of GPU memory)
+      if (direct) composer.setSize(1, 1);
+      else composer.setSize(w, h);
     },
     render(dt) {
       time += dt;
