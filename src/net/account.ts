@@ -88,6 +88,8 @@ async function api<T = Record<string, unknown>>(method: 'GET' | 'POST', path: st
   if (body !== undefined) headers['content-type'] = 'application/json';
   try {
     const r = await fetch(apiBase() + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    // no accounts server behind this URL (a static host / dev server without the /api proxy answers HTML): unavailable
+    if (!(r.headers.get('content-type') ?? '').includes('application/json')) return { ok: false, status: 0, data: { error: 'accounts_unavailable' } as ApiResult<T>['data'] };
     const data = (await r.json().catch(() => ({ error: 'bad_response' }))) as ApiResult<T>['data'];
     if (r.status === 401 && auth && acct && path !== '/logout') signOut(false); // token revoked / store reset
     return { ok: r.ok, status: r.status, data };
@@ -129,7 +131,7 @@ export function serverConfig() {
 export type NameCheck = { ok: true } | { ok: false; reason: 'invalid' | 'reserved' | 'taken' | 'offline'; suggestions: string[] };
 export async function checkName(name: string): Promise<NameCheck> {
   const r = await api<{ ok: boolean; reason?: string }>('GET', `/name?name=${encodeURIComponent(name)}`);
-  if (r.status === 0 || (!r.ok && r.status !== 200)) return { ok: false, reason: 'offline', suggestions: [] };
+  if (r.status === 0 || !r.ok || typeof r.data.ok !== 'boolean') return { ok: false, reason: 'offline', suggestions: [] };
   return r.data.ok ? { ok: true } : { ok: false, reason: (r.data.reason as 'invalid') ?? 'invalid', suggestions: r.data.suggestions ?? [] };
 }
 

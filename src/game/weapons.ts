@@ -365,6 +365,8 @@ export class WeaponSystem {
    * never damaged / killed / respawned locally.
    */
   readonly remote = new Set<Kart>();
+  /** crate pool (room / solo setup); null = every item */
+  itemPool: ItemId[] | null = null;
   /** set when the match is over: nothing can be damaged, killed or respawned any more */
   ceasefire = false;
 
@@ -437,7 +439,7 @@ export class WeaponSystem {
       map: tex.map,
       emissiveMap: tex.emissive,
       emissive: 0xffffff,
-      emissiveIntensity: 2.4,
+      emissiveIntensity: 1.25, // glare pass: 2.4 bloomed the whole crate face to white
       metalness: 0.75,
       roughness: 0.38,
       clearcoat: 0.6,
@@ -685,7 +687,7 @@ export class WeaponSystem {
         const dx = k.pos.x - p.pos.x;
         const dz = k.pos.z - p.pos.z;
         if (dx * dx + dz * dz < PICKUP_DIST * PICKUP_DIST) {
-          const item = randomItem();
+          const item = randomItem(this.itemPool);
           this.giveItem(k, item);
           p.active = false;
           p.timer = CRATE_RESPAWN;

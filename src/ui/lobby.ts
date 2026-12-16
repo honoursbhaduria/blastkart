@@ -99,6 +99,10 @@ export interface OnlineLobbyHooks {
   fillBots?(): void;
   /** host only: drop a bot */
   removeBot?(id: number): void;
+  /** weapons in this room's crates: host edits, guests view */
+  weapons?(): void;
+  /** short summary for the WEAPONS button ("All weapons", "9/13") */
+  weaponsLabel?(): string;
   /** quick chat line to the room (`as`: host speaking for one of its bots) */
   chat?(q: QuickChatId, as?: number): void;
 }
@@ -219,6 +223,7 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
       <button class="tlb-leave" type="button" title="Leave (Esc)">${ICON.back}<span>LEAVE</span><kbd>ESC</kbd></button>
       ${online ? '' : '<div class="tlb-size"></div>'}
       <p class="tlb-hint"></p>
+      ${online?.weapons ? '<button class="tlb-weapons" type="button"><span>WEAPONS</span><em></em><kbd>W</kbd></button>' : ''}
       ${online ? '<button class="tlb-fill" type="button" hidden><span>FILL WITH BOTS</span><kbd>B</kbd></button>' : ''}
       ${online ? '<button class="tlb-switch" type="button"><span>SWITCH SIDE</span><kbd>TAB</kbd></button>' : ''}
       ${online ? '<button class="tlb-start" type="button" hidden><span>START</span><kbd>S</kbd></button>' : ''}
@@ -228,7 +233,10 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
   let grid3d: LobbyGrid3D | null = null;
   if (o.scene3d) {
     try {
-      grid3d = new LobbyGrid3D(el.querySelector('.tlb-bg') as HTMLElement);
+      const plates = document.createElement('div');
+      plates.className = 'tlb-plates';
+      el.querySelector('.tlb-bg')!.after(plates);
+      grid3d = new LobbyGrid3D(el.querySelector('.tlb-bg') as HTMLElement, plates);
       el.classList.add('has3d');
       (window as unknown as { __lobby3d?: LobbyGrid3D }).__lobby3d = grid3d; // QA hook (draw calls)
     } catch {
@@ -243,6 +251,7 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
   const readyBtn = $<HTMLButtonElement>('.tlb-ready');
   const startBtn = el.querySelector<HTMLButtonElement>('.tlb-start');
   const fillBtn = el.querySelector<HTMLButtonElement>('.tlb-fill');
+  const weaponsBtn = el.querySelector<HTMLButtonElement>('.tlb-weapons');
   const switchBtn = el.querySelector<HTMLButtonElement>('.tlb-switch');
   const statusEl = $('.tlb-status span');
   const hintEl = $('.tlb-hint');
@@ -405,18 +414,26 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     el.style.setProperty('--rows', String(maxRows));
     // card size follows the line-up: 1v1-3v3 big, 4v4-5v5 medium, 6v6-8v8 compact (two cards a line);
     // each grid hugs its seats
-    const tier = maxRows <= 3 ? 'big' : maxRows <= 5 ? 'mid' : 'compact';
+    // with the 3D face-off the cards are a slim single column at each edge (the karts own the centre)
+    const tier = grid3d ? (maxRows <= 4 ? 'mid' : 'compact') : maxRows <= 3 ? 'big' : maxRows <= 5 ? 'mid' : 'compact';
     el.dataset.size = tier;
     el.classList.toggle('dense', maxRows > 5);
-    cols.forEach((c, t) => c.style.setProperty('--n', String(tier === 'compact' ? Math.ceil(rowsFor(t) / 2) : rowsFor(t))));
+    cols.forEach((c, t) => c.style.setProperty('--n', String(tier === 'compact' && !grid3d ? Math.ceil(rowsFor(t) / 2) : rowsFor(t))));
     renderCol(0);
     renderCol(1);
     firstPaint = false;
-    grid3d?.setLineup(
-      ([0, 1] as const).flatMap((t) =>
-        slots[t].flatMap((sl, i) => (sl ? [{ key: slotKey(sl), team: t, index: i, look: lookOf(sl) }] : [])),
-      ),
-    );
+    if (grid3d) {
+      const open: { team: 0 | 1; index: number }[] = [];
+      for (const t of [0, 1] as const) for (let i = 0; i < rowsFor(t); i++) if (!slots[t][i]) open.push({ team: t, index: i });
+      grid3d.setLineup(
+        ([0, 1] as const).flatMap((t) =>
+          slots[t].flatMap((sl, i) =>
+            sl ? [{ key: slotKey(sl), team: t, index: i, look: lookOf(sl), name: sl.name, ready: !!sl.ready, bot: !!sl.bot, you: !!sl.you }] : [],
+          ),
+        ),
+        open,
+      );
+    }
     adjs.forEach((a, t) => {
       if (online || counting) {
         a.innerHTML = '';
@@ -469,6 +486,10 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     if (startBtn) {
       // START shows only when the host can use it (both sides have a pilot, lights not running)
       startBtn.hidden = !isHost() || !sidesOk || counting;
+    }
+    if (weaponsBtn) {
+      (weaponsBtn.querySelector('em') as HTMLElement).textContent = online?.weaponsLabel?.() ?? '';
+      weaponsBtn.title = isHost() ? 'Choose the weapons in the crates' : 'Weapons in the crates (host picks)';
     }
     if (fillBtn) {
       const goal = target();
@@ -786,6 +807,8 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
       switchSide();
     } else if (online && e.code === 'KeyS' && isHost() && startBtn && !startBtn.hidden) {
       online.start();
+    } else if (online && e.code === 'KeyW' && weaponsBtn && !counting) {
+      online.weapons?.();
     } else if (online && e.code === 'KeyB' && fillBtn && !fillBtn.hidden && !fillBtn.disabled && cooled()) {
       online.fillBots?.();
     }
@@ -795,6 +818,7 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
   $('.tlb-leave').addEventListener('click', () => o.onLeave());
   switchBtn?.addEventListener('click', switchSide);
   startBtn?.addEventListener('click', () => isHost() && online?.start());
+  weaponsBtn?.addEventListener('click', () => !counting && online?.weapons?.());
   fillBtn?.addEventListener('click', () => isHost() && !fillBtn.disabled && cooled() && online?.fillBots?.());
   el.querySelectorAll<HTMLButtonElement>('.tlb-copy').forEach((b) =>
     b.addEventListener('click', () => {

@@ -72,7 +72,7 @@ export class CoinRush implements GameMode {
       roughness: 0.16,
       emissive: new THREE.Color(0xffb020),
       emissiveIntensity: 0.22,
-      envMapIntensity: 1.9,
+      envMapIntensity: 1.2, // glare pass: 1.9 + roughness 0.16 made every coin a hot specular
     });
     this.mesh = new THREE.InstancedMesh(geo, mat, MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

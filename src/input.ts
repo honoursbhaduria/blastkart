@@ -5,7 +5,7 @@ export interface Controls {
   fire: boolean;
 }
 
-import { touchState, touchThrottle } from './ui/touch';
+import { touchState, touchSteer, touchThrottle } from './ui/touch';
 
 const down = new Set<string>();
 
@@ -33,7 +33,7 @@ export function readControls(): Controls {
   const kt = f - b, ks = r - l;
   return {
     throttle: kt !== 0 ? kt : touchThrottle(),
-    steer: ks !== 0 ? ks : touchState.steer,
+    steer: ks !== 0 ? ks : touchSteer(),
     drift: isDown('ShiftLeft') || isDown('ShiftRight') || touchState.drift,
     fire: isDown('Space') || touchState.fire,
   };

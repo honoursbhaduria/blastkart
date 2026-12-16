@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { DEFAULT_BLOOM, type Look } from './render';
+import { gfx, slimTexturesForLow } from '../gfx';
 import { ChaseCamera } from './camera';
 import { Flyover } from './flyover';
 import { findBases } from './modes/common';
@@ -13,7 +14,7 @@ import { WeaponSystem } from './weapons';
 import { BotBrain, type BotWorld } from './bot';
 import type { MapDef } from './maps';
 import type { Arena } from './arena';
-import { ICONS, ITEMS, type ItemId } from './items';
+import { ICONS, ITEMS, sanitizeItemPool, type ItemId } from './items';
 import { setTouchFireItem } from '../ui/touch';
 import type { GameAudio, SfxName } from '../audio/audio';
 import { Hud } from '../ui/hud';
@@ -230,6 +231,7 @@ export class Match {
     // the loading screen may build the arena in its own task first (so the page can paint between stages)
     this.arena = o.arena ?? map.build(look.renderer);
     this.scene.add(this.arena.group);
+    if (gfx().tier === 'low') slimTexturesForLow(this.arena.group);
 
     this.chase = new ChaseCamera(window.innerWidth / window.innerHeight);
     this.chase.volumes = this.arena.camVolumes ?? [];
@@ -240,6 +242,9 @@ export class Match {
     this.feel = new KartFeel(this.scene, this.fx);
     this.wreck = new WreckSystem(this.scene, this.fx, this.feel);
     this.weapons = new WeaponSystem(this.scene, this.arena, this.fx, map.pickups);
+    // crate pool: the room host's pick online (RoomInfo / private FFA MatchInfo), the solo setup offline
+    const net = o.online?.net;
+    this.weapons.itemPool = sanitizeItemPool(o.online ? (net?.room?.items ?? net?.match?.items) : settings.itemPool);
 
     // --- karts
     const myLook: KartLook = lookFromSettings(settings);
@@ -832,7 +837,8 @@ export class Match {
       H.reticle.update(cam, tgt ? tgt.pos : null, P.item ? ITEMS[P.item].color : '#ffffff', !!tgt, dt);
       H.charge.update(this.weapons.chargeOf(P), P.item === 'lance', ITEMS.lance.color);
       // touch FIRE button wears the held weapon (no-op without the touch pad)
-      setTouchFireItem(P.alive ? P.item : null, P.item ? ICONS[P.item] : undefined, P.item ? ITEMS[P.item].color : undefined, P.item ? ITEMS[P.item].name : undefined);
+      const ti = P.alive ? P.item : null;
+      setTouchFireItem(ti, ti ? ICONS[ti] : undefined, ti ? ITEMS[ti].color : undefined, ti ? ITEMS[ti].name : undefined, ti ? P.ammo : 0);
       H.roulette.update(dt);
       H.threat.update(dt);
       H.marker.update(dt);

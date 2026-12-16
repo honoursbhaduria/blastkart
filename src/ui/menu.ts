@@ -1,4 +1,5 @@
 import '../brand/fonts';
+import { isTouchDevice, saveTouchPrefs, touchForced, touchPrefs, type TouchScheme } from './touch';
 import './ui.css';
 import './garage.css';
 import { BODY_DESC, BODY_NAMES, DIFFICULTY_NAMES, PAINTS, applyGfxTier, lookForBody, lookFromSettings, saveSettings, selectBody, type GfxPreset, type GfxTier, type Settings } from '../settings';
@@ -854,6 +855,18 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
     match.append(slider('Bots', () => s.bots, (v) => (s.bots = v), 1, 11, 1, (v) => String(v)));
     seg<0 | 1 | 2>('Skill', DIFFICULTY_NAMES.map((n, i) => [i as 0 | 1 | 2, n]), () => s.difficulty, (v) => (s.difficulty = v), match);
     seg<number>('Length', [[120, '2 min'], [180, '3 min'], [300, '5 min']], () => s.duration, (v) => (s.duration = v), match);
+
+    // phones / tablets: on-screen control scheme, size, opacity, haptics (stored per device)
+    if (isTouchDevice() || touchForced()) {
+      const tc = section(body, 'Touch controls');
+      const tp = touchPrefs();
+      seg<TouchScheme>('Scheme', [['joystick', 'Joystick'], ['arrows', 'Arrows']], () => touchPrefs().scheme, (v) => saveTouchPrefs({ scheme: v }), tc);
+      tc.append(
+        slider('Size', () => tp.size, (v) => saveTouchPrefs({ size: v }), 0.8, 1.3, 0.05, (v) => `${Math.round(v * 100)}%`),
+        slider('Opacity', () => tp.opacity, (v) => saveTouchPrefs({ opacity: v }), 0.3, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
+      );
+      seg<boolean>('Vibration', [[true, 'On'], [false, 'Off']], () => touchPrefs().haptics, (v) => saveTouchPrefs({ haptics: v }), tc);
+    }
 
     const side = el('div', 'bk-settings-side bk-section bk-glass');
     side.innerHTML = `<div class="bk-label"><span>Controls</span><b>Keyboard</b></div>

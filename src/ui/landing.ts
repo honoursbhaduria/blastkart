@@ -1,4 +1,5 @@
 import './hover.css';
+import { isTouchDevice, saveTouchPrefs, touchForced, touchPrefs, type TouchScheme } from './touch';
 import './landing.css';
 import './rooms.css';
 import { DIFFICULTY_NAMES, BODY_NAMES, applyGfxTier, saveSettings, type GfxPreset, type Settings } from '../settings';
@@ -14,6 +15,8 @@ import { mountChallengeList } from './challenges';
 import { itemThumb, openCollection as cxCollection, openDaily as cxDaily, openShop as cxShop, setCollectionContext } from './collection';
 import { notify, inboxItems, pushInbox, removeInbox, markRead, unreadCount, timeAgo, INBOX_ICONS } from './notify';
 import { openPopup, closeAllPopups, type PopupHandle } from './popup';
+import { bindItemPool, itemPoolHtml, itemPoolSummary, openItemPoolPopup } from './itemPool';
+import { sanitizeItemPool } from '../game/items';
 import { showMatchIntro } from './intro';
 import { hasMapImage, mapImage } from './mapThumbs';
 import { MAP_INFO, openSelectSheet, type SelectSheet, type SheetStep } from './selectSheet';
@@ -21,10 +24,9 @@ import { KartPreview } from './preview';
 import { BODIES, RARITY_COLOR } from '../game/cosmetics';
 import { CATEGORIES, itemKey, owns, type CategoryDef, type Profile } from './profile';
 import { PALETTE } from './collection';
-import { onThumbReady, requestThumb, thumbKey } from './thumbs3d';
 import { lookFromSettings, lookForBody, selectBody } from '../settings';
 import { mountInventory } from './inventory';
-import { bindCopy, joinRoom, mountAccountBlock, mountFriends, openAccountPopup, openNamePicker, queueInvite } from './friends';
+import { accountsProbe, bindCopy, claimPendingName, joinRoom, mountAccountBlock, pendingName, mountFriends, openAccountPopup, openNamePicker, openSignIn, queueInvite } from './friends';
 import { getAccount, getFriends, renameAccount, serverConfig } from '../net/account';
 
 export type PlayMode = 'solo' | 'online';
@@ -241,7 +243,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         <i class="ld-tsep"></i>
         <button class="ld-ib" data-a="daily" title="Daily drop" aria-label="Daily drop">${I.gift}<em class="ld-dot daily-dot"></em></button>
         <button class="ld-ib ld-bell" data-a="inbox" title="Inbox" aria-label="Inbox">${X.bell}<em class="ld-badge-n"></em></button>
-        <button class="ld-ib" data-a="signin" title="Account" aria-label="Account">${I.user}</button>
+        <button class="ld-ib ld-si" data-a="signin" title="Sign in" aria-label="Sign in">${I.user}<span class="si-lbl">Sign in</span></button>
         <button class="ld-ib" data-a="settings" title="Settings" aria-label="Settings">${I.gear}</button>
         <button class="ld-ib" data-a="help" title="Controls and credits" aria-label="Help">${I.info}</button>
         <button class="ld-ib" data-a="fullscreen" title="Fullscreen" aria-label="Fullscreen">${I.fullscreen}</button>
@@ -501,20 +503,6 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   // ---------------------------------------------------------------- name + nameplate
   const name = q<HTMLInputElement>('.ld-name');
   name.value = s.name;
-  // driver portrait (helmet + suit in the player's colours): rendered once per look by thumbs3d, cached as a PNG
-  const pilotImg = (cls: string) => {
-    const look = lookFromSettings(s);
-    const tk = thumbKey('pilot', look, 'pilot');
-    const url = requestThumb(tk, look, 'pilot');
-    return url ? `<img class="${cls}" src="${url}" alt="" draggable="false">` : `<span class="${cls} ph" data-ptk="${esc(tk)}"></span>`;
-  };
-  // warm the portrait while the player looks at the menu: the pilot sheet then opens with it already cached
-  const warmPilot = window.setTimeout(() => root.isConnected && pilotImg('warm'), 1500);
-  const offPilot = onThumbReady((tk, url) =>
-    root.querySelectorAll<HTMLElement>('[data-ptk]').forEach((e) => {
-      if (e.dataset.ptk === tk) e.outerHTML = `<img class="${e.classList[0]}" src="${url}" alt="" draggable="false">`;
-    }),
-  );
   const drawPlate = () => {
     // helmet portrait: the same 3D render the inventory uses (current design + colours), SVG art until it is ready
     const hcat = CATEGORIES.find((c) => c.id === 'helmet');
@@ -525,6 +513,14 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     q('.pc-name').textContent = s.name || 'Pilot';
     q('.pc-name').title = s.name || 'Pilot';
     q('.pc-gid').textContent = getAccount()?.gameId ?? '';
+    // top bar: SIGN IN for guests / unlinked pilots, the signed-in pilot (name · game ID) once an email is linked
+    const acc = getAccount();
+    const si = q('[data-a=signin]');
+    const signed = !!acc?.email;
+    si.classList.toggle('signed', signed);
+    si.querySelector('.si-lbl')!.textContent = signed ? `${acc!.name} · ${acc!.gameId}` : 'Sign in';
+    si.title = signed ? 'Account' : 'Sign in or play as guest';
+    si.setAttribute('aria-label', signed ? `Account: ${acc!.name}` : 'Sign in');
   };
   drawPlate();
   const onLookEvt = () => {
@@ -922,6 +918,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       return c ? (s as unknown as Record<string, string | undefined>)[c.field] || c.items[0]?.id : undefined;
     };
     const helmetId = eqId('helmet');
+    const suitId = eqId('suit');
     const rk = rankOf(p.level);
     const dash = (n: number) => (n ? fmt(n) : '—');
     const fresh = !st.matches;
@@ -963,12 +960,12 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     // the pilot sheet never scrolls: identity + level on top, the rest in tabs that fit the height
     q('.pf-body').innerHTML = `
       <div class="ps-hero" data-rank="${rk.toLowerCase()}" style="--pc:${s.paint}">
-        <span class="ps-render">${pilotImg('ps-pimg')}</span>
+        <span class="ps-back" aria-hidden="true"><b>${s.number}</b></span>
         <div class="ps-id">
           <div class="ps-namebox"><input class="pf-name" maxlength="14" spellcheck="false" autocomplete="off" aria-label="Pilot name" value="${esc(s.name || 'Pilot')}"/><button type="button" class="ps-pen" aria-label="Rename">${X.pencil}</button></div>
           <small class="ps-nerr" hidden>2-14 letters or numbers</small>
           <span class="ps-rank">${rankEmblem(rk)}<span>${esc(rk)}</span></span>
-          <span class="ps-gid">${acc ? `<span class="fr-k">ID</span><b>${esc(acc.gameId)}</b><button type="button" class="fr-copy">Copy</button>` : '<span class="ps-nogid">No game ID yet</span><button type="button" class="np-link ps-pick">Claim your name</button>'}</span>
+          <span class="ps-gid${acc ? '' : ' guest'}">${acc ? `<span class="fr-k">ID</span><b>${esc(acc.gameId)}</b><button type="button" class="fr-copy">Copy</button>` : '<span class="ps-nogid">Guest · not signed in</span><button type="button" class="ps-si">Sign in</button>'}</span>
         </div>
       </div>
       <div class="ps-level">
@@ -983,7 +980,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         <section class="ps-sec"><span class="ps-k">Customise</span>
           <div class="ps-cust">
             <button type="button" data-cust="helmet"><span class="ps-cth">${helmetId ? itemThumb(itemKey('helmet', helmetId)) : ''}</span><span>Helmet</span></button>
-            <button type="button" data-cust="suit"><span class="ps-cth">${pilotImg('ps-cimg')}</span><span>Suit</span></button>
+            <button type="button" data-cust="suit"><span class="ps-cth">${suitId ? itemThumb(itemKey('suit', suitId)) : ''}</span><span>Suit</span></button>
             <button type="button" data-cust="name"><span class="ps-cth">${X.pencil}</span><span>Name</span></button>
           </div>
         </section>
@@ -1058,7 +1055,23 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     q('.ps-pen').addEventListener('click', edit);
     const cp = body.querySelector<HTMLElement>('.ps-gid .fr-copy');
     if (cp && acc) bindCopy(cp, () => acc.gameId);
-    body.querySelector('.ps-pick')?.addEventListener('click', () => pickName());
+    // identity line: always says who you are online (ID / guest / server offline with retry)
+    const gidLine = body.querySelector<HTMLElement>('.ps-gid.guest');
+    if (gidLine) {
+      const wire = () => gidLine.querySelector('.ps-si')?.addEventListener('click', () => (gidLine.dataset.st === 'down' ? probeId() : openSignin()));
+      const probeId = () => {
+        gidLine.querySelector('.ps-nogid')!.textContent = 'Checking online ID…';
+        void accountsProbe().then((st) => {
+          if (!gidLine.isConnected || getAccount()) return;
+          const down = st !== 'ok';
+          gidLine.dataset.st = down ? 'down' : 'ok';
+          gidLine.querySelector('.ps-nogid')!.textContent = down ? 'Online ID pending · server offline' : 'Guest · not signed in';
+          gidLine.querySelector('.ps-si')!.textContent = down ? 'Retry' : 'Sign in';
+        });
+      };
+      wire();
+      probeId();
+    }
     offAcct?.();
     offAcct = mountAccountBlock(q('.ps-acct'), { onPick: () => pickName(), onClose: () => showPanel(null) });
     const tabsEl = q('.ps-tabs');
@@ -1109,7 +1122,14 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   drawSide();
 
   // ---------------------------------------------------------------- account + friends (src/ui/friends.ts)
-  const pickName = () => openNamePicker({ initial: s.name, onDone: () => drawPlate() });
+  // no accounts server (old build / outage): the picked name still applies on this device, claimed later
+  const keepLocalName = (v: string) => {
+    name.value = v;
+    name.dispatchEvent(new Event('input'));
+    drawPlate();
+    if (!panelOf('profile').hidden) drawProfSheet();
+  };
+  const pickName = () => openNamePicker({ initial: s.name, onDone: () => drawPlate(), onLocal: keepLocalName });
   const friendsUi = mountFriends(q('.fr-body'), {
     onNeedAccount: pickName,
     // Invite from the menu: open a private room; main.ts sends the queued invite once the room is up
@@ -1117,7 +1137,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       queueInvite(f.gameId);
       showPanel(null);
       openHost();
-      notify({ kind: 'info', title: `Create a room to invite ${f.name}`, body: 'The invite goes out when the room opens' });
+      notify({ kind: 'social', eyebrow: 'Invite queued', title: f.name, body: 'Create a room: the invite goes out when it opens' });
     },
   });
   const drawFriendsMeta = () => {
@@ -1143,14 +1163,25 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   onAccountEvt();
   // first launch: claim a unique name (once per session, only when the accounts server answers; "Later" keeps solo open)
   let pickT = 0;
-  if (!getAccount() && !sessionStorage.getItem('bka.namePick')) {
-    pickT = window.setTimeout(() => {
+  if (!getAccount() && (pendingName() || !sessionStorage.getItem('bka.namePick'))) {
+    // waits for a quiet menu (no popup on top) and for the server (a sleeping free host can take ~50 s to wake)
+    let tries = 0;
+    const tryPick = () => {
+      pickT = 0;
+      if (getAccount() || !root.isConnected || (!pendingName() && sessionStorage.getItem('bka.namePick')) || ++tries > 30) return;
       void serverConfig().then((c) => {
-        if (!c || getAccount() || !root.isConnected || document.querySelector('.pp')) return;
+        if (getAccount() || !root.isConnected) return;
+        if (!c || document.querySelector('.pp, .mm')) {
+          pickT = window.setTimeout(tryPick, c ? 2000 : 5000);
+          return;
+        }
         sessionStorage.setItem('bka.namePick', '1');
-        pickName();
+        // a name saved while accounts were offline: claim it now instead of asking again
+        if (pendingName()) void claimPendingName({ onDone: () => drawPlate(), onLocal: keepLocalName });
+        else openSignIn({ first: true, onGuest: pickName, onDone: () => drawPlate() });
       });
-    }, 900);
+    };
+    pickT = window.setTimeout(tryPick, 900);
   }
 
   // Free-for-all / Versus switch: remembers the last mode picked on each side
@@ -1278,7 +1309,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       res = 'No answer from server';
     }
     if (typeof res === 'string' && res) {
-      if (!p.el.isConnected) return notify({ kind: 'info', title: res, body: '' });
+      if (!p.el.isConnected) return notify({ kind: 'error', eyebrow: 'Room', title: res });
       roomBusy(p, false, idleLabel);
       err.textContent = res;
     }
@@ -1306,6 +1337,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         </div>
         <span class="pp-label">Length</span>
         <div class="rm-chips" data-hs="len">${LENGTHS.map(([v]) => `<button type="button" data-v="${v}" class="${v === s.duration ? 'on' : ''}">${v / 60}<small>min</small></button>`).join('')}</div>
+        ${itemPoolHtml(sanitizeItemPool(s.itemPool))}
         <p class="rm-note">${esc(note())}</p>
         <div class="pp-err" aria-live="polite"></div>`,
       actions: [
@@ -1322,6 +1354,12 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
           },
         },
       ],
+    });
+    // crate pool (also used by solo matches): saved with the other setup choices
+    bindItemPool(p.el, (v) => {
+      if (v) s.itemPool = v;
+      else delete s.itemPool;
+      saveSettings(s);
     });
     p.el.querySelectorAll<HTMLElement>('[data-hs]').forEach((box) =>
       box.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
@@ -1348,6 +1386,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const qualities: [GfxPreset, string][] = [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Med'], ['high', 'High'], ['ultra', 'Ultra']];
     const skills: [number, string][] = DIFFICULTY_NAMES.map((n, i) => [i, n]);
     const lengths = LENGTHS;
+    const tSchemes: [TouchScheme, string][] = [['joystick', 'Joystick'], ['arrows', 'Arrows']];
     const p = pop({
       title: 'Settings',
       kicker: 'Quick setup',
@@ -1360,7 +1399,9 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         <span class="pp-label">Solo match</span>
         ${range('bots', 'Bots', s.bots, 1, 11, 1, String(s.bots))}
         <div class="pp-row"><span>Skill</span>${seg('difficulty', skills, () => s.difficulty)}</div>
-        <div class="pp-row"><span>Length</span>${seg('duration', lengths, () => s.duration)}</div>`,
+        <div class="pp-row"><span>Length</span>${seg('duration', lengths, () => s.duration)}</div>
+        <div class="pp-row"><span>Weapons</span><button type="button" class="ipool-open" data-ipool-open>${esc(itemPoolSummary(sanitizeItemPool(s.itemPool)))}</button></div>
+        ${isTouchDevice() || touchForced() ? `<span class="pp-label">Touch controls</span><div class="pp-row"><span>Scheme</span>${seg('tscheme', tSchemes, () => touchPrefs().scheme)}</div>` : ''}`,
       actions: [{ label: 'All settings', run: () => leave(ctx.openSettings) }, { label: 'Done', primary: true }],
     });
     const setters: Record<string, [unknown[], (v: any) => void]> = {
@@ -1374,6 +1415,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       ],
       difficulty: [skills.map((x) => x[0]), (v) => (s.difficulty = v)],
       duration: [lengths.map((x) => x[0]), (v) => (s.duration = v)],
+      tscheme: [tSchemes.map((x) => x[0]), (v: TouchScheme) => saveTouchPrefs({ scheme: v })],
     };
     p.el.querySelectorAll<HTMLElement>('[data-seg]').forEach((box) =>
       box.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
@@ -1399,11 +1441,21 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         drawMode();
       }),
     );
+    const wb = p.el.querySelector<HTMLButtonElement>('[data-ipool-open]');
+    wb?.addEventListener('click', () =>
+      openItemPoolPopup(sanitizeItemPool(s.itemPool), (v) => {
+        if (v) s.itemPool = v;
+        else delete s.itemPool;
+        saveSettings(s);
+        wb.textContent = itemPoolSummary(v);
+      }),
+    );
   }
 
   /** account: name, game ID (copy), link email; no account yet -> the name picker */
   function openSignin() {
-    openAccountPopup({ onNamePicked: () => drawPlate() });
+    if (getAccount()?.email) openAccountPopup({ onNamePicked: () => drawPlate() });
+    else openSignIn({ onGuest: pickName, onDone: () => drawPlate() });
   }
 
   function openHelp() {
@@ -1516,7 +1568,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       case 'privacy': case 'terms': return openLegal(a);
       case 'fullscreen':
         if (document.fullscreenElement) void document.exitFullscreen();
-        else document.documentElement.requestFullscreen?.().catch(() => notify({ kind: 'warn', title: 'Fullscreen blocked', body: '' }));
+        else document.documentElement.requestFullscreen?.().catch(() => notify({ kind: 'warn', title: 'Fullscreen blocked', body: 'Your browser said no. Try F11' }));
         return;
     }
   };
@@ -1550,7 +1602,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   if (dailyAvailable() && !sessionStorage.getItem(SESSION_TOAST)) {
     sessionStorage.setItem(SESSION_TOAST, '1');
     toastTimer = window.setTimeout(
-      () => notify({ kind: 'reward', title: 'Daily drop ready', body: '100 coins and 1 core', duration: 5000, onClick: openDaily, action: { label: 'Claim', run: openDaily } }),
+      () => notify({ kind: 'reward', eyebrow: 'Daily drop', title: 'Crate ready', body: '100 coins and 1 core inside', duration: 6000, onClick: openDaily, action: { label: 'Claim', run: openDaily } }),
       1100,
     );
   }
@@ -1574,14 +1626,12 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     window.removeEventListener('bka:friends', drawFriendsMeta);
     clearTimeout(pickT);
     friendsUi.destroy();
-    clearTimeout(warmPilot);
     offAcct?.();
     document.removeEventListener('pointerdown', onDocDown, true);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onPickDown, true);
     document.removeEventListener('pointerdown', onPanelDown, true);
     inv.dispose();
-    offPilot();
     root.remove();
   };
 }

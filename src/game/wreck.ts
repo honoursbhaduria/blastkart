@@ -19,6 +19,9 @@ const G = 22;
 const PIVOT = 0.42; // tumble about the chassis centre, not the ground origin
 const HEAVY_LIFE = 2.55; // < respawn time (3 s), so the husk is gone before the drop-in
 const LIGHT_LIFE = 1.7;
+const DROP_T = 0.24; // respawn drop-in fall time
+const DROP_H = 2.2;
+const SHIMMER_T = 0.8;
 
 interface Wreck {
   k: Kart;
@@ -62,6 +65,11 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 export class WreckSystem {
   private wrecks = new Map<Kart, Wreck>();
+  /** respawn drop-ins: kart -> seconds since the drop started */
+  private drops = new Map<Kart, { t: number; heavy: boolean; acc: number; landed: boolean }>();
+  private dropSpare: { t: number; heavy: boolean; acc: number; landed: boolean }[] = [];
+  private shimmerA = new THREE.Color(0x9fe8ff).multiplyScalar(3);
+  private shimmerB = new THREE.Color(0x3cc4f0).multiplyScalar(0.4);
   private spare: Wreck[] = [];
   private pieces: Piece[] = [];
   private geos: THREE.BufferGeometry[] = [];
@@ -208,6 +216,71 @@ export class WreckSystem {
     p.mesh.visible = true;
   }
 
+  /**
+   * Respawn drop-in: the kart falls the last couple of metres onto its spawn with a short shield shimmer
+   * (visual offset only; physics position is untouched). heavy = the local player (denser shimmer).
+   */
+  dropIn(k: Kart, heavy: boolean) {
+    this.release(k);
+    const d = this.drops.get(k) ?? this.dropSpare.pop() ?? { t: 0, heavy, acc: 0, landed: false };
+    d.t = 0;
+    d.heavy = heavy;
+    d.acc = 0;
+    d.landed = this.calm;
+    this.drops.set(k, d);
+  }
+
+  private stepDrops(dt: number) {
+    const e = this.emit;
+    for (const [k, d] of this.drops) {
+      if (!k.alive || this.wrecks.has(k)) {
+        this.drops.delete(k);
+        this.dropSpare.push(d);
+        continue;
+      }
+      d.t += dt;
+      const r = k.mesh.root;
+      if (!this.calm && d.t < DROP_T) {
+        const u = d.t / DROP_T;
+        r.position.y += (1 - u) * (1 - u) * DROP_H;
+      } else if (!d.landed) {
+        d.landed = true;
+        _v.set(k.pos.x, 0.05, k.pos.z);
+        this.fx.ring(_v, 0.4, 3.2, 0.35, 0x8fe2ff, 1.6);
+        this.fx.sparks(_v.setY(0.3), 10, 6, this.shimmerA);
+      }
+      // shield shimmer: a few cool sparks climbing the kart's silhouette
+      d.acc += dt;
+      const step = d.heavy ? 0.035 : 0.08;
+      while (d.acc >= step) {
+        d.acc -= step;
+        const a = Math.random() * Math.PI * 2;
+        const rr = 0.9 + Math.random() * 0.35;
+        e.x = r.position.x + Math.cos(a) * rr;
+        e.y = r.position.y + 0.15 + Math.random() * 0.9;
+        e.z = r.position.z + Math.sin(a) * rr;
+        e.vx = 0;
+        e.vy = rand(1.2, 2.4);
+        e.vz = 0;
+        e.life = rand(0.25, 0.45);
+        e.size0 = 0.16;
+        e.size1 = 0.03;
+        e.c0.copy(this.shimmerA);
+        e.c1.copy(this.shimmerB);
+        e.alpha = 0.9;
+        e.drag = 0.5;
+        e.grav = 0;
+        e.spin = 0;
+        e.fadeIn = 0;
+        this.fx.emitGlow(e);
+      }
+      if (d.t >= SHIMMER_T) {
+        this.drops.delete(k);
+        this.dropSpare.push(d);
+      }
+    }
+  }
+
   /** Hand the kart mesh back (alive again, or burn finished). */
   release(k: Kart) {
     const w = this.wrecks.get(k);
@@ -248,6 +321,7 @@ export class WreckSystem {
       this.burn(w, dt);
     }
     for (const p of this.pieces) if (p.on) this.stepPiece(p, dt);
+    if (this.drops.size) this.stepDrops(dt);
   }
 
   private step(w: Wreck, dt: number) {
@@ -409,6 +483,7 @@ export class WreckSystem {
   /** Drop every wreck and piece (new round / teardown). */
   clear() {
     for (const w of [...this.wrecks.values()]) this.finish(w);
+    this.drops.clear();
     for (const p of this.pieces) {
       p.on = false;
       p.mesh.visible = false;

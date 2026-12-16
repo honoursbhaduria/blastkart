@@ -42,6 +42,14 @@ const CSS = `
   text-shadow: 0 2px 6px rgba(0,0,0,.8); opacity: 0; transform: translateY(4px) skewX(-12deg);
   transition: opacity .12s linear, transform .18s cubic-bezier(.2,1.6,.4,1); }
 .bk-wh-rl-name.on { opacity: 1; transform: translateY(0) skewX(-12deg); }
+/* pickup reveal: the roulette sits bigger, with the weapon's one-line hint under its name */
+.bk-wh-roulette { bottom: 158px; }
+.bk-wh-roulette .bk-wh-rl-in { position: absolute; left: 0; top: 0; transform: scale(1.3); transform-origin: 0 0; }
+.bk-wh-rl-name { font-size: 19px; top: 2px; }
+.bk-wh-rl-hint { position: absolute; left: -150px; top: 26px; width: 300px; text-align: center;
+  font: 700 11px/1.2 var(--font-label, sans-serif); letter-spacing: .1em; text-transform: uppercase; color: #e6e2d8;
+  text-shadow: 0 1px 4px rgba(0,0,0,.9); opacity: 0; transition: opacity .15s linear .05s; }
+.bk-wh-rl-hint.on { opacity: .92; }
 
 /* ---- lock reticle ---- */
 .bk-wh-reticle { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; will-change: transform; }
@@ -198,17 +206,25 @@ export class ItemRoulette {
   constructor(root: HTMLElement) {
     this.layer = makeLayer(root);
     this.box = el('bk-wh-roulette', this.layer);
-    const frame = el('bk-wh-rl-frame', this.box);
+    const inner = el('bk-wh-rl-in', this.box);
+    const frame = el('bk-wh-rl-frame', inner);
+    this.frame = frame;
     this.reel = el('bk-wh-rl-reel', frame);
     for (let i = 0; i < 4; i++) {
       this.cells.push(el('bk-wh-rl-cell', this.reel));
       this.cellIds.push(null);
     }
-    el('bk-wh-rl-tick l', this.box);
-    el('bk-wh-rl-tick r', this.box);
-    this.bar = el('bk-wh-rl-bar', this.box);
+    el('bk-wh-rl-tick l', inner);
+    el('bk-wh-rl-tick r', inner);
+    this.bar = el('bk-wh-rl-bar', inner);
     this.name = el('bk-wh-rl-name', this.box);
+    this.hint = el('bk-wh-rl-hint', this.box);
   }
+
+  private hint: HTMLElement;
+  private frame: HTMLElement;
+  /** reduced motion: no reel spin, the weapon just pops in */
+  private still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   get rolling(): boolean {
     return this.state === 'rolling';
@@ -240,6 +256,11 @@ export class ItemRoulette {
     this.box.classList.add('on');
     this.name.classList.remove('on');
     this.name.textContent = '';
+    this.hint.classList.remove('on');
+    if (this.still) {
+      this.t = this.dur;
+      this.land();
+    }
     this.render();
   }
 
@@ -261,10 +282,11 @@ export class ItemRoulette {
     } else {
       this.hold += dt;
       this.punch = Math.max(0, this.punch - dt);
-      if (this.hold > 0.8) this.box.classList.remove('on');
-      if (this.hold > 1.05) {
+      if (this.hold > 1.4) this.box.classList.remove('on');
+      if (this.hold > 1.65) {
         this.state = 'idle';
         this.name.classList.remove('on');
+        this.hint.classList.remove('on');
         return;
       }
     }
@@ -283,6 +305,8 @@ export class ItemRoulette {
     this.name.textContent = def.name;
     this.name.style.color = def.color;
     this.name.classList.add('on');
+    this.hint.textContent = def.hint;
+    this.hint.classList.add('on');
   }
 
   private render(): void {
@@ -311,7 +335,7 @@ export class ItemRoulette {
     }
     const accent = this.state === 'landed' ? ITEMS[this.final].color : this.cellIds[1] ? ITEMS[this.cellIds[1] as ItemId].color : '#fff';
     this.box.style.color = accent;
-    const frame = this.box.firstElementChild as HTMLElement;
+    const frame = this.frame;
     frame.style.borderColor = this.state === 'landed' ? accent : 'rgba(255,255,255,.22)';
     frame.style.boxShadow =
       this.state === 'landed'

@@ -105,7 +105,7 @@ export interface ChallengeListOpts {
 function chestSvg(state: string) {
   const lid =
     state === 'taken'
-      ? '<g transform="translate(14 -26) rotate(-16 60 40)">'
+      ? '<g transform="translate(0 -20) rotate(-8 60 40)">'
       : state === 'ready'
         ? '<g transform="translate(0 -8) rotate(-5 20 40)">'
         : '<g>';

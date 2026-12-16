@@ -85,6 +85,8 @@ export interface RoomConfig {
   duration: number;
   /** versus: seats per side FILL WITH BOTS fills to (1..8, default 4) */
   size?: number;
+  /** crate pool: item ids random crates may roll (>= 2; absent = every item). Server drops unknown ids. */
+  items?: ItemId[];
 }
 
 /** Full versus-room state, re-sent on every lobby change. */
@@ -102,6 +104,8 @@ export interface RoomInfo {
   maxTeam: number;
   /** seats per side the room fills to with bots (a side that already has more raises it) */
   size: number;
+  /** crate pool chosen by the host (absent = every item) */
+  items?: ItemId[];
   players: Array<Required<Omit<PlayerInfo, 'bot'>> & { bot?: boolean }>;
 }
 
@@ -111,6 +115,11 @@ export interface MatchInfo {
   timeLeft: number;
   /** increments on every restart */
   round: number;
+  /** private free-for-all code rooms: the host's arena id and round length (s). Absent for quick play / versus. */
+  map?: string;
+  duration?: number;
+  /** private rooms: the host's crate pool (absent = every item) */
+  items?: ItemId[];
 }
 
 // ---------------- gameplay events (client -> server -> other clients) ----------------
@@ -165,7 +174,9 @@ export type CLobby =
   | { t: 'lobby'; a: 'addBot'; team?: 0 | 1 }
   | { t: 'lobby'; a: 'fillBots' }
   | { t: 'lobby'; a: 'removeBot'; id: number }
-  | { t: 'lobby'; a: 'start' };
+  | { t: 'lobby'; a: 'start' }
+  /** host: crate pool for the room (fewer than 2 valid ids = every item) */
+  | { t: 'lobby'; a: 'items'; items: ItemId[] };
 /** Quick chat phrase ids (server/chat.js keeps the same list). Fixed lines only: there is no free text. */
 export const QUICK_CHAT = ['ready', 'wait', 'go', 'need1', 'fill', 'team', 'gg', 'nice', 'brb', 'host', 'thumbs', 'laugh', 'fire', 'salute'] as const;
 export type QuickChatId = (typeof QUICK_CHAT)[number];

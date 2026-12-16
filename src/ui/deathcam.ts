@@ -2,52 +2,98 @@ import './deathcam.css';
 import { ICONS, ITEMS } from '../game/items';
 import { el, esc } from './dom';
 
-/** One attacker's (or victim's) share of the damage over a single life. */
+/** Kept for callers that still log per-attacker damage (hud.recordDamage). */
 export interface DamageRow {
   name: string;
   color: string;
   hits: number;
   dmg: number;
-  /** weapon ids in first-use order (ItemId | 'wall' | 'unknown') */
   items: string[];
 }
 
+export type DeathCause = 'kill' | 'self' | 'wall' | 'zone' | 'bomb' | 'arena';
+
 export interface DeathInfo {
-  killer: { name: string; color: string; hp: number } | null;
+  killer: { name: string; color: string; hp: number; number?: number } | null;
   /** killing weapon: ItemId, 'wall', or null if unknown */
   item: string | null;
-  taken: DamageRow[];
-  /** damage the player dealt to the killer this life */
-  dealt: { hits: number; dmg: number } | null;
-  /** respawn delay in seconds; 0 = no respawn (elimination modes) */
+  cause: DeathCause;
+  /** the player's numbers for the life that just ended */
+  life: { kos: number; dmg: number; secs: number };
+  /** respawn delay in seconds; 0 = out for the round (elimination modes) */
   seconds: number;
+  /** elimination modes: finishing place */
+  place?: { n: number; of: number };
+  /** mode-aware line under the countdown (team score, core state, placement) */
+  modeLine?: string;
+  /** the player's own team colour in team modes (css) */
+  teamColor?: string | null;
 }
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** Original angular feather: offset quill, notched asymmetric vane. viewBox 0 0 24 80. */
-const FEATHER_PATH = 'M12 0L15.2 7.5 17.4 19.5 15.6 23.6 18.2 30.4 16.3 43.2 17.8 49.6 14.3 63.5 12.7 80H11.5L10.9 66.2 6.8 56.4 8.6 50.1 5.9 40.2 7.6 34 5.8 24.4 8.7 15.6Z';
-const featherSvg = (cls = '') =>
-  `<svg class="${cls}" viewBox="0 0 24 80" aria-hidden="true"><path class="v" d="${FEATHER_PATH}"/><path class="q" d="M12 3.5 12.1 79"/></svg>`;
-
 const icon = (id: string | null) => (id && (ICONS as Record<string, string>)[id]) || ICONS.skull;
-const itemName = (id: string | null) => (id && (ITEMS as Record<string, { name: string }>)[id]?.name) || (id === 'wall' ? 'THE ARENA' : 'UNKNOWN');
-const itemColor = (id: string | null) => (id && (ITEMS as Record<string, { color: string }>)[id]?.color) || '#ece4d6';
+const itemName = (id: string | null) => (id && (ITEMS as Record<string, { name: string }>)[id]?.name) || (id === 'wall' ? 'Impact' : 'Unknown');
+const itemColor = (id: string | null) => (id && (ITEMS as Record<string, { color: string }>)[id]?.color) || '#f2efe8';
+
+const ordinal = (n: number) => {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+};
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+const CAUSE_TEXT: Record<Exclude<DeathCause, 'kill'>, [string, string]> = {
+  self: ['Own goal', 'Caught in your own blast'],
+  wall: ['Hard stop', 'Met the wall at full tilt'],
+  zone: ['The squeeze', 'Caught outside the zone'],
+  bomb: ['Kaboom', 'The bomb went off in your hands'],
+  arena: ['The arena', 'The arena took this one'],
+};
+
+const TIPS = [
+  'Drift through corners: each spark tier pays out a bigger boost.',
+  'Spawn shield is up for two seconds. Use it to grab the nearest crate.',
+  'A shield eats one hit. Pop it when you see the lock-on brackets.',
+  'Rockets track. Break line of sight behind cover to shake them.',
+  'Crates come back. Loop the arena to stay armed.',
+  'Your HP bar ghosts recent damage. Retreat before it hits red.',
+  'Fight near cover: walls soak splash damage.',
+  'Hold fire to aim-assist onto the kart under your brackets.',
+];
+let tipIx = Math.floor(Math.random() * TIPS.length);
+
+/** Respawn ring: 3 segments (one per second), drawn as SVG arcs. */
+const RING_R = 42;
+const RING_C = 2 * Math.PI * RING_R;
+const SEG_GAP = 7; // px of circumference between segments
 
 /**
- * "Blood Raven" death sequence: the world drains to crimson and ink, a slash cuts across,
- * feathers scatter, then a recap card names the killer and breaks down the damage.
- * Transform/opacity animation only, except a one-off CSS filter on the game canvas.
+ * The death sequence overlay (local-only visuals; the 3D wreck lives in src/game/wreck.ts):
+ *  1. impact: a hard dark flash, HUD clears
+ *  2. kill cam banner: "ELIMINATED BY <name>" with their kart number, weapon and live HP, plus a line of
+ *     your stats for the life that just ended (or "WIPED OUT" with the cause)
+ *  3. respawn panel: segmented radial countdown, mode-aware info, a tip; elimination modes show your
+ *     finishing place and a spectate-next prompt instead
+ * Solid dark plates, race italic type, transform/opacity animation only (plus one CSS filter on the canvas).
  */
 export class DeathCam {
   readonly el: HTMLElement;
-  private card: HTMLElement | null = null;
+  private ringArcs: SVGCircleElement[] = [];
   private countEl: HTMLElement | null = null;
   private khpBar: HTMLElement | null = null;
   private khpVal: HTMLElement | null = null;
+  private modeEl: HTMLElement | null = null;
+  private specEl: HTMLElement | null = null;
   private canvas: HTMLElement | null = null;
-  private hideTimer = 0;
+  private total = 3;
+  private lastN = -1;
+  private lastFrac = -1;
+  private lastHp = -1;
+  private lastMode = '';
+  private lastSpec = '';
   active = false;
+  /** kill cam was skipped (or finished): the banner collapses to a compact strip */
+  skipped = false;
 
   constructor(parent: HTMLElement) {
     this.el = el('div', 'bk-death');
@@ -57,105 +103,176 @@ export class DeathCam {
   show(info: DeathInfo) {
     this.clear();
     this.active = true;
+    this.skipped = false;
     const calm = reducedMotion();
     const k = info.killer;
-    const kname = k ? esc(k.name) : 'The arena';
-    const totalTaken = info.taken.reduce((s, r) => s + r.dmg, 0);
-    const hp = k ? Math.max(0, Math.round(k.hp)) : 0;
+    const out = info.seconds <= 0;
+    this.total = Math.max(0.1, info.seconds);
 
-    const rows = info.taken.length
-      ? info.taken
-          .slice(0, 4)
-          .map(
-            (r, i) => `<div class="dc-row" style="--i:${i}">
-              <i class="pip" style="background:${r.color}"></i>
-              <span class="n">${esc(r.name)}</span>
-              <span class="w">${r.items.slice(0, 3).map((it) => `<span style="color:${itemColor(it)}">${icon(it)}</span>`).join('')}</span>
-              <span class="h">${r.hits}&times;</span>
-              <b>${Math.round(r.dmg)}</b></div>`,
-          )
-          .join('')
-      : `<div class="dc-empty">One hit. Gone.</div>`;
-
-    const dealt = info.dealt && info.dealt.dmg > 0
-      ? `<div class="dc-dealt"><b>${Math.round(info.dealt.dmg)}</b><span>DMG</span></div><div class="dc-sub">${info.dealt.hits} ${info.dealt.hits === 1 ? 'hit' : 'hits'} landed</div>`
-      : `<div class="dc-dealt none"><b>0</b><span>DMG</span></div><div class="dc-sub">No hits</div>`;
-
-    // backdrop: crimson tint, slash, scar, feathers
-    const fx = calm ? '' : this.feathers(34);
-    this.el.innerHTML = `
-      <div class="dc-tint"></div>
-      ${calm ? '' : '<div class="dc-slash"></div><div class="dc-slash b"></div>'}
-      <div class="dc-scar"></div>
-      <div class="dc-feathers">${fx}</div>
-      <div class="dc-card">
-        ${featherSvg('dc-mark')}
-        <div class="dc-head" style="--i:0">
-          <div class="dc-kicker"><span>Eliminated</span><em>by</em></div>
-          <div class="dc-killer"><i class="pip" style="background:${k?.color ?? '#6c6b66'}"></i><b>${kname}</b></div>
-          ${k ? `<div class="dc-khp"><span class="lbl">HP left</span><div class="bar"><i style="transform:scaleX(${(hp / 100).toFixed(3)})"></i></div><b>${hp}</b></div>` : ''}
+    // --- kill cam banner
+    let banner: string;
+    if (info.cause === 'kill' && k) {
+      const hp = Math.max(0, Math.round(k.hp));
+      banner = `
+        <div class="dk-kicker"><span>Eliminated by</span></div>
+        <div class="dk-name" style="--kc:${k.color}">
+          ${k.number !== undefined ? `<span class="no">${String(k.number).padStart(2, '0')}</span>` : ''}
+          <b>${esc(k.name)}</b>
         </div>
-        <div class="dc-weapon" style="--i:1;--ic:${itemColor(info.item)}">
-          <div class="ic">${icon(info.item)}</div>
-          <div class="tx"><span class="lbl">Finishing blow</span><b>${itemName(info.item)}</b></div>
-        </div>
-        <div class="dc-cols">
-          <div class="dc-col" style="--i:2">
-            <div class="dc-lbl"><span>Damage taken</span><b>${Math.round(totalTaken)}</b></div>
-            ${rows}
-          </div>
-          <div class="dc-col dealt-col" style="--i:3">
-            <div class="dc-lbl"><span>Dealt to ${k ? kname : 'killer'}</span></div>
-            ${dealt}
-          </div>
-        </div>
-        <div class="dc-foot" style="--i:4">
-          ${k ? `<span class="spec"><i></i>Spectating <b>${kname}</b></span>` : '<span class="spec"><i></i>Wrecked</span>'}
-          ${info.seconds > 0 ? `<span class="cnt">Back in <b>${Math.ceil(info.seconds)}</b></span>` : '<span class="cnt">Out this round</span>'}
-          ${info.seconds > 0 ? `<div class="prog"><i style="animation-duration:${info.seconds}s"></i></div>` : ''}
-        </div>
+        <div class="dk-meta">
+          <span class="wp" style="--ic:${itemColor(info.item)}"><i>${icon(info.item)}</i><b>${esc(itemName(info.item))}</b></span>
+          <span class="khp"><span class="lbl">HP</span><span class="bar"><i style="transform:scaleX(${(hp / 100).toFixed(3)})"></i></span><b>${hp}</b></span>
+        </div>`;
+    } else {
+      const [t, sub] = CAUSE_TEXT[info.cause === 'kill' ? 'arena' : info.cause];
+      banner = `
+        <div class="dk-kicker"><span>Wiped out</span></div>
+        <div class="dk-name wiped"><b>${esc(t)}</b></div>
+        <div class="dk-meta"><span class="wp" style="--ic:${itemColor(info.item)}"><i>${icon(info.item === 'wall' ? 'wall' : info.item)}</i><b>${esc(sub)}</b></span></div>`;
+    }
+    const L = info.life;
+    const stats = `
+      <div class="dk-life">
+        <span class="lbl">This life</span>
+        <span><b>${L.kos}</b> KO</span>
+        <span><b>${Math.round(L.dmg)}</b> DMG</span>
+        <span><b>${mmss(L.secs)}</b> alive</span>
       </div>`;
-    this.card = this.el.querySelector('.dc-card');
-    this.countEl = this.el.querySelector('.dc-foot .cnt b');
-    this.khpBar = this.el.querySelector('.dc-khp .bar i');
-    this.khpVal = this.el.querySelector('.dc-khp > b');
+
+    // --- respawn / eliminated panel
+    let panel: string;
+    if (out) {
+      const pl = info.place;
+      panel = `
+        <div class="dk-panel out">
+          <div class="dk-out">
+            <span class="lbl">Eliminated</span>
+            <b>${pl ? `${ordinal(pl.n)}<em> of ${pl.of}</em>` : 'Out'}</b>
+          </div>
+          <div class="dk-side">
+            <div class="dk-spec"><span class="lbl">Spectating</span><b class="sp">&nbsp;</b></div>
+            <div class="dk-hint"><kbd>Space</kbd><span>Next player</span></div>
+          </div>
+        </div>`;
+    } else {
+      const segLen = RING_C / 3;
+      const arcs = [0, 1, 2]
+        .map(
+          (i) =>
+            `<circle class="trk" cx="50" cy="50" r="${RING_R}" stroke-dasharray="${(segLen - SEG_GAP).toFixed(2)} ${(RING_C - segLen + SEG_GAP).toFixed(2)}" stroke-dashoffset="${(-i * segLen).toFixed(2)}"/>` +
+            `<circle class="arc" cx="50" cy="50" r="${RING_R}" stroke-dasharray="${(segLen - SEG_GAP).toFixed(2)} ${(RING_C - segLen + SEG_GAP).toFixed(2)}" stroke-dashoffset="${(-i * segLen).toFixed(2)}"/>`,
+        )
+        .join('');
+      const tip = TIPS[tipIx++ % TIPS.length];
+      panel = `
+        <div class="dk-panel">
+          <div class="dk-ring">
+            <svg viewBox="0 0 100 100" aria-hidden="true">${arcs}</svg>
+            <b class="n">${Math.ceil(info.seconds)}</b>
+          </div>
+          <div class="dk-side">
+            <div class="dk-rs"><b>Respawn</b><span class="dots"><i></i><i></i><i></i></span></div>
+            <div class="dk-mode">${esc(info.modeLine ?? '')}</div>
+            <div class="dk-tip"><span class="lbl">Tip</span>${esc(tip)}</div>
+          </div>
+        </div>`;
+    }
+
+    this.el.innerHTML = `
+      <div class="dk-flash"></div>
+      <div class="dk-banner${info.cause === 'kill' && k ? '' : ' env'}">${banner}${stats}</div>
+      ${panel}
+      <div class="dk-skip"><kbd>Space</kbd><span>Skip</span></div>`;
+    this.el.classList.toggle('calm', calm);
+    this.el.classList.toggle('is-out', out);
+    if (info.teamColor) this.el.style.setProperty('--team', info.teamColor);
+    else this.el.style.removeProperty('--team');
+    this.ringArcs = [...this.el.querySelectorAll<SVGCircleElement>('.dk-ring .arc')];
+    this.countEl = this.el.querySelector('.dk-ring .n');
+    this.khpBar = this.el.querySelector('.khp .bar i');
+    this.khpVal = this.el.querySelector('.khp > b');
+    this.modeEl = this.el.querySelector('.dk-mode');
+    this.specEl = this.el.querySelector('.dk-spec .sp');
+    this.lastN = this.lastFrac = this.lastHp = -1;
+    this.lastMode = info.modeLine ?? '';
+    this.lastSpec = '';
     void this.el.offsetWidth;
     this.el.classList.add('on');
 
-    // drain the world: one CSS filter on the game canvas, removed on hide
+    // world behind the overlay: drained, darker (one CSS filter on the game canvas, removed on hide)
     this.canvas = document.querySelector('#game canvas') ?? document.querySelector('canvas');
     if (this.canvas) {
-      this.canvas.style.transition = 'filter 700ms cubic-bezier(.2,.8,.2,1)';
-      this.canvas.style.filter = 'saturate(0.12) contrast(1.12) brightness(0.72)';
+      this.canvas.style.transition = 'filter 600ms cubic-bezier(.2,.8,.2,1)';
+      this.canvas.style.filter = 'saturate(0.3) brightness(0.86) contrast(1.06)';
     }
-    if (info.seconds <= 0) this.hideTimer = window.setTimeout(() => this.el.classList.add('collapsed'), 6000);
   }
 
-  /** Respawn countdown number (whole seconds). */
-  setCount(n: number) {
-    const s = String(n);
-    if (this.countEl && this.countEl.textContent !== s) this.countEl.textContent = s;
+  /**
+   * Per frame while active: seconds until respawn (game time), the killer's live HP (null = unknown),
+   * and an optional fresh mode line.
+   */
+  update(left: number, killerHp: number | null, modeLine?: string) {
+    if (!this.active) return;
+    if (this.countEl && Number.isFinite(left)) {
+      const n = Math.max(1, Math.ceil(left));
+      if (n !== this.lastN) {
+        this.lastN = n;
+        this.countEl.textContent = String(n);
+        this.countEl.classList.remove('tick');
+        void this.countEl.offsetWidth;
+        this.countEl.classList.add('tick');
+      }
+      // ring: the remaining time, segment by segment (each arc drains over its second)
+      const frac = Math.max(0, Math.min(1, left / this.total));
+      if (Math.abs(frac - this.lastFrac) > 0.004) {
+        this.lastFrac = frac;
+        const segs = this.ringArcs.length;
+        for (let i = 0; i < segs; i++) {
+          const f = Math.max(0, Math.min(1, frac * segs - i));
+          this.ringArcs[i].style.opacity = f > 0 ? '1' : '0';
+          this.ringArcs[i].style.strokeDasharray = `${(((RING_C / segs) - SEG_GAP) * f).toFixed(2)} ${RING_C.toFixed(2)}`;
+        }
+      }
+    }
+    if (killerHp !== null && this.khpBar && this.khpVal) {
+      const hp = Math.max(0, Math.round(killerHp));
+      if (hp !== this.lastHp) {
+        this.lastHp = hp;
+        this.khpVal.textContent = String(hp);
+        this.khpBar.style.transform = `scaleX(${(hp / 100).toFixed(3)})`;
+        this.khpBar.parentElement!.parentElement!.classList.toggle('low', hp < 30);
+      }
+    }
+    if (modeLine !== undefined && modeLine !== this.lastMode && this.modeEl) {
+      this.lastMode = modeLine;
+      this.modeEl.textContent = modeLine;
+    }
   }
 
-  /** Killer HP stays live while the card is up. */
-  setKillerHp(hp: number) {
-    if (!this.khpBar || !this.khpVal) return;
-    const v = String(Math.max(0, Math.round(hp)));
-    if (this.khpVal.textContent === v) return;
-    this.khpVal.textContent = v;
-    this.khpBar.style.transform = `scaleX(${(Math.max(0, hp) / 100).toFixed(3)})`;
+  /** Elimination modes: who the camera is following. */
+  setSpectating(name: string | null) {
+    const s = name ?? 'Nobody left';
+    if (!this.specEl || s === this.lastSpec) return;
+    this.lastSpec = s;
+    this.specEl.textContent = s;
+  }
+
+  /** Kill cam over (skipped, or its time is up): the banner tucks away, the respawn panel stays. */
+  skip() {
+    if (!this.active || this.skipped) return;
+    this.skipped = true;
+    this.el.classList.add('skipped');
   }
 
   hide() {
     if (!this.active) return;
     this.active = false;
-    this.el.classList.remove('on', 'collapsed');
+    this.el.classList.remove('on');
     this.el.classList.add('off');
     if (this.canvas) this.canvas.style.filter = '';
-    window.clearTimeout(this.hideTimer);
     window.setTimeout(() => {
       if (!this.active) this.clear();
-    }, 360);
+    }, 320);
   }
 
   destroy() {
@@ -164,35 +281,48 @@ export class DeathCam {
   }
 
   private clear() {
-    window.clearTimeout(this.hideTimer);
     this.el.className = 'bk-death';
     this.el.innerHTML = '';
-    this.card = this.countEl = this.khpBar = this.khpVal = null;
+    this.ringArcs = [];
+    this.countEl = this.khpBar = this.khpVal = this.modeEl = this.specEl = null;
+  }
+}
+
+/**
+ * KO medal: a stamped plate under the crosshair when the player knocks someone out.
+ * Streak names are our own; "Payback" when the victim was the last kart to take you out.
+ */
+const STREAK = ['', 'KO', 'Double KO', 'Triple KO', 'Wrecking Crew', 'Scrapyard', 'Arena Boss'];
+export function streakName(n: number) {
+  return STREAK[Math.min(STREAK.length - 1, Math.max(1, n))];
+}
+
+export class KoMedal {
+  readonly el: HTMLElement;
+  private timer = 0;
+
+  constructor(parent: HTMLElement) {
+    this.el = el('div', 'bk-ko');
+    parent.appendChild(this.el);
   }
 
-  /** A burst of feathers from just above centre that drifts and settles like slow motion. */
-  private feathers(n: number) {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const out: string[] = [];
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r0 = 20 + Math.random() * 80;
-      const r1 = (0.25 + Math.random() * 0.55) * Math.max(w, h) * 0.6;
-      const x0 = w / 2 + Math.cos(a) * r0;
-      const y0 = h * 0.42 + Math.sin(a) * r0 * 0.6;
-      const dx = Math.cos(a) * r1;
-      const dy = Math.sin(a) * r1 * 0.55 + 60 + Math.random() * 140; // gravity
-      const s = 0.45 + Math.random() * 0.95;
-      const crimson = i % 5 === 0 ? ' cr' : '';
-      out.push(
-        `<i class="f${crimson}" style="--x:${x0.toFixed(0)}px;--y:${y0.toFixed(0)}px;--dx:${dx.toFixed(0)}px;--dy:${dy.toFixed(0)}px;` +
-          `--r0:${(Math.random() * 360).toFixed(0)}deg;--r1:${(Math.random() * 540 - 270).toFixed(0)}deg;--s:${s.toFixed(2)};` +
-          `--d:${(Math.random() * 260).toFixed(0)}ms;--t:${(2200 + Math.random() * 1800).toFixed(0)}ms;--o:${(0.55 + Math.random() * 0.45).toFixed(2)}">` +
-          featherSvg() +
-          `</i>`,
-      );
-    }
-    return out.join('');
+  show(streak: number, victim: string, victimColor: string, opts: { payback?: boolean; item?: string | null } = {}) {
+    const title = streakName(streak);
+    const tag = opts.payback ? '<span class="tag">Payback</span>' : streak >= 2 ? `<span class="tag">x${streak}</span>` : '';
+    this.el.innerHTML = `
+      <div class="plate${streak >= 2 ? ' big' : ''}">
+        <div class="t"><b>${esc(title)}${streak === 1 ? '!' : ''}</b>${tag}</div>
+        <div class="v" style="--vc:${victimColor}"><i>${icon(opts.item ?? null)}</i><span>${esc(victim)}</span></div>
+      </div>`;
+    this.el.classList.remove('on');
+    void this.el.offsetWidth;
+    this.el.classList.add('on');
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.el.classList.remove('on'), streak >= 2 ? 2100 : 1600);
+  }
+
+  destroy() {
+    window.clearTimeout(this.timer);
+    this.el.remove();
   }
 }

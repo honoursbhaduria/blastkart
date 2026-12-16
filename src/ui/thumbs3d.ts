@@ -5,7 +5,7 @@
  *
  * Catalogue items are pre-rendered at build time (npm run thumbs:build -> public/thumbs/, see THUMBS.md): requestThumb
  * answers those with the static file's URL straight away and only renders live what the manifest lacks (the pilot
- * portrait, the lobby helmet, items added since the last bake). Live renders: one per idle slot, newest request first.
+ * portrait, the lobby helmet, items added since the last bake). Live renders: one per idle slot, paused in hidden tabs.
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -347,7 +347,7 @@ function restore(key: string): string | null {
 }
 
 /** Render cost stats (ms) for perf checks: window.__bkThumbStats in dev. */
-const stats = { renders: 0, totalMs: 0, maxMs: 0, sessionHits: 0, staticHits: 0 };
+const stats = { renders: 0, totalMs: 0, maxMs: 0, sessionHits: 0, staticHits: 0, failed: '' };
 if (import.meta.env?.DEV) (window as unknown as { __bkThumbStats: typeof stats }).__bkThumbStats = stats;
 
 // one render per idle slot, so opening a rack never stalls input or the menu's own frame
@@ -359,11 +359,10 @@ function pump() {
     document.addEventListener('visibilitychange', schedule, { once: true });
     return;
   }
-  // newest request first: the page / tab the player is looking at now renders before ones they paged past
-  let last: [string, { look: KartLook; frame: ThumbFrame }] | undefined;
-  for (const e of pending) last = e;
-  if (last) {
-    const [key, job] = last;
+  // request order = DOM order (top of the grid first); pagers drop what scrolled away via cancelPendingThumbs()
+  const next = pending.entries().next();
+  if (!next.done) {
+    const [key, job] = next.value;
     pending.delete(key);
     // imported GLB models load lazily: render once they're in (a thumb taken earlier would cache the fallback body)
     const wait = importedPending(job.look);
@@ -380,6 +379,7 @@ function pump() {
       renderOne(key, job.look, job.frame);
     } catch (e) {
       console.warn('thumb render failed', e);
+      stats.failed = String(e).slice(0, 200);
       failed = true;
       pending.clear();
       return;

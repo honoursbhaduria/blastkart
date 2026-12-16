@@ -337,3 +337,11 @@
 .bk-speed .dr .bar::before { content: ''; position: absolute; inset: 0; z-index: 1; background: repeating-linear-gradient(90deg, transparent 0 calc(12.5% - 1.5px), rgba(8, 10, 14, 0.9) calc(12.5% - 1.5px) 12.5%); }
 /* HUD plates: give every plate the same solid border language */
 .bk-hud .bk-mini { box-shadow: inset 0 0 0 1.5px var(--bd), inset 0 1.5px 0 0 var(--bd-top), 0 2px 0 rgba(0, 0, 0, 0.3); }
+
+/* roulette landed: one flash in the weapon colour, the item is live */
+.bk-item.ready .ic { animation: bk-item-ready 420ms ease-out; }
+@keyframes bk-item-ready {
+  0% { background: var(--ic, #fff); box-shadow: inset 0 0 0 2px #fff; }
+  100% { background: color-mix(in srgb, var(--ic, #2a3442) 22%, #0d1118); }
+}
+@media (prefers-reduced-motion: reduce) { .bk-item.ready .ic { animation-duration: 1ms; } }

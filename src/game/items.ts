@@ -29,15 +29,36 @@ export const ITEMS: Record<ItemId, ItemDef> = {
 
 export const ITEM_LIST = Object.values(ITEMS);
 
-export function randomItem(): ItemId {
-  const total = ITEM_LIST.reduce((a, b) => a + b.weight, 0);
+/**
+ * Weighted crate roll. `pool` (host's room setup / solo option) limits it to those ids; the remaining weights
+ * renormalise. An empty / invalid pool falls back to every item.
+ */
+export function randomItem(pool?: readonly ItemId[] | null): ItemId {
+  const list = pool && pool.length ? ITEM_LIST.filter((it) => pool.includes(it.id)) : ITEM_LIST;
+  const use = list.length ? list : ITEM_LIST;
+  const total = use.reduce((a, b) => a + b.weight, 0);
   let r = Math.random() * total;
-  for (const it of ITEM_LIST) {
+  for (const it of use) {
     r -= it.weight;
     if (r <= 0) return it.id;
   }
-  return 'rocket';
+  return use[use.length - 1].id;
 }
+
+/** Validates a crate pool: known ids, no repeats; fewer than 2 (or all of them) = null (every item). */
+export function sanitizeItemPool(v: unknown): ItemId[] | null {
+  if (!Array.isArray(v)) return null;
+  const out = [...new Set(v.filter((x): x is ItemId => typeof x === 'string' && x in ITEMS))];
+  return out.length >= 2 && out.length < ITEM_LIST.length ? out : null;
+}
+
+/** Crate-pool presets for room setup (ids in ITEMS order). */
+export const ITEM_PRESETS: { id: string; name: string; items: ItemId[] }[] = [
+  { id: 'all', name: 'All', items: ITEM_LIST.map((i) => i.id) },
+  { id: 'notraps', name: 'No traps', items: ITEM_LIST.map((i) => i.id).filter((i) => i !== 'mine' && i !== 'slick') },
+  { id: 'boom', name: 'Explosives', items: ['rocket', 'mine', 'mortar', 'drone', 'pulse'] },
+  { id: 'classic', name: 'Classic', items: ['rocket', 'blaster', 'mine', 'pulse', 'shield', 'nitro'] },
+];
 
 /**
  * Item icon set — "machined two-tone". Each icon depicts the actual in-game 3D object.

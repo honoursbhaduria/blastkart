@@ -1,3 +1,4 @@
+import type { ItemId } from '../game/items';
 import * as THREE from 'three';
 import type { Kart, KartLook } from '../game/kart';
 import {
@@ -276,6 +277,10 @@ export class NetClient {
   /** versus lobby (host): start the lights */
   startRoom() {
     this.raw({ t: 'lobby', a: 'start' });
+  }
+  /** versus lobby (host): crate pool for the room (null / fewer than 2 ids = every item); the room update echoes it */
+  setRoomItems(items: ItemId[] | null) {
+    this.raw({ t: 'lobby', a: 'items', items: items ?? [] });
   }
   /** seconds left in the current server phase, counted down locally since the last update */
   phaseTimeLeft(now = performance.now()) {

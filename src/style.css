@@ -20,12 +20,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
   100% { opacity: 0; transform: translate(-50%, -50%) scale(.8); }
 }
 
-.bk-global-toast {
-  position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 2700; /* above the room lobby (2500) + match intro (2600): "Reconnecting…", "You are host" were hidden under it */ pointer-events: none;
-  font: 700 14px var(--font-label); letter-spacing: .12em; text-transform: uppercase; color: var(--text);
-  padding: 10px 18px; border-radius: var(--r-chip, 8px); background: var(--plate, #141a24);
-  box-shadow: inset 0 1px 0 var(--line-hi, rgba(255,255,255,.1)), var(--shadow, 0 8px 24px rgba(0,0,0,.35));
-}
+/* .bk-global-toast moved: connection / room notices now use the unified toasts in src/ui/notify.ts */
 
 /* user: no orange/white kerb stripes anywhere (kill-switch over every screen's kerb accents) */
 .bk-kerb, #bk-boot .bt-kerb, .mi-kerb, .tlb-kerb { display: none !important; }
@@ -261,17 +256,20 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
 html, body { height: var(--app-h, 100%); overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html { touch-action: manipulation; } /* no double-tap zoom; panels still pan-scroll */
 #game, #game canvas { touch-action: none; }
+/* notched phones in landscape (viewport-fit=cover): the 3D view bleeds edge to edge, the UI stays inside the safe area */
+#ui > .bk-layer:not(.bk-hud) { left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); }
 html.bk-touchdev body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 html.bk-touchdev input, html.bk-touchdev textarea { -webkit-user-select: text; user-select: text; }
 
-/* global UI zoom: every UI layer (the #ui root and the layers modules append to <body>) — never the 3D canvas,
-   the boot shutter or the rotate guard. Layers positioned from client coordinates stay unzoomed. */
-html.bk-scaled #ui,
-html.bk-scaled body > :not(#game):not(#bk-boot):not(#bk-rotate):not(script):not(style):not(.bk-tooltip):not(.rf-fixed):not(.bk-fps):not([style^="position:fixed"]) {
+/* global UI zoom: every menu layer (children of #ui and the layers modules append to <body>) — never the 3D canvas,
+   the boot shutter, the rotate guard, or the in-match HUD (it projects 3D points to real screen px and holds
+   the touch pad, so it shrinks through its own em size below instead). Client-positioned layers stay unzoomed. */
+html.bk-scaled #ui > :not(.bk-hud):not(.bk-wh-layer),
+html.bk-scaled body > :not(#ui):not(#game):not(#bk-boot):not(#bk-rotate):not(script):not(style):not(.bk-tooltip):not(.rf-fixed):not(.bk-fps):not([style^="position:fixed"]) {
   zoom: var(--ui-scale);
 }
-/* world-anchored overlays inside the HUD project 3D points to real screen px: cancel the zoom for them */
-html.bk-scaled .bk-hud .bk-tags, html.bk-scaled .bk-wh-layer, html.bk-scaled .bk-death { zoom: var(--ui-unscale); }
+/* HUD: em-sized off the real visible height; below 720 it keeps shrinking instead of stopping at 10.5px */
+html.bk-scaled .bk-hud { font-size: max(5.5px, calc(var(--app-h, 100vh) * 0.0148)); }
 
 /* Landing bottom strip: the cards are pinned to the strip height. Root cause of the cut-off bar (Safari,
    MacBook Air 1440x814 and any window ~800-900px tall): the strip was an auto-height grid row with

@@ -1,5 +1,7 @@
+import { openRoomWeapons } from './ui/itemPool';
+import { ITEM_LIST } from './game/items';
 import './ui/viewport'; // first: sets --app-h / --ui-scale before any layer lays out
-import { ITEMS, type ItemId } from './game/items';
+import { ITEMS, sanitizeItemPool, type ItemId } from './game/items';
 import { openTeamLobby } from './ui/lobby';
 import { bootDone, bootProgress, bootTrack } from './ui/boot';
 import { showMatchIntro } from './ui/intro';
@@ -13,11 +15,12 @@ import { MAPS, getMap } from './game/maps';
 import { BODIES } from './game/cosmetics';
 import { GameAudio, SFX_NAMES } from './audio/audio';
 import { showMainMenu, type MainMenuHandle, type PlayMode } from './ui/menu';
-import { showResults } from './ui/results';
+import { showResults, type ResultsReward } from './ui/results';
 import { showPause } from './ui/pause';
 import { rank } from './ui/hud';
 import { addCoins, addXp, CHALLENGE_POOL, equippedVictory, getProfile, recordMatch, WEEKLY_POOL } from './ui/profile';
 import { toastChallenges } from './ui/challengeToast';
+import { notify, callout, NOTIFY_ICONS, type NotifyKind, type NotifyOpts } from './ui/notify';
 import { loadSettings, lookFromSettings, saveSettings, type Settings } from './settings';
 import { NetClient, RemoteKartSync, type RoomConfig, type VersusModeId } from './net/client';
 import type { Controls } from './input';
@@ -26,6 +29,10 @@ import { showMatchmaking, type MatchmakingHandle } from './ui/matchmaking';
 import { attachLobbyInvite, toastInvitesSent } from './ui/friends';
 import { applyGfx, countFrame, gfx, initGfx, onGfx, probeAutoFps } from './gfx';
 import { FX } from './game/fx';
+import { prewarmMatch } from './game/prewarm';
+import { MatchStats } from './game/matchStats';
+import { findCatalogItem, getChallenges, LEVEL_ITEMS, levelCoins, xpForLevel } from './ui/profile';
+import { requestThumb, thumbKey } from './ui/thumbs3d';
 
 let settings = sanitizeSettings(loadSettings());
 initGfx(settings);
@@ -52,6 +59,8 @@ const unlock = () => {
 };
 window.addEventListener('pointerdown', unlock);
 window.addEventListener('keydown', unlock);
+// iOS Safari only resumes an AudioContext from touchend/click (not pointerdown): keep nudging it, it is idempotent
+window.addEventListener('touchend', () => audio.unlock(), { passive: true });
 // menu UI one-shots (shop unlock reveal etc.) dispatch 'bka:sfx' with an SfxName
 window.addEventListener('bka:sfx', (e) => {
   const name = (e as CustomEvent).detail;
@@ -70,6 +79,11 @@ let lastCreate: RoomConfig | undefined;
 let startSeq = 0;
 /** matches already rewarded (finish() must never pay out twice) */
 const finished = new WeakSet<Match>();
+/** the match being pre-warmed behind the loading screen: the frame loop neither updates nor draws it */
+let warming: Match | null = null;
+/** results-screen stats (damage, crates, captures, time alive) for the running match */
+let stats: MatchStats | null = null;
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
 function pickMap(s: Settings) {
   return s.map === 'random' || !MAPS.some((m) => m.id === s.map) ? MAPS[Math.floor(Math.random() * MAPS.length)] : getMap(s.map);
@@ -91,6 +105,7 @@ function openMenu() {
         mode: VERSUS_MODES.some((vm) => vm.id === s.mode) ? (s.mode as VersusModeId) : 'ffa',
         map: s.map,
         duration: s.duration,
+        ...(sanitizeItemPool(s.itemPool) ? { items: sanitizeItemPool(s.itemPool)! } : {}),
       }),
     onJoinRoom: (code, s) => start('online', s, code.trim().toUpperCase(), undefined, { join: true }),
   });
@@ -104,8 +119,12 @@ function teardown(keepNet = false) {
   menu?.destroy();
   menu = null;
   if (keepNet) match?.o.online?.sync.dispose();
+  stats?.dispose();
+  stats = null;
+  warming = null;
   match?.dispose();
   match = null;
+  look.renderer.renderLists.dispose(); // drop render lists that still point at the old scene
   if (!keepNet) {
     net?.disconnect();
     net = null;
@@ -193,7 +212,7 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
       net = n;
       online = { net: n, sync, versus: !!n.room };
       if (res.roomCode && explicit) lastRoom = res.roomCode; // "Race again" returns to the same room
-      if (res.roomCode && !n.room && explicit) toastGlobal(`ROOM ${res.roomCode}`);
+      if (res.roomCode && !n.room && explicit) toastGlobal('Room open', 'success', { sub: `ROOM ${res.roomCode}`, copy: res.roomCode, body: 'Share the code so friends can join' });
     } catch (e) {
       mm?.close();
       n.disconnect();
@@ -208,13 +227,13 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
         // shows the returned line inline; elsewhere (rematch from results) toast it and go to the menu.
         const line = roomError((e as Error).message, !!opts.rematch);
         if (!fromMenu || !menu) {
-          toastGlobal(line);
+          toastGlobal(line, 'error');
           openMenu();
         }
         return line;
       }
       if (fromMenu) teardown();
-      toastGlobal('Server offline. Starting a solo match instead.');
+      toastGlobal('Server offline', 'warn', { body: 'Starting a solo match instead', icon: NOTIFY_ICONS.signal });
       mode = 'solo';
     }
   }
@@ -228,9 +247,10 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
     }
   }
   const vsRoom = online?.versus ? online.net.room : null;
-  const mapDef = vsRoom ? getMap(vsRoom.map) : online ? getMap('proving') : pickMap(s);
+  // private FFA code room: the host's arena + round length come with the match info (quick play: proving)
+  const ffaRoom = online && !vsRoom && online.net.match?.map ? online.net.match : null;
+  const mapDef = vsRoom ? getMap(vsRoom.map) : online ? getMap(ffaRoom?.map ?? 'proving') : pickMap(s);
   const intro = showMatchIntro({ mode: vsRoom ? vsRoom.mode : online ? 'ffa' : s.mode, map: mapDef.id });
-  intro.setProgress(0.2);
   let roster: { team: 0 | 1; name: string; color: string; number?: number }[] | undefined;
   if (mode === 'solo' && VERSUS_MODES.some((vm) => vm.id === s.mode)) {
     const ss = s;
@@ -268,19 +288,37 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
     }
     roster = lineup;
   }
+  // ---- loading screen stages (each one real; the page paints between them)
+  const stale = () => seq !== startSeq;
   // canvas-drawn signage/liveries need the brand fonts ready before textures are painted
+  intro.stage('fonts', 0.2);
   await Promise.all([
     document.fonts.load('italic 900 100px "Saira Extra Condensed"'),
     document.fonts.load('700 40px "Barlow Condensed"'),
   ]).catch(() => undefined);
-  if (seq !== startSeq) return null; // superseded (double click / Race again spam / quit while loading)
+  if (stale()) return null; // superseded (double click / Race again spam / quit while loading)
+  intro.stage('arena', 0.05, mapDef.name);
+  await nextFrame();
+  await nextFrame();
+  if (stale()) return null;
 
-  intro.setProgress(0.6);
+  performance.mark('bk-load-arena');
+  const arena = mapDef.build(look.renderer);
+  intro.stage('arena', 1);
+  await nextFrame();
+  if (stale()) {
+    disposeObject(arena.group);
+    return null;
+  }
+
   let ms: Settings = s;
   if (s.mode === 'hotbomb') ms = { ...ms, duration: Math.max(ms.duration, 420) };
   if (VERSUS_MODES.some((vm) => vm.id === s.mode) && !online) ms = { ...ms, bots: botsForTeamSize(s.teamSize) };
   if (vsRoom) ms = { ...ms, mode: vsRoom.mode, duration: vsRoom.duration, map: vsRoom.map };
-  match = new Match({
+  else if (ffaRoom) ms = { ...ms, mode: 'ffa', map: mapDef.id, ...(ffaRoom.duration ? { duration: ffaRoom.duration } : {}) };
+  intro.stage('grid', 0.1);
+  performance.mark('bk-load-grid');
+  const m = new Match({
     look,
     audio,
     settings: ms,
@@ -288,13 +326,71 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
     ui,
     online,
     roster: online ? undefined : roster,
-    onEnd: (m) => finish(m),
+    arena,
+    onEnd: (mm) => finish(mm),
   });
+  match = m;
+  warming = m;
+  stats = new MatchStats(m);
+  intro.setGrid(
+    m.karts.map((k) => ({
+      name: k.name,
+      number: k.look.number,
+      helmet: k.look.helmet,
+      paint: k.look.paint,
+      team: teamOf(k) >= 0 ? teamOf(k) : ((k as typeof k & { rosterTeam?: number }).rosterTeam ?? -1),
+      me: k === m.player,
+      bot: k.isBot,
+    })),
+  );
+  intro.stage('grid', 1, `${m.karts.length} karts`);
+  await nextFrame();
+  if (stale() || match !== m) return null;
+
+  // models, sky, textures, shaders: pre-warmed so the flyover and the first fights never stall
+  performance.mark('bk-load-warm');
+  try {
+    await prewarmMatch(m, look, (id, f, d) => intro.stage(id, f, d), () => stale() || match !== m, equippedVictory());
+  } catch (e) {
+    console.warn('[load] prewarm failed', e);
+  }
+  if (stale() || match !== m) return null;
+
+  // audio: the context must be running before the countdown beeps (a suspended one would queue them)
+  intro.stage('audio', 0.3);
+  const ctx = audio.ctx as AudioContext | null;
+  if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+    await Promise.race([ctx.resume().catch(() => undefined), new Promise((r) => setTimeout(r, 400))]);
+  }
+  intro.stage('audio', 1);
+  performance.mark('bk-load-done');
+  try {
+    performance.measure('bk-load', 'bk-load-arena', 'bk-load-done');
+  } catch {
+    /* marks cleared */
+  }
+  if (stale() || match !== m) return null;
+  warming = null;
   probeAutoFps(4000);
-  intro.setProgress(1);
-  // reveal once the first frame of the match has been drawn
-  requestAnimationFrame(() => requestAnimationFrame(() => void intro.done()));
+  // reveal once the first frame of the match has been drawn: the picture dissolves into the live flyover
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (match !== m) return;
+      audio.play('load_whoosh');
+      void intro.done();
+    }),
+  );
   return null;
+}
+
+/** Frees an object tree that never made it into a match (a load superseded mid-way). */
+function disposeObject(o: { traverse(cb: (x: unknown) => void): void }) {
+  o.traverse((x) => {
+    const mm = x as { geometry?: { dispose(): void }; material?: { dispose(): void } | { dispose(): void }[] };
+    mm.geometry?.dispose();
+    if (Array.isArray(mm.material)) mm.material.forEach((t) => t.dispose());
+    else mm.material?.dispose();
+  });
 }
 
 /** "BLAZE wins 25–18" / "Draw 12–12" / "ION wins (forfeit)" for a finished versus room match */
@@ -322,6 +418,16 @@ function finish(m: Match) {
   }
   const xp = Math.round((40 + p.kills * 25 + Math.max(0, 4 - pos) * 15) * (Number.isFinite(boost) && boost > 0 ? boost : 1));
   const coins = 10 + p.kills * 5 + (pos === 0 ? 50 : pos > 0 && pos < 3 ? 20 : 0);
+  // snapshot level / xp / challenges so the results can animate exactly what this match paid
+  let before = { level: 1, xp: 0 };
+  let chBefore = new Map<string, number>();
+  try {
+    const pr = getProfile();
+    before = { level: pr.level, xp: pr.xp };
+    chBefore = new Map(getChallenges().map((c) => [c.id, c.progress]));
+  } catch {
+    /* corrupt profile */
+  }
   // a broken profile must never cost the player their results screen (soft-lock on 'ended')
   try {
     addXp(xp);
@@ -343,6 +449,28 @@ function finish(m: Match) {
   }
   const team = teamOf(p);
   const teamMode = Array.isArray((m.runner.mode as { teamScore?: unknown }).teamScore) && team >= 0;
+  const reward = rewardSince(before, chBefore);
+  const tmode = m.runner.mode as { teamScore?: number[]; netWinner?: number };
+  const winnerSide = teamMode && tmode.teamScore ? (tmode.netWinner ?? (tmode.teamScore[0] > tmode.teamScore[1] ? 0 : tmode.teamScore[1] > tmode.teamScore[0] ? 1 : -1)) : null;
+  const vsRes = vsNet?.result;
+  const teamInfo =
+    teamMode && winnerSide !== null
+      ? {
+          winner: vsRes ? (vsRes.winner === 0 || vsRes.winner === 1 ? vsRes.winner : -1) : winnerSide,
+          scores: (vsRes ? [vsRes.teams[0], vsRes.teams[1]] : [tmode.teamScore![0], tmode.teamScore![1]]) as [number, number],
+          mine: team,
+          forfeit: vsRes?.reason === 'forfeit',
+        }
+      : null;
+  // podium renders: queue the top three karts now so they are ready by the time the results open
+  for (const k of ranked.slice(0, 3)) {
+    try {
+      requestThumb(thumbKey('results:podium', k.look, 'kart'), k.look, 'kart');
+    } catch {
+      /* the podium falls back to helmet plates */
+    }
+  }
+  const st = stats;
   setTimeout(async () => {
     if (match !== m) return;
     // online matches can end underneath an open pause menu
@@ -383,9 +511,45 @@ function finish(m: Match) {
       () => (vsNet?.connected ? start('online', settings, lastRoom, lastCreate, { reuse: vsNet, rematch: true }) : start(lastMode, settings, lastRoom, lastCreate, { rematch: !!vsNet })),
       () => openMenu(),
       ui,
-      { ranked, xp, coins, subtitle },
+      {
+        ranked,
+        xp,
+        coins,
+        subtitle,
+        outcome: teamInfo ? (teamInfo.winner < 0 ? 'draw' : teamInfo.winner === team ? 'win' : 'defeat') : pos === 0 ? 'win' : 'place',
+        team: teamInfo,
+        stats: (k) => (st ? st.of(k) : undefined),
+        reward,
+        lobby: !!vsNet?.connected,
+        captures: m.runner.mode.id === 'flag',
+        sfx: (n, amt) => audio.play(n, undefined, amt),
+      },
     );
   }, won ? 700 : 1000);
+}
+
+/** What the profile gained since `before` (level-ups, unlocks, challenge ticks) for the results screen. */
+function rewardSince(before: { level: number; xp: number }, chBefore: Map<string, number>): ResultsReward | undefined {
+  try {
+    const pr = getProfile();
+    let gained = pr.xp - before.xp;
+    let lvCoins = 0;
+    const unlocks: string[] = [];
+    for (let lv = before.level; lv < pr.level; lv++) {
+      gained += xpForLevel(lv);
+      lvCoins += levelCoins(lv + 1);
+      const key = LEVEL_ITEMS[lv + 1];
+      const it = key ? findCatalogItem(key) : null;
+      if (it) unlocks.push(it.item.name);
+    }
+    const challenges = getChallenges()
+      .filter((c) => !c.claimed || chBefore.get(c.id) !== c.progress)
+      .map((c) => ({ title: c.def.title, before: chBefore.get(c.id) ?? c.progress, after: c.progress, target: c.def.target, weekly: c.weekly }))
+      .sort((a, b) => Number(b.after !== b.before) - Number(a.after !== a.before));
+    return { xpGained: Math.max(0, gained), levelBefore: before.level, xpBefore: before.xp, levelAfter: pr.level, xpAfter: pr.xp, levelCoins: lvCoins, unlocks, challenges };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Clamp values that may come from a corrupt / hand-edited localStorage entry. */
@@ -453,6 +617,11 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
         fillBots: () => n.fillBots(),
         removeBot: (id) => n.removeBot(id),
         chat: (q, as) => n.sendChat(q, as),
+        weapons: () => openRoomWeapons(n),
+        weaponsLabel: () => {
+          const it = n.room?.items;
+          return !it || !it.length || it.length >= ITEM_LIST.length ? 'ALL' : `${it.length}/${ITEM_LIST.length}`;
+        },
       },
     });
     lobby.setRoom(n.room!, n.id);
@@ -460,7 +629,7 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
     const reconnect = async () => {
       reconnecting = true;
       for (let i = 0; i < 3 && !done; i++) {
-        toastGlobal('Reconnecting…');
+        toastGlobal('Reconnecting…', 'warn', { eyebrow: 'Connection', body: 'Holding your seat', icon: NOTIFY_ICONS.signal });
         await new Promise((r) => setTimeout(r, 1500 + i * 1500));
         if (done) return;
         try {
@@ -477,13 +646,13 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
       }
       reconnecting = false;
       if (done) return;
-      toastGlobal('Connection lost');
+      toastGlobal('Connection lost', 'error', { eyebrow: 'Connection', icon: NOTIFY_ICONS.signal });
       end(false);
     };
     offs.push(
       n.on('room', (m) => {
         lobby.setRoom(m.room, n.id);
-        if (m.room.hostId !== hostId && m.room.hostId === n.id) toastGlobal('You are host');
+        if (m.room.hostId !== hostId && m.room.hostId === n.id) toastGlobal('You are host', 'info', { body: 'Pick the map and start when ready' });
         hostId = m.room.hostId;
       }),
       n.on('match', (m) => m.match.phase === 'playing' && end(true)),
@@ -491,12 +660,12 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
       n.on('chat', (m) => lobby.chat(m.from, m.q)),
       n.on('error', (m) => {
         if (m.msg === 'kicked' || m.msg === 'room idle') kicked = m.msg;
-        else toastGlobal(m.msg === 'team full' ? 'That side is full (8 max)' : m.msg);
+        else toastGlobal(m.msg === 'team full' ? 'That side is full (8 max)' : m.msg, 'warn');
       }),
       n.on('close', (m) => {
         if (reconnecting || done) return;
         if (kicked || m.code === 4005 || m.code === 4007) {
-          toastGlobal(kicked === 'room idle' || m.code === 4007 ? 'Room closed (idle)' : 'Removed by host');
+          toastGlobal(kicked === 'room idle' || m.code === 4007 ? 'Room closed (idle)' : 'Removed by host', 'warn');
           return end(false);
         }
         void reconnect();
@@ -513,16 +682,17 @@ window.addEventListener('bka:join-room', (e) => {
   if (net?.connected && net.roomCode === code) return toastGlobal('Already in that room');
   const fromMenu = !!menu;
   void start('online', settings, code, undefined, { join: true }).then((line) => {
-    if (line && fromMenu) toastGlobal(line); // elsewhere start() already said it and went to the menu
+    if (line && fromMenu) toastGlobal(line, 'error'); // elsewhere start() already said it and went to the menu
   });
 });
 
-function toastGlobal(text: string) {
-  const t = document.createElement('div');
-  t.className = 'bk-global-toast';
-  t.textContent = text;
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), 3200);
+/** Connection / room notices: a toast in menus and lobbies, a centre-top callout mid-match (src/ui/notify.ts). */
+function toastGlobal(text: string, kind: NotifyKind = 'info', extra: Partial<NotifyOpts> = {}) {
+  if (document.querySelector('.bk-hud')) {
+    callout(text, { tone: kind === 'error' ? 'bad' : kind === 'warn' ? 'warn' : kind === 'success' ? 'good' : undefined });
+    return;
+  }
+  notify({ kind, title: text, important: true, ...extra });
 }
 
 // pause
@@ -601,8 +771,10 @@ function frame(now: number) {
   if (cap && now - last < 1000 / cap - 2) return;
   const dt = Math.min(Math.max(0, (now - last) / 1000), 1 / 20);
   last = now;
-  if (match) {
+  // a match still pre-warming behind the loading screen is neither stepped nor drawn (prewarm draws its own frame)
+  if (match && match !== warming) {
     match.update(dt);
+    stats?.tick(dt);
     look.render(dt);
     countFrame();
   }

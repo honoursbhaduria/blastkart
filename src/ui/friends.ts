@@ -8,11 +8,12 @@ import './friends.css';
 import { esc } from './dom';
 import { UI_ICONS as I } from './icons';
 import { X_ICONS as X } from './icons-extra';
-import { notify, pushInbox, removeInbox } from './notify';
+import { notify, achievement, pushInbox, removeInbox } from './notify';
 import { openPopup, type PopupHandle } from './popup';
 import { MODES } from '../game/modes';
 import { MAPS } from '../game/maps';
 import {
+  apiBase,
   checkName,
   createAccount,
   emailStart,
@@ -105,27 +106,36 @@ window.addEventListener('bka:social', (e) => {
   if (m.t === 'invite') {
     const where = [modeName(m.mode), mapName(m.map)].filter(Boolean).join(' · ');
     notify({
-      kind: 'info',
+      kind: 'social',
+      eyebrow: 'Race invite',
       icon: X.friends,
       title: `${m.from.name} invited you`,
-      body: `${where} · Room ${m.room}`,
+      body: where || 'Private room',
+      sub: `ROOM ${m.room}`,
       duration: 15000,
       important: true,
-      action: { label: 'Join', run: () => joinRoom(m.room) },
+      actions: [
+        { label: 'Join', primary: true, run: () => joinRoom(m.room) },
+        { label: 'Decline', run: () => removeInbox(`inv-${m.room}`) },
+      ],
     });
     pushInbox({ id: `inv-${m.room}`, kind: 'social', title: `${m.from.name} invited you`, body: `${where} · Room ${m.room}`, action: `join:${m.room}`, actionLabel: 'Join' });
   } else if (m.kind === 'request') {
     notify({
-      kind: 'info',
+      kind: 'social',
+      eyebrow: 'Friend request',
       icon: X.friends,
-      title: `${m.from.name} wants to be friends`,
-      body: m.from.gameId,
-      duration: 8000,
-      action: { label: 'Accept', run: () => void friendAction('accept', m.from.gameId) },
+      title: `${m.from.name} wants to race`,
+      sub: m.from.gameId,
+      duration: 10000,
+      actions: [
+        { label: 'Accept', primary: true, run: () => void friendAction('accept', m.from.gameId) },
+        { label: 'Later' },
+      ],
     });
     pushInbox({ id: `fr-${m.from.gameId}`, kind: 'social', title: 'Friend request', body: `${m.from.name} · ${m.from.gameId}`, action: 'friends', actionLabel: 'Open' });
   } else if (m.kind === 'accepted') {
-    notify({ kind: 'success', icon: X.friends, title: `${m.from.name} is your friend now`, body: m.from.gameId });
+    notify({ kind: 'social', eyebrow: 'New friend', icon: X.friends, title: `${m.from.name} is your friend now`, sub: m.from.gameId });
     removeInbox(`fr-${m.from.gameId}`);
   } else removeInbox(`fr-${m.from.gameId}`);
 });
@@ -141,34 +151,95 @@ window.addEventListener('bka:friends', () => {
   }
 });
 
-// ------------------------------------------------------------------ name picker (first launch)
+// ------------------------------------------------------------------ name picker = create your pilot (sign up)
+const PENDING = 'bka.pendingName';
+/** a name picked while the accounts server was away: claimed automatically once it answers */
+export const pendingName = () => {
+  try {
+    return localStorage.getItem(PENDING);
+  } catch {
+    return null;
+  }
+};
+const setPending = (v: string | null) => {
+  try {
+    if (v) localStorage.setItem(PENDING, v);
+    else localStorage.removeItem(PENDING);
+  } catch {
+    /* storage blocked */
+  }
+};
+/** new pilot: the big achievement moment (name + game ID with COPY); signing in to an existing one: a toast */
+const signedInNote = (created = true) => {
+  const a = getAccount();
+  if (!a) return;
+  if (created) achievement({ eyebrow: 'Pilot created', title: a.name, body: 'Friends find you with your game ID', sub: a.gameId, copy: a.gameId, icon: I.user });
+  else notify({ kind: 'success', eyebrow: 'Signed in', icon: I.user, title: a.name, body: 'Friends find you with your game ID', sub: a.gameId, copy: a.gameId, important: true });
+};
+/** accounts are "down" (old server without /api, 404/5xx) vs merely asleep / unreachable (status 0) */
+const unavailable = (e?: string) => !e || e === 'bad_response' || e === 'not found' || e === 'accounts_unavailable' || e === 'no_account';
+
+/**
+ * Boot: a name saved locally while accounts were offline gets claimed as soon as the server answers.
+ * Taken by now -> the picker opens with suggestions. Resolves true when an account now exists.
+ */
+export async function claimPendingName(o: { onLocal?(name: string): void; onDone?(name: string): void } = {}) {
+  const v = pendingName();
+  if (!v || getAccount()) return !!getAccount();
+  if (!(await serverConfig())) return false;
+  const r = await createAccount(v);
+  if (r.ok) {
+    setPending(null);
+    signedInNote();
+    o.onDone?.(v);
+    return true;
+  }
+  if (r.error === 'name_taken' || r.error === 'reserved' || r.error === 'invalid_name') {
+    setPending(null);
+    openNamePicker({ initial: v, onDone: o.onDone, onLocal: o.onLocal, why: r.error === 'name_taken' ? `${v} was taken while you were offline. Pick another` : undefined });
+  }
+  return false;
+}
+
+/** is the accounts API there? ok / missing (old server build, 404, not JSON) / asleep (no answer: cold start, offline) */
+export async function accountsProbe(): Promise<'ok' | 'missing' | 'asleep'> {
+  if (await serverConfig()) return 'ok';
+  try {
+    const r = await fetch(`${apiBase()}/config`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    return r.status >= 500 ? 'asleep' : 'missing'; // 404 / index.html: no accounts on this server
+  } catch {
+    return 'asleep';
+  }
+}
+
 let pickerOpen: PopupHandle | null = null;
 /**
- * Choose a unique pilot name: live availability check with suggestions, then the guest account is created.
- * onDone(name) after the account exists. "Later" leaves without an account (solo still works).
+ * Create your pilot: a unique name IS the account (guest sign-up; email can be linked later to sign in elsewhere).
+ * Live availability check with suggestions. When the accounts server is unavailable the name is saved on this
+ * device (onLocal) and claimed automatically later. onDone(name) after the account exists.
  */
-export function openNamePicker(o: { initial?: string; onDone?(name: string): void; title?: string } = {}) {
+export function openNamePicker(o: { initial?: string; onDone?(name: string): void; onLocal?(name: string): void; title?: string; why?: string } = {}) {
   if (pickerOpen) return pickerOpen;
   const start = cleanPilotName(o.initial ?? '') && !/^pilot$/i.test(o.initial ?? '') ? o.initial! : '';
-  let lastChecked = '';
-  let okName: string | null = null;
   let seq = 0;
   let busy = false;
+  let local = false; // accounts unavailable: save on this device
+  let waking = 0; // performance.now() when "waking up" retries started
   const p = openPopup({
-    title: o.title ?? 'Pick your pilot name',
-    kicker: 'New pilot',
+    title: o.title ?? 'Create your pilot',
+    kicker: 'Sign up · free',
     icon: I.user,
     size: 'sm',
     className: 'np-pop',
-    body: `<p class="pp-p">This is the name every other pilot sees. Names are one of a kind.</p>
-      <div class="np-field"><input class="np-in" maxlength="14" spellcheck="false" autocomplete="off" aria-label="Pilot name" placeholder="Your name" value="${esc(start)}"/><span class="np-state" aria-live="polite"></span></div>
+    body: `<p class="pp-p np-lead">${o.why ? esc(o.why) : 'Pick the name every other pilot sees. Names are one of a kind, and the name is your account: you get a game ID friends can add.'}</p>
+      <div class="np-field"><input class="np-in" maxlength="14" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Pilot name" placeholder="Your name" value="${esc(start)}"/><span class="np-state" aria-live="polite"></span></div>
       <div class="np-sug" hidden><span class="np-k">Free</span><span class="np-chips"></span></div>
       <div class="pp-err" aria-live="polite"></div>
-      <p class="np-alt">Raced on another device? <button type="button" class="np-link">Restore with email</button></p>`,
+      <p class="np-alt">Already have a pilot? <button type="button" class="np-link">Sign in with email</button></p>`,
     actions: [
       { label: 'Later', id: 'later' },
       {
-        label: 'Start racing',
+        label: 'Create pilot',
         id: 'go',
         primary: true,
         run: () => {
@@ -179,6 +250,7 @@ export function openNamePicker(o: { initial?: string; onDone?(name: string): voi
     ],
     onClose: () => {
       pickerOpen = null;
+      seq++;
     },
   });
   pickerOpen = p;
@@ -187,14 +259,29 @@ export function openNamePicker(o: { initial?: string; onDone?(name: string): voi
   const sug = p.q('.np-sug');
   const chips = p.q('.np-chips');
   const err = p.q('.pp-err');
+  const lead = p.q('.np-lead');
   const go = p.el.querySelector<HTMLButtonElement>('[data-x=go]');
   const setState = (cls: string, text: string) => {
     state.className = `np-state ${cls}`;
-    state.textContent = text;
+    state.innerHTML = cls === 'wait' ? `<i class="np-spin" aria-hidden="true"></i>${esc(text)}` : esc(text);
+  };
+  const setGo = (label: string, dis = false) => {
+    if (!go) return;
+    const sp = go.querySelector('span');
+    (sp ?? go).textContent = label;
+    go.disabled = dis;
+    go.classList.toggle('busy', dis && busy);
+  };
+  const goLocal = () => {
+    local = true;
+    lead.innerHTML = '<b>Online accounts are offline right now.</b> Your name is saved on this device and claimed for you as soon as they are back.';
+    p.el.querySelector('.np-alt')?.setAttribute('hidden', '');
+    setGo('Save name');
+    check();
   };
   const showSug = (list: string[]) => {
     sug.hidden = !list.length;
-    chips.innerHTML = list.map((s) => `<button type="button" class="np-chip">${esc(s)}</button>`).join('');
+    chips.innerHTML = list.map((x) => `<button type="button" class="np-chip">${esc(x)}</button>`).join('');
     chips.querySelectorAll<HTMLButtonElement>('.np-chip').forEach((b) =>
       b.addEventListener('click', () => {
         input.value = b.textContent ?? '';
@@ -204,34 +291,32 @@ export function openNamePicker(o: { initial?: string; onDone?(name: string): voi
     );
   };
   let t = 0;
+  const RULE = '2-14 letters, numbers, _ . -';
   const check = () => {
     clearTimeout(t);
     err.textContent = '';
     const v = cleanPilotName(input.value);
-    okName = null;
     if (!input.value.trim()) return setState('', '');
     if (!v) {
       showSug([]);
-      return setState('bad', '2-14 letters, numbers, _ . -');
+      return setState('bad', RULE);
     }
+    if (local) return setState('ok', 'Saved on this device');
     setState('wait', 'Checking');
     const my = ++seq;
     t = window.setTimeout(async () => {
       const r = await checkName(v);
-      if (my !== seq) return;
-      lastChecked = v;
+      if (my !== seq || !p.el.isConnected) return;
       if (r.ok) {
-        okName = v;
         showSug([]);
         setState('ok', 'Available');
       } else if (r.reason === 'offline') {
-        // free hosting sleeps: keep asking quietly while the server wakes (up to ~a minute)
-        setState('wait', 'Server waking up');
+        // asleep (free host cold start): keep asking quietly
+        setState('wait', 'Server is waking up');
         t = window.setTimeout(() => my === seq && p.el.isConnected && check(), 5000);
-      }
-      else {
+      } else {
         showSug(r.suggestions);
-        setState('bad', r.reason === 'taken' ? 'Taken' : r.reason === 'reserved' ? 'Reserved' : '2-14 letters, numbers, _ . -');
+        setState('bad', r.reason === 'taken' ? 'Taken' : r.reason === 'reserved' ? 'Reserved' : RULE);
       }
     }, 280);
   };
@@ -240,50 +325,102 @@ export function openNamePicker(o: { initial?: string; onDone?(name: string): voi
     e.stopPropagation();
     if (e.key === 'Enter') void submit();
   });
+  const saveLocal = (v: string) => {
+    setPending(v);
+    p.close();
+    o.onLocal?.(v);
+    notify({ kind: 'warn', eyebrow: 'Name saved offline', icon: I.user, title: v, body: 'Accounts are offline. We claim it when you connect', important: true });
+  };
   const submit = async () => {
     if (busy) return;
     const v = cleanPilotName(input.value);
     if (!v) {
-      err.textContent = '2-14 letters, numbers, _ . -';
+      err.textContent = RULE;
+      input.focus();
       return;
     }
+    if (local) return saveLocal(v);
     busy = true;
-    go?.setAttribute('disabled', '');
+    setGo('Creating', true);
     err.textContent = '';
     const r = await createAccount(v);
     busy = false;
-    go?.removeAttribute('disabled');
+    if (!p.el.isConnected) return;
+    setGo('Create pilot');
     if (r.ok) {
-      const a = getAccount();
+      setPending(null);
       p.close();
-      notify({ kind: 'success', icon: I.user, title: `Welcome, ${v}`, body: a ? `Your game ID is ${a.gameId}` : '' });
+      signedInNote();
       o.onDone?.(v);
       return;
     }
+    if (r.error === 'offline') {
+      // free host cold start: retry for up to ~60 s with a visible spinner
+      if (!waking) waking = performance.now();
+      if (performance.now() - waking < 60000) {
+        setState('wait', 'Server is waking up');
+        err.textContent = 'Server is waking up, this can take up to a minute…';
+        setGo('Waiting', true);
+        t = window.setTimeout(() => p.el.isConnected && void submit(), 4000);
+        return;
+      }
+      waking = 0;
+      err.textContent = 'Server is not answering. Try again in a moment, or race solo now';
+      return;
+    }
+    waking = 0;
     if (r.error === 'name_taken') {
       setState('bad', 'Taken');
       showSug(r.suggestions);
+      err.textContent = r.suggestions.length ? 'That name is taken. Pick a free one below' : 'That name is taken';
+      return;
     }
-    err.textContent = r.error === 'offline' ? 'Server unreachable. Race solo now and pick your name later' : errLine(r.error);
+    if (r.error === 'reserved') return void ((err.textContent = 'That name is reserved. Try another'), setState('bad', 'Reserved'), showSug(r.suggestions));
+    if (r.error === 'invalid_name') return void ((err.textContent = RULE), setState('bad', RULE));
+    if (r.error === 'rate_limited') return void (err.textContent = 'Too many new pilots from this network. Try again later');
+    if (unavailable(r.error) || r.error === 'starting') {
+      if (r.error === 'starting') {
+        setState('wait', 'Server is starting');
+        t = window.setTimeout(() => p.el.isConnected && void submit(), 3000);
+        return;
+      }
+      // accounts server missing (old build / 404): keep the name on this device instead of a dead end
+      return saveLocal(v);
+    }
+    err.textContent = errLine(r.error);
   };
   p.q('.np-link').addEventListener('click', () => {
     p.close();
     openRestore(o.onDone);
   });
-  if (start) check();
+  // ask once up front: no accounts server -> local mode straight away (never a form that cannot succeed)
+  setGo('Create pilot', false);
+  const t0 = performance.now();
+  const probe = () =>
+    void accountsProbe().then((st) => {
+      if (!p.el.isConnected || local) return;
+      if (st === 'ok') {
+        if (input.value.trim()) check();
+        else setState('', '');
+      } else if (st === 'missing') goLocal();
+      else if (performance.now() - t0 > 60000) goLocal();
+      else {
+        setState('wait', 'Server is waking up');
+        setTimeout(probe, 4000);
+      }
+    });
+  probe();
   setTimeout(() => input.focus(), 60);
-  void lastChecked;
-  void okName;
   return p;
 }
 
 // ------------------------------------------------------------------ email: link / restore
-function emailFlow(box: HTMLElement, mode: 'link' | 'login', done: () => void, onCancel?: () => void) {
+function emailFlow(box: HTMLElement, mode: 'link' | 'login', done: () => void, onCancel?: () => void, x: { onNew?(email: string): void; prefill?: string; autoSend?: boolean } = {}) {
   const draw = (step: 'email' | 'code', email = '') => {
     box.innerHTML =
       step === 'email'
         ? `<div class="em-row"><input class="em-in" type="email" inputmode="email" autocomplete="email" spellcheck="false" placeholder="you@example.com" aria-label="Email" value="${esc(email)}"/><button type="button" class="pp-btn em-send">Send code</button></div><div class="pp-err" aria-live="polite"></div>${onCancel ? '<button type="button" class="np-link em-cancel">Not now</button>' : ''}`
-        : `<p class="pp-p">Code sent to <b>${esc(email)}</b>. It works for 10 minutes.</p><div class="em-row"><input class="em-in em-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Code"/><button type="button" class="pp-btn primary em-ok">${mode === 'link' ? 'Link' : 'Restore'}</button></div><div class="pp-err" aria-live="polite"></div><button type="button" class="np-link em-back">Use another email</button>`;
+        : `<p class="pp-p">Code sent to <b>${esc(email)}</b>. It works for 10 minutes.</p><div class="em-row"><input class="em-in em-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Code"/><button type="button" class="pp-btn primary em-ok">${mode === 'link' ? 'Link' : 'Restore'}</button></div><div class="pp-err" aria-live="polite"></div><button type="button" class="np-link em-back">Use another email</button>${mode === 'login' && x.onNew ? '<p class="np-alt em-none">No code after a minute? This email may not have a pilot yet. <button type="button" class="np-link em-new">Create a pilot with it</button></p>' : ''}`;
     const inp = box.querySelector<HTMLInputElement>('.em-in')!;
     const err = box.querySelector<HTMLElement>('.pp-err')!;
     inp.addEventListener('keydown', (e) => {
@@ -310,6 +447,7 @@ function emailFlow(box: HTMLElement, mode: 'link' | 'login', done: () => void, o
     } else {
       const btn = box.querySelector<HTMLButtonElement>('.em-ok')!;
       box.querySelector('.em-back')!.addEventListener('click', () => draw('email', email));
+      box.querySelector('.em-new')?.addEventListener('click', () => x.onNew?.(email));
       btn.addEventListener('click', async () => {
         if (btn.disabled) return;
         const code = inp.value.replace(/\D/g, '');
@@ -325,7 +463,126 @@ function emailFlow(box: HTMLElement, mode: 'link' | 'login', done: () => void, o
       });
     }
   };
-  draw('email');
+  draw('email', x.prefill ?? '');
+  if (x.prefill && x.autoSend) box.querySelector<HTMLButtonElement>('.em-send')?.click();
+}
+
+/**
+ * SIGN IN: the visible front door. Two big choices: PLAY AS GUEST (name picker creates a guest pilot) or SIGN IN WITH
+ * EMAIL (6-digit code). A guest pilot gets LINK EMAIL instead of the guest choice. No email provider on the server ->
+ * the email choice stays visible but disabled ("Email sign-in arrives soon"); never fakes success.
+ */
+let signInOpen: PopupHandle | null = null;
+export function openSignIn(o: { onGuest(): void; onDone?(name: string): void; first?: boolean }) {
+  if (signInOpen) return signInOpen;
+  const a = getAccount();
+  const guest = !!a && !a.email;
+  const p = openPopup({
+    title: guest ? `Keep ${a!.name}` : o.first ? 'Welcome, pilot' : 'Sign in',
+    kicker: 'Blastkart Arena',
+    icon: I.user,
+    size: 'md',
+    className: 'np-pop si-pop',
+    body: `<p class="pp-p si-lead">${
+      guest ? `You race as a guest. Link an email to keep <b>${esc(a!.name)}</b> (${esc(a!.gameId)}) and sign in on any device.` : 'Race now as a guest, or sign in to bring your pilot, game ID and friends from another device.'
+    }</p>
+      <div class="si-opts">
+        ${
+          guest
+            ? `<button type="button" class="si-opt" data-si="link"><i>${I.key}</i><span><b>Link email</b><small>Keep this pilot. We email you a 6-digit code</small></span><em class="si-state"></em></button>`
+            : `<button type="button" class="si-opt" data-si="guest"><i>${I.user}</i><span><b>Play as guest</b><small>Pick a name, get a game ID. Progress stays on this device; link email later to keep it</small></span></button>`
+        }
+        <button type="button" class="si-opt" data-si="email"><i>${X.bell}</i><span><b>${guest ? 'Sign in as another pilot' : 'Sign in with email'}</b><small>${guest ? 'Switch to a pilot you linked before' : 'Raced before? We email you a 6-digit code'}</small></span><em class="si-state"></em></button>
+      </div>
+      <div class="si-flow" hidden><div class="si-fh"><button type="button" class="np-link si-back">Back</button><b class="si-ft"></b></div><div class="em-flow"></div></div>`,
+    actions: [{ label: o.first ? 'Not now' : 'Close' }],
+    onClose: () => (signInOpen = null),
+  });
+  signInOpen = p;
+  const opts = p.q('.si-opts');
+  const flow = p.q('.si-flow');
+  const emailBtns = [...p.el.querySelectorAll<HTMLButtonElement>('[data-si=email], [data-si=link]')];
+  emailBtns.forEach((b) => {
+    b.disabled = true;
+    b.querySelector('.si-state')!.textContent = 'Checking…';
+  });
+  void accountsProbe().then(async (st) => {
+    if (!p.el.isConnected) return;
+    const c = st === 'ok' ? await serverConfig() : null;
+    emailBtns.forEach((b) => {
+      b.disabled = !c?.email;
+      b.querySelector('.si-state')!.textContent = c?.email ? '' : st === 'asleep' ? 'Server waking up' : 'Email sign-in arrives soon';
+    });
+  });
+  const open = (mode: 'login' | 'link', title: string) => {
+    opts.hidden = true;
+    p.q('.si-lead').hidden = true;
+    flow.hidden = false;
+    p.q('.si-ft').textContent = title;
+    emailFlow(
+      p.q('.em-flow'),
+      mode,
+      () => {
+        p.close();
+        if (mode === 'link') notify({ kind: 'success', eyebrow: 'Account saved', icon: I.check, title: 'Email linked', body: `${getAccount()?.name ?? ''} is safe. Sign in with ${getAccount()?.email ?? 'it'} anywhere`, important: true });
+        else {
+          signedInNote(false);
+          const n = getAccount()?.name;
+          if (n) o.onDone?.(n);
+        }
+      },
+      undefined,
+      {
+        onNew:
+          mode === 'login' && !getAccount()
+            ? (email) => {
+                p.close();
+                openNamePicker({ why: `Pick a name for your new pilot. We link ${email} right after`, onDone: (n) => (openLinkEmail(email), o.onDone?.(n)) });
+              }
+            : undefined,
+      },
+    );
+  };
+  p.q('.si-back').addEventListener('click', () => {
+    flow.hidden = true;
+    opts.hidden = false;
+    p.q('.si-lead').hidden = false;
+    p.q('.em-flow').innerHTML = '';
+  });
+  p.el.querySelectorAll<HTMLButtonElement>('[data-si]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const k = b.dataset.si!;
+      if (k === 'guest') {
+        p.close();
+        o.onGuest();
+      } else if (k === 'link') open('link', 'Link email');
+      else open('login', 'Sign in with email');
+    }),
+  );
+  return p;
+}
+
+/** a fresh pilot made from the sign-in screen: link the email they typed (code goes out at once) */
+function openLinkEmail(email: string) {
+  const p = openPopup({
+    title: 'Link your email',
+    kicker: getAccount()?.name ?? 'Pilot',
+    icon: I.key,
+    size: 'sm',
+    className: 'np-pop',
+    body: '<div class="em-flow"></div>',
+    actions: [{ label: 'Later' }],
+  });
+  emailFlow(
+    p.q('.em-flow'),
+    'link',
+    () => {
+      p.close();
+      notify({ kind: 'success', eyebrow: 'Account saved', icon: I.check, title: 'Email linked', body: email, important: true });
+    },
+    undefined,
+    { prefill: email, autoSend: true },
+  );
 }
 
 /** another device: email + code brings the account (name, game ID, friends) to this browser */
@@ -348,7 +605,7 @@ export function openRestore(onDone?: (name: string) => void) {
     emailFlow(p.q('.em-flow'), 'login', () => {
       const a = getAccount();
       p.close();
-      notify({ kind: 'success', icon: I.user, title: `Welcome back, ${a?.name ?? 'pilot'}`, body: a?.gameId ?? '' });
+      notify({ kind: 'success', eyebrow: 'Welcome back', icon: I.user, title: a?.name ?? 'Pilot', sub: a?.gameId, copy: a?.gameId });
       if (a) onDone?.(a.name);
     });
   });
@@ -373,7 +630,7 @@ export function mountAccountBlock(box: HTMLElement, o: { onPick(): void; onClose
         ? ''
         : `<button type="button" class="ac-btn" data-ac="restore" ${emailOk ? '' : 'disabled'} title="${emailOk ? 'Restore a pilot from its email' : 'Email login coming soon'}">${I.key}<span>${a ? 'Sign in with email' : 'Restore with email'}</span></button>`;
     if (!a) {
-      box.innerHTML = `<div class="ac-row ac-none"><span class="ac-l"><b>No game ID yet</b><small>Claim a one-of-a-kind name so friends can find you</small></span><button type="button" class="ac-btn primary" data-ac="pick">${I.user}<span>Claim your name</span></button></div>
+      box.innerHTML = `<div class="ac-row ac-none"><span class="ac-l"><b>No game ID yet</b><small>${pendingName() ? `${esc(pendingName()!)} is saved on this device and claimed when online accounts are back` : 'Create your pilot: a one-of-a-kind name gets a game ID friends can add'}</small></span><button type="button" class="ac-btn primary" data-ac="pick">${I.user}<span>Create pilot</span></button></div>
         <div class="ac-row ac-foot">${restoreBtn}${soon ? `<small class="ac-soon">${soon}</small>` : ''}</div>`;
     } else {
       const mail = a.email
@@ -396,7 +653,7 @@ export function mountAccountBlock(box: HTMLElement, o: { onPick(): void; onClose
           'link',
           () => {
             linking = false;
-            notify({ kind: 'success', icon: I.check, title: 'Email linked', body: getAccount()?.email ?? '' });
+            notify({ kind: 'success', eyebrow: 'Account saved', icon: I.check, title: 'Email linked', body: getAccount()?.email ?? '' });
             draw();
           },
           () => {
@@ -455,7 +712,7 @@ export function confirmSignOut() {
         run: () => {
           signOut(true);
           sessionStorage.setItem('bka.namePick', '1'); // do not pop the name picker straight back up
-          notify({ kind: 'info', icon: I.user, title: 'Signed out', body: a.email ? 'Restore with email to come back' : '' });
+          notify({ kind: 'info', eyebrow: 'Signed out', icon: I.user, title: a.name, body: a.email ? 'Restore with email to come back' : 'See you on the grid' });
         },
       },
     ],
@@ -701,14 +958,14 @@ export function mountFriends(host: HTMLElement, o: { onInvite(f: FriendRow): voi
     const name = f?.name ?? results?.find((x) => x.gameId === gid)?.name ?? [...getFriends().incoming, ...getFriends().outgoing].find((x) => x.gameId === gid)?.name ?? gid;
     const r = await friendAction(kind, gid);
     busy.delete(gid);
-    if (!r.ok) notify({ kind: 'warn', title: errLine(r.data.error), important: true });
+    if (!r.ok) notify({ kind: 'error', eyebrow: 'Friends', title: errLine(r.data.error), important: true });
     else {
       const rel = (r.data as { relation?: SearchResult['relation'] }).relation;
       const hit = results?.find((x) => x.gameId === gid);
       if (hit && rel) hit.relation = rel;
       cache.clear();
-      if (kind === 'request') notify({ kind: 'success', icon: X.friends, title: rel === 'friend' ? `${name} is your friend now` : `Request sent to ${name}` });
-      else if (kind === 'remove' && act === 'remove') notify({ kind: 'info', icon: X.friends, title: `${name} removed from friends` });
+      if (kind === 'request') notify({ kind: 'social', eyebrow: rel === 'friend' ? 'New friend' : 'Request sent', icon: X.friends, title: rel === 'friend' ? `${name} is your friend now` : `Request sent to ${name}`, sub: gid });
+      else if (kind === 'remove' && act === 'remove') notify({ kind: 'info', eyebrow: 'Friends', icon: X.friends, title: `${name} removed from friends` });
     }
     paint();
   }
@@ -894,7 +1151,7 @@ export function attachLobbyInvite(): () => void {
           btn.disabled = true;
           const r = await inviteFriend(gid);
           if (r.ok) sent.add(gid);
-          else notify({ kind: 'warn', title: errLine(r.data.error), important: true });
+          else notify({ kind: 'error', eyebrow: 'Invite', title: errLine(r.data.error), important: true });
           draw();
         }),
       );
@@ -916,6 +1173,6 @@ export function attachLobbyInvite(): () => void {
 
 /** pending menu invites go out once the room is up: toast who got one */
 export function toastInvitesSent(names: string[]) {
-  if (names.length) notify({ kind: 'success', icon: X.friends, title: names.length === 1 ? `Invite sent to ${names[0]}` : `${names.length} invites sent`, important: true });
+  if (names.length) notify({ kind: 'social', eyebrow: 'Invite sent', icon: X.friends, title: names.length === 1 ? names[0] : `${names.length} pilots`, body: 'They get a JOIN button', important: true });
 }
 export { queueInvite };

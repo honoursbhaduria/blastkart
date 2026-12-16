@@ -203,12 +203,12 @@
   background: var(--blaze) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 70% no-repeat;
 }
 
-.tlb-start, .tlb-switch, .tlb-ready, .tlb-fill {
+.tlb-start, .tlb-switch, .tlb-ready, .tlb-fill, .tlb-weapons {
   display: flex; align-items: center; justify-content: center; gap: 0.7em; height: 4.2em; padding: 0 1.5em; border-radius: var(--r-sm);
   transform: skewX(var(--skew));
   transition: color var(--t-fast), background-color var(--t-fast), border-color var(--t-fast), transform 80ms var(--ease);
 }
-.tlb-start > *, .tlb-switch > *, .tlb-ready > *, .tlb-fill > * { transform: skewX(9deg); }
+.tlb-start > *, .tlb-switch > *, .tlb-ready > *, .tlb-fill > *, .tlb-weapons > * { transform: skewX(9deg); }
 .tlb-switch, .tlb-fill { font: 700 1.02em/1 var(--font-label) !important; letter-spacing: 0.15em; color: var(--text) !important; background: rgba(24, 28, 35, 0.95) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
 .tlb-switch:hover:not(:disabled), .tlb-fill:hover:not(:disabled) { border-color: var(--hl) !important; transform: skewX(var(--skew)) translateY(-1px); }
 .tlb-switch:disabled, .tlb-fill:disabled { opacity: 0.35; cursor: default; }
@@ -256,7 +256,7 @@
 .qc-ico { display: flex; justify-content: space-between; padding: 0 0.2em; }
 .qc-ico button { padding: 0.3em; }
 .qc-ico svg { width: 1.5em; height: 1.5em; }
-.qc-bubble {
+.tlb > .qc-bubble {
   position: absolute; z-index: 3; transform: translateY(-100%); padding: 0.45em 0.75em; max-width: 14em;
   font: 800 italic 1.05em/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap;
   color: var(--ink-900); background: #f2efe6; border-radius: var(--r-sm); pointer-events: none; animation: qc-pop 2.5s var(--ease) both;
@@ -278,3 +278,42 @@
 .tlb-3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .tlb.has3d .tlb-bg-img { filter: blur(18px) saturate(0.8) brightness(0.45); }
 .tlb.has3d .tlb-bg::after { background: color-mix(in srgb, var(--mc) 5%, rgba(8, 10, 14, 0.38)); }
+
+/* WEAPONS (crate pool): secondary button + summary chip; hover = label white only */
+.tlb-weapons { font: 700 1.02em/1 var(--font-label) !important; letter-spacing: 0.15em; color: var(--text-dim) !important; background: rgba(24, 28, 35, 0.95) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.tlb-weapons:hover { color: #fff !important; }
+.tlb-weapons em { font: 900 italic 1.05em/1 var(--font-display); font-style: italic; letter-spacing: 0.02em; color: var(--text); padding: 0.18em 0.4em; background: var(--bg-3); border-radius: var(--r-xs); }
+.tlb-weapons em:empty { display: none; }
+
+/* ---------- 3D face-off layout (lobbyGrid3d.ts): karts own the centre, cards become slim edge columns ---------- */
+.tlb > .tlb-plates { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.tlb.has3d .tlb-bg::after { background: color-mix(in srgb, var(--mc) 4%, rgba(8, 10, 14, 0.18)); }
+.tlb.has3d .tlb-main { grid-template-columns: minmax(17em, 23em) minmax(0, 1fr) minmax(17em, 23em); gap: 1.6em; align-items: stretch; }
+.tlb.has3d .tlb-team { align-self: center; }
+.tlb.has3d .tlb-slots { grid-template-columns: 1fr !important; padding: 0 0.3em; }
+.tlb.has3d .ls { grid-template-columns: var(--helm) minmax(0, 1fr) auto auto auto; gap: 0.6em; padding: 0 0.7em 0 0.5em; }
+.tlb.has3d .t1 .ls { padding: 0 0.5em 0 0.7em; }
+.tlb.has3d .ls-pos { display: none; }
+.tlb.has3d .ls-lamp { min-width: 0; }
+.tlb.has3d .ls-lamp:not(.bot) b { display: none; }
+.tlb.has3d .ls-add { grid-column: 4 / 6; }
+.tlb.has3d .tlb-team header > b { font-size: 2.6em; }
+.tlb.has3d .tlb-mid { justify-content: space-between; align-self: stretch; }
+.tlb.has3d .tlb-score { font-size: 5em; }
+.tlb.has3d .tlb-chat { max-width: 19em; margin-top: auto; padding: 0.8em 1em; background: rgba(12, 14, 18, 0.88); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: var(--r-sm); }
+/* floating name plates over the karts */
+.g3-plate {
+  position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 0.45em; padding: 0.3em 0.6em 0.28em;
+  font: 900 italic 1.05em/1 var(--font-display); text-transform: uppercase; white-space: nowrap; color: var(--text);
+  background: rgba(12, 14, 18, 0.9); border-bottom: 2px solid var(--tc, #888); border-radius: var(--r-xs); will-change: transform;
+}
+.g3-plate.t0 { --tc: var(--t0); }
+.g3-plate.t1 { --tc: var(--t1); }
+.g3-plate i { width: 0.6em; height: 0.6em; border-radius: 50%; background: #3a4350; }
+.g3-plate.on i { background: var(--volt); }
+.g3-plate.bot i { display: none; }
+.g3-plate span { font: 700 0.62em/1 var(--font-label); font-style: normal; letter-spacing: 0.16em; color: var(--text-dim); }
+.g3-plate span:empty { display: none; }
+.g3-plate.on span { color: var(--volt); }
+.g3-plate.you b { color: var(--blaze); }
+.g3-plate.open { background: none; border: 0; font: 700 0.85em/1 var(--font-label); letter-spacing: 0.24em; color: rgba(159, 198, 255, 0.55); }

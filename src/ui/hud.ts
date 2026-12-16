@@ -1,13 +1,14 @@
 import '../brand/fonts';
-import { mountTouch, unmountTouch } from './touch';
+import { isTouchDevice, mountTouch, unmountTouch } from './touch';
 import './ui.css';
 import './hud.css';
 import * as THREE from 'three';
 import type { Kart } from '../game/kart';
 import { ICONS, ITEMS } from '../game/items';
 import { el, esc, fmtTime, kartColor } from './dom';
-import { DeathCam, type DamageRow } from './deathcam';
+import { DeathCam, KoMedal, type DeathCause } from './deathcam';
 import { Minimap, type RunnerLike } from './minimap';
+import { callout, type CalloutTone } from './notify';
 import type { Arena } from '../game/arena';
 
 /** Gauge sweep as a fraction of the full circle (270 deg, open at the bottom). */
@@ -38,6 +39,12 @@ export interface DeathOpts {
   item?: string | null;
   /** respawn delay in seconds; 0 = no respawn this round (default 3) */
   respawnIn?: number;
+  /** how it happened (default: 'kill' with a killer, else 'arena') */
+  cause?: DeathCause;
+  /** elimination modes: finishing place */
+  place?: { n: number; of: number };
+  /** the player's team colour (css) in team modes */
+  teamColor?: string | null;
 }
 
 interface Tag {
@@ -82,7 +89,18 @@ export class Hud {
   private respawnN: HTMLElement;
   private respawnBar: HTMLElement;
   private death: DeathCam;
+  private ko: KoMedal;
   private deathKiller: Kart | null = null;
+  /** seconds alive this life, and the player's KO count when it began (death recap line) */
+  private lifeT = 0;
+  private lifeKills0 = 0;
+  private spawnSh: HTMLElement | null = null;
+  private spawnShBar: HTMLElement | null = null;
+  private spawnShMax = 0;
+  /** team / role colour for a kart (team modes); the livery colour is used when this returns null */
+  teamColorOf: ((k: Kart) => string | null) | null = null;
+  /** mode-aware line for the respawn panel (team score, core state, placement); read while dead */
+  modeLine: (() => string) | null = null;
   /** damage log for the player's current life: attacker id -> totals (-1 = arena) */
   private taken = new Map<number, DmgAgg>();
   /** damage the player dealt this life: victim id -> totals */
@@ -163,6 +181,7 @@ export class Hud {
     this.respawnN = q('.bk-respawn .sub b');
     this.respawnBar = q('.bk-respawn .prog i');
     this.death = new DeathCam(this.el);
+    this.ko = new KoMedal(this.el);
     this.renderItem(null, 0);
   }
 
@@ -251,7 +270,7 @@ export class Hud {
 
     // leaderboard (rebuild only when it changes)
     const sorted = rank(karts);
-    for (const k of karts) this.colors.set(k.name, kartColor(k));
+    for (const k of karts) this.colors.set(k.name, this.teamColorOf?.(k) ?? kartColor(k));
     const top = sorted.slice(0, 5);
     const myPos = sorted.indexOf(player);
     const rows = top.map((k) => [k, sorted.indexOf(k)] as const);
@@ -278,18 +297,21 @@ export class Hud {
       if (this.bigOpen) this.minimap.draw(this.bigCv, player, karts, false);
     }
 
-    // respawn countdown
+    // respawn countdown (legacy band)
     if (this.respawnTimer > 0) {
       this.respawnTimer -= dt;
       const n = Math.max(1, Math.ceil(this.respawnTimer));
       this.respawnN.textContent = String(n);
-      this.death.setCount(n);
       if (this.respawnTimer <= 0) this.respawnEl.classList.remove('on');
     }
     if (this.death.active) {
-      if (this.deathKiller) this.death.setKillerHp(this.deathKiller.alive ? this.deathKiller.hp : 0);
+      // the ring follows the kart's own (game-time) timer, so slow-mo / hit-stop never desync it
+      const dk = this.deathKiller;
+      this.death.update(player.respawnTimer, dk ? (dk.alive ? dk.hp : 0) : null, this.modeLine?.());
       if (player.alive) this.hideDeath();
     }
+    if (player.alive) this.lifeT += dt;
+    this.updateSpawnShield(player);
     if (player.alive && this.respawnTimer > 0) {
       this.respawnTimer = 0;
       this.respawnEl.classList.remove('on');
@@ -347,6 +369,13 @@ export class Hud {
     }
   }
 
+  /** item roulette landed: the slot flashes once in the weapon colour (it is live now) */
+  flashItem() {
+    this.itemEl.classList.remove('ready');
+    void this.itemEl.offsetWidth;
+    this.itemEl.classList.add('ready');
+  }
+
   private renderItem(id: Kart['item'], ammo: number) {
     if (!id) {
       this.itemEl.className = 'bk-item pl empty';
@@ -357,7 +386,7 @@ export class Hud {
     const def = ITEMS[id];
     this.itemEl.className = 'bk-item pl';
     this.itemEl.style.setProperty('--ic', def.color);
-    this.itemEl.innerHTML = `<div class="ic">${ICONS[id]}</div><div class="tx"><div class="nm">${def.name}</div><div class="hn"><kbd>SPACE</kbd>Fire</div></div><div class="am"><span class="num">${ammo}</span><span class="lbl">AMMO</span></div>`;
+    this.itemEl.innerHTML = `<div class="ic">${ICONS[id]}</div><div class="tx"><div class="nm">${def.name}</div><div class="hn">${isTouchDevice() ? '<kbd>TAP</kbd>Fire button' : '<kbd>SPACE</kbd>Fire'}</div></div><div class="am"><span class="num">${ammo}</span><span class="lbl">AMMO</span></div>`;
   }
 
   /** Arena layout, pickup spots and mode objectives for the minimap. Call once after the mode runner exists. */
@@ -386,20 +415,33 @@ export class Hud {
     }
   }
 
-  killFeed(killer: string | null, victim: string, weapon: string, playerName?: string) {
+  /**
+   * One kill feed line. Names are tinted with their team (team modes) or livery colour; the player's own
+   * knock-outs get a KO / streak tag; self and arena deaths say why. `opts.streak`: the killer's streak.
+   */
+  killFeed(killer: string | null, victim: string, weapon: string, playerName?: string, opts: { streak?: number; ally?: string | null } = {}) {
     if (playerName && victim === playerName) this.lastDeath = { killer, weapon };
-    const icon = (ICONS as Record<string, string>)[weapon] ?? ICONS.skull;
-    const color = (ITEMS as Record<string, { color: string }>)[weapon]?.color ?? '#ffffff';
+    const self = !killer || killer === victim;
+    const icon = (ICONS as Record<string, string>)[self && weapon === 'wall' ? 'wall' : weapon] ?? ICONS.skull;
+    const color = (ITEMS as Record<string, { color: string }>)[weapon]?.color ?? '#f2efe8';
     const e = el('div', 'e');
     const me = playerName && (killer === playerName || victim === playerName);
     if (me) e.classList.add('me');
+    if (self) e.classList.add('self');
+    if (opts.ally) {
+      e.classList.add('ally');
+      e.style.setProperty('--ally', opts.ally);
+    }
     const kc = killer ? this.colors.get(killer) : undefined;
     const vc = this.colors.get(victim);
     if (kc) e.style.setProperty('--kc', kc);
     if (vc) e.style.setProperty('--vc', vc);
-    e.innerHTML = killer
-      ? `<span class="kl">${esc(killer)}</span><span class="w" style="color:${color}">${icon}</span><span class="x">${esc(victim)}</span>`
-      : `<span class="w" style="color:${color}">${icon}</span><span class="x">${esc(victim)}</span>`;
+    const st = opts.streak ?? 0;
+    const tag = !self && st >= 2 ? `<span class="ko">x${st}</span>` : '';
+    const why = self ? `<span class="why">${killer === victim ? 'own blast' : weapon === 'wall' ? 'wrecked' : 'arena'}</span>` : '';
+    e.innerHTML = !self
+      ? `<span class="kl">${esc(killer!)}</span><span class="w" style="color:${color}">${icon}</span><span class="x">${esc(victim)}</span>${tag}`
+      : `<span class="w" style="color:${color}">${icon}</span><span class="x">${esc(victim)}</span>${why}`;
     this.feedEl.prepend(e);
     // trim: the oldest live entries slide out instead of vanishing
     const live = [...this.feedEl.children].filter((c) => !c.classList.contains('out'));
@@ -411,11 +453,9 @@ export class Hud {
     setTimeout(() => e.remove(), 5600);
   }
 
-  toast(text: string) {
-    const t = el('div', 'bk-toast', `<span>${esc(text)}</span>`);
-    this.toastsEl.prepend(t);
-    while (this.toastsEl.children.length > 3) this.toastsEl.lastElementChild!.remove();
-    setTimeout(() => t.remove(), 2500);
+  /** In-match callout (centre-top race plate, src/ui/notify.ts). Tone is guessed from the text when omitted. */
+  toast(text: string, tone?: CalloutTone) {
+    callout(text, { tone, host: this.toastsEl });
   }
 
   /**
@@ -444,7 +484,7 @@ export class Hud {
     else if (aid === P.id && vid !== P.id) add(this.dealt, vid);
   }
 
-  /** Blood Raven death sequence + recap card. Hidden automatically when the player is alive again. */
+  /** Death sequence overlay (kill cam banner + respawn panel). Hidden automatically when the player is alive again. */
   showDeath(o: DeathOpts = {}) {
     const P = this.player;
     const byId = (id: number | null | undefined) => (id == null || id < 0 || id === P?.id ? null : this.karts.find((k) => k.id === id) ?? null);
@@ -453,28 +493,77 @@ export class Hud {
     const item = o.item ?? this.lastDeath?.weapon ?? null;
     const seconds = o.respawnIn ?? 3;
     this.deathKiller = killer;
-    const taken: DamageRow[] = [...this.taken]
-      .map(([id, a]) => {
-        const k = id >= 0 ? this.karts.find((x) => x.id === id) : undefined;
-        return { name: k ? k.name : 'Arena', color: k ? kartColor(k) : '#6c6b66', hits: a.hits, dmg: a.dmg, items: a.items };
-      })
-      .sort((a, b) => b.dmg - a.dmg);
-    const d = killer ? this.dealt.get(killer.id) : undefined;
+    let dealt = 0;
+    for (const a of this.dealt.values()) dealt += a.dmg;
+    const kname = killer ? killer.name : name && name !== P?.name ? name : null;
+    const cause: DeathCause = o.cause ?? (kname ? 'kill' : 'arena');
     this.death.show({
-      killer: killer ? { name: killer.name, color: kartColor(killer), hp: killer.hp } : name && name !== P?.name ? { name, color: this.colors.get(name) ?? '#6c6b66', hp: 0 } : null,
+      killer:
+        cause === 'kill' && kname
+          ? {
+              name: kname,
+              color: killer ? (this.teamColorOf?.(killer) ?? kartColor(killer)) : (this.colors.get(kname) ?? '#6c6b66'),
+              hp: killer ? killer.hp : 0,
+              number: killer ? (killer.mesh.look as { number?: number }).number : undefined,
+            }
+          : null,
       item,
-      taken,
-      dealt: killer ? { hits: d?.hits ?? 0, dmg: d?.dmg ?? 0 } : null,
+      cause,
+      life: { kos: Math.max(0, (P?.kills ?? 0) - this.lifeKills0), dmg: dealt, secs: this.lifeT },
       seconds,
+      place: o.place,
+      modeLine: this.modeLine?.() ?? '',
+      teamColor: o.teamColor ?? null,
     });
+    this.el.classList.add('dead');
     this.respawnEl.classList.remove('on');
-    this.respawnTimer = seconds;
+    this.respawnTimer = 0;
+  }
+
+  /** Kill cam over: tuck the banner away (the respawn panel stays). */
+  skipKillCam() {
+    this.death.skip();
+  }
+
+  get killCamSkipped() {
+    return this.death.skipped;
+  }
+
+  /** Elimination modes: name of the kart the camera follows. */
+  setSpectating(name: string | null) {
+    this.death.setSpectating(name);
+  }
+
+  /** The player's knock-out medal (streak, victim, weapon). */
+  koMedal(streak: number, victim: Kart, item: string | null, payback = false) {
+    this.ko.show(streak, victim.name, this.teamColorOf?.(victim) ?? kartColor(victim), { payback, item });
+  }
+
+  /** Spawn protection strip above the HP bar while the player's invulnerability runs. */
+  private updateSpawnShield(P: Kart) {
+    const t = P.alive ? P.invulnTime : 0;
+    if (t <= 0) {
+      if (this.spawnSh?.classList.contains('on')) this.spawnSh.classList.remove('on');
+      this.spawnShMax = 0;
+      return;
+    }
+    if (!this.spawnSh) {
+      this.spawnSh = el('div', 'bk-spawnsh', '<span class="lbl">Spawn shield</span><div class="bar"><i></i></div>');
+      this.el.querySelector('.bk-center')?.prepend(this.spawnSh);
+      this.spawnShBar = this.spawnSh.querySelector('.bar i');
+    }
+    if (t > this.spawnShMax) this.spawnShMax = t;
+    if (!this.spawnSh.classList.contains('on')) this.spawnSh.classList.add('on');
+    this.spawnShBar!.style.transform = `scaleX(${(t / this.spawnShMax).toFixed(3)})`;
   }
 
   /** Clears the death card and starts a fresh damage log (call on respawn). */
   hideDeath() {
     this.death.hide();
+    this.el.classList.remove('dead');
     this.deathKiller = null;
+    this.lifeT = 0;
+    this.lifeKills0 = this.player?.kills ?? 0;
     this.taken.clear();
     this.dealt.clear();
     this.lastDeath = null;
@@ -482,8 +571,8 @@ export class Hud {
   }
 
   /**
-   * Legacy entry point (match.ts calls this on the player's death): now plays the Blood Raven death
-   * sequence. The classic band overlay is kept in the DOM for API compatibility but no longer shown.
+   * Legacy entry point: plays the death sequence. The classic band overlay is kept in the DOM for API
+   * compatibility but no longer shown.
    */
   showRespawn(seconds: number, killer?: string) {
     this.showDeath({ killerName: killer, respawnIn: seconds });
@@ -561,6 +650,7 @@ export class Hud {
     window.removeEventListener('keydown', this.onKey, true);
     unmountTouch();
     this.death.destroy();
+    this.ko.destroy();
     this.el.remove();
     this.tags.clear();
   }

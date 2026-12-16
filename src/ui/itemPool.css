@@ -1,0 +1,37 @@
+/* crate pool picker (src/ui/itemPool.ts) */
+.ipool-hd { display: flex; align-items: baseline; justify-content: space-between; gap: 1em; }
+.ipool-n { font: 800 0.8em/1 var(--font-label); letter-spacing: 0.12em; color: var(--text-dim); }
+.ipool-presets { display: flex; flex-wrap: wrap; gap: 0.4em; margin: 0.3em 0 0.6em; }
+.ipool-presets button {
+  font: 800 0.78em/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim);
+  background: var(--bg-3, #1a2029); border: 1.5px solid var(--bd, #2c3440); border-radius: 0.4em; padding: 0.55em 0.9em; cursor: pointer;
+}
+.ipool-presets button:hover { color: var(--text); border-color: var(--hl, #8a94a6); }
+.ipool-presets button.on { color: var(--text); border-color: var(--text); }
+.ipool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.6em, 1fr)); gap: 0.4em; }
+.ipool-it {
+  display: flex; flex-direction: column; align-items: center; gap: 0.3em; padding: 0.5em 0.2em 0.45em; cursor: pointer;
+  background: rgba(242, 239, 232, 0.03); border: 1.5px solid var(--bd, #2c3440); border-radius: 0.5em; color: var(--text-mute, #6b7484);
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.ipool-it i { width: 2.2em; height: 2.2em; display: grid; place-items: center; color: inherit; opacity: 0.45; }
+.ipool-it i svg { width: 100%; height: 100%; }
+.ipool-it b { font: 900 italic 0.72em/1 var(--font-display); letter-spacing: 0.04em; white-space: nowrap; }
+.ipool-it:hover { border-color: var(--hl, #8a94a6); }
+.ipool-it.on { color: var(--ic); border-color: var(--ic); background: color-mix(in srgb, var(--ic) 12%, #0d1118); }
+.ipool-it.on i { opacity: 1; }
+.ipool-it.on b { color: var(--text); }
+.ipool-msg { min-height: 1.2em; margin: 0.4em 0 0; font: 700 0.75em/1.2 var(--font-label); letter-spacing: 0.08em; text-transform: uppercase; color: var(--blaze, #ff5a14); }
+.ipool.shake .ipool-grid { animation: ipool-shake 260ms; }
+@keyframes ipool-shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+.ipool-pop.ro .ipool-presets, .ipool-pop.ro .ipool-msg { display: none; }
+.ipool-pop.ro .ipool-it { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .ipool.shake .ipool-grid { animation: none; } }
+.ipool-open {
+  font: 800 0.8em/1.1 var(--font-label); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text); text-align: left;
+  background: var(--bg-3, #1a2029); border: 1.5px solid var(--bd, #2c3440); border-radius: 0.4em; padding: 0.55em 0.8em; cursor: pointer;
+  max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ipool-open:hover { border-color: var(--hl, #8a94a6); }
+.rm-create .ipool { margin-top: 0.4em; }
+.rm-create .ipool-grid { grid-template-columns: repeat(auto-fill, minmax(4.9em, 1fr)); }

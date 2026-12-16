@@ -41,6 +41,8 @@ export interface Settings {
   victory: string;
   /** Saved kart look per body id (BODIES[i].id). The top-level kart fields are the working copy of the equipped body. */
   bodyLooks: Record<string, BodyLook>;
+  /** solo crate pool (item ids); absent = every item. Online rooms use the host's pool instead. */
+  itemPool?: string[];
   /** imported driver figure (DRIVER_MODELS id); '' = stock pilot */
   driverModel: string;
   /** Equipped imported kart id ('' for a procedural body). Not stored: a live accessor over `body` added by
@@ -190,6 +192,7 @@ export function sanitizeSettings(s: Settings): Settings {
     if (bl.rimColor && !/^#[0-9a-f]{6}$/i.test(bl.rimColor) && !RIM_COLORS.some((c) => c.id === bl.rimColor)) bl.rimColor = '';
   }
   if (typeof s.driverModel !== 'string') s.driverModel = '';
+  if (s.itemPool !== undefined && (!Array.isArray(s.itemPool) || s.itemPool.some((x) => typeof x !== 'string'))) delete s.itemPool;
   if (!Object.getOwnPropertyDescriptor(s, 'kartBody')?.get)
     Object.defineProperty(s, 'kartBody', {
       enumerable: false,

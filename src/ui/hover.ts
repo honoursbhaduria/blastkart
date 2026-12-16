@@ -60,12 +60,14 @@ export function installTooltips() {
   if (installed || typeof document === 'undefined') return;
   installed = true;
   document.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return; // touch: long-press below
     const t = tipTarget(e.target);
     if (t === tipFor) return;
     hide();
     if (t) showTimer = window.setTimeout(() => t.isConnected && show(t), 350);
   });
   document.addEventListener('pointerout', (e) => {
+    if (e.pointerType === 'touch') return;
     if (tipFor && !tipFor.contains(e.relatedTarget as Node | null)) hide();
     else if (!tipFor) clearTimeout(showTimer);
   });
@@ -75,6 +77,21 @@ export function installTooltips() {
   });
   document.addEventListener('focusout', hide);
   document.addEventListener('pointerdown', hide, true);
+  // touch screens have no hover: press and hold a [data-tip] element to read its tip; it stays up briefly after lifting
+  let touchHide = 0;
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    clearTimeout(touchHide);
+    const t = tipTarget(e.target);
+    if (t) showTimer = window.setTimeout(() => t.isConnected && show(t), 420);
+  });
+  const touchEnd = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch') return;
+    clearTimeout(showTimer);
+    if (tipFor || tipEl?.classList.contains('on')) touchHide = window.setTimeout(hide, 1800);
+  };
+  document.addEventListener('pointerup', touchEnd);
+  document.addEventListener('pointercancel', touchEnd);
   window.addEventListener('scroll', hide, true);
 }
 

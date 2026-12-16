@@ -1363,7 +1363,7 @@ export function openShop(root: HTMLElement): PopupHandle {
       const hit = findCatalogItem(key);
       if (hit && !isEquipped(key)) {
         equip(hit.cat, hit.item.id);
-        notify({ kind: 'success', title: `Equipped ${hit.item.name}`, duration: 2200 });
+        notify({ kind: 'success', eyebrow: 'Equipped', title: hit.item.name, duration: 2200 });
         draw();
       }
       return;

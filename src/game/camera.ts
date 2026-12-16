@@ -30,6 +30,15 @@ export class ChaseCamera {
   private fovPunch = 0;
   /** distance multiplier (e.g. zoom out on the death cam) */
   zoom = 1;
+  /** kill cam: radians/s the framing orbits around the followed kart (0 = normal chase) */
+  orbitRate = 0;
+  private orbit = 0;
+  /** world anchor the camera frames; glides between karts when the followed kart changes */
+  private anchor = new THREE.Vector3();
+  private anchorFrom = new THREE.Vector3();
+  private anchorK: Kart | null = null;
+  private glide = 0;
+  private glideDur = 0.9;
   /** roofed sections of the current map (tunnels): the camera stays inside and under the roof */
   volumes: CamVolume[] = [];
   private inVol = 0;
@@ -68,6 +77,15 @@ export class ChaseCamera {
 
   snap() {
     this.first = true;
+    this.orbit = 0;
+    this.orbitRate = 0;
+    this.glide = 0;
+  }
+
+  /** Ease from the current framing to the next kart passed to update() over `seconds` (no hard cut). */
+  glideNext(seconds = 0.9) {
+    this.glideDur = Math.max(0.05, seconds);
+    this.anchorK = null;
   }
 
   update(dt: number, k: Kart) {
@@ -79,8 +97,32 @@ export class ChaseCamera {
     let dyaw = k.yaw - this.yawLag;
     dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
     this.yawLag += dyaw * Math.min(1, dt * (k.drifting ? 3.2 : 5.5));
-    const fx = Math.sin(this.yawLag);
-    const fz = Math.cos(this.yawLag);
+    // kill cam orbit: swing the framing around the followed kart; unwinds smoothly when it stops
+    if (this.orbitRate !== 0) this.orbit += this.orbitRate * dt;
+    else if (this.orbit !== 0) {
+      const o = Math.atan2(Math.sin(this.orbit), Math.cos(this.orbit));
+      this.orbit = Math.abs(o) < 1e-3 ? 0 : o - o * Math.min(1, dt * 3);
+    }
+    const fx = Math.sin(this.yawLag + this.orbit);
+    const fz = Math.cos(this.yawLag + this.orbit);
+    // anchor: follows the kart exactly, except right after a target change (glide, eased)
+    if (k !== this.anchorK) {
+      if (!this.first && this.anchorK !== k) {
+        this.anchorFrom.copy(this.anchor);
+        this.glide = 1;
+      }
+      this.anchorK = k;
+    }
+    if (this.glide > 0 && !this.first) {
+      this.glide = Math.max(0, this.glide - dt / this.glideDur);
+      const u = 1 - this.glide;
+      const e = u * u * (3 - 2 * u);
+      this.anchor.lerpVectors(this.anchorFrom, k.pos, e);
+    } else {
+      this.glide = 0;
+      this.anchor.copy(k.pos);
+    }
+    const A = this.anchor;
 
     // Springs act on the OFFSET from the kart, not on world position: a spring chasing a moving
     // target trails it by ~2v/omega (≈5 m at top speed), which made the kart shrink away when fast.
@@ -88,7 +130,8 @@ export class ChaseCamera {
     const dist = (5.9 + speedK * 0.5 + (boosting ? 0.35 : 0)) * this.zoom;
     const height = (2.55 + speedK * 0.2) * this.zoom;
     this.tmpOff.set(-fx * dist, height, -fz * dist);
-    const ahead = 3.5 + speedK * 2;
+    // while orbiting (kill cam) frame the kart itself rather than the road ahead of it
+    const ahead = (3.5 + speedK * 2) * (this.orbitRate !== 0 || this.orbit !== 0 ? 0.15 : 1);
     const kf = k.forward();
     this.tmpLook.set(kf.x * ahead, 0.9, kf.y * ahead);
 
@@ -102,8 +145,8 @@ export class ChaseCamera {
     }
     spring(this.off, this.vel, this.tmpOff, 10, dt);
     spring(this.lookOff, this.lookVel, this.tmpLook, 12, dt);
-    this.pos.set(k.pos.x + this.off.x, this.off.y, k.pos.z + this.off.z);
-    this.look.set(k.pos.x + this.lookOff.x, this.lookOff.y, k.pos.z + this.lookOff.z);
+    this.pos.set(A.x + this.off.x, this.off.y, A.z + this.off.z);
+    this.look.set(A.x + this.lookOff.x, this.lookOff.y, A.z + this.lookOff.z);
     this.constrain(k, dt);
 
     const targetFov = 62 + speedK * 5 + (boosting ? 4 : 0);

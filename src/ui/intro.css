@@ -1,106 +1,146 @@
-/* Match intro: a starting-grid title card. Asphalt shutters slam shut, the arena's own render fades in behind
-   as a darkened full-bleed backdrop with a slow Ken Burns drift, the timing board comes up (arena kicker,
-   huge mode title, joined timing tiles), the plan sits right, the bolted gantry fills with load progress.
-   Exit: lights out -> green + flash frame + gantry shudder -> shutters split (ease-in). Solid fills only. */
-.mintro {
+/* Match loading screen. The arena render fills the screen with a slow push-in; a solid slanted plate on the
+   left carries the arena / mode; the starting grid and the real stage bar sit along the bottom.
+   Solid fills only (no gradients), cut corners, race italic. Exit: the plate slides left, the grid drops,
+   the picture scales a touch and dissolves into the live flyover. */
+.mi-root {
   position: fixed; inset: 0; z-index: 2500; overflow: hidden; pointer-events: auto; cursor: progress;
-  font-family: var(--font-text); color: var(--text); font-size: clamp(11px, 1.48vh, 18px);
+  font-family: var(--font-text); color: var(--text); font-size: clamp(8px, 1.42vh, 17px);
+  background: #0b0d11; animation: mi-in 220ms ease-out both;
 }
-.mi-shut { position: absolute; left: -2%; right: -2%; height: 50.5%; background: #0a0c10 var(--asphalt, none) 0 0 / 256px 256px repeat; animation: mi-shut 300ms cubic-bezier(0.7, 0, 0.3, 1) both; }
-.mi-shut.t { top: 0; --from: -101%; }
-.mi-shut.b { bottom: 0; --from: 101%; animation-delay: 30ms; background-position: 0 -49.5vh; }
 
-/* backdrop: the arena render, darkened, drifting */
-.mi-bg { position: absolute; inset: 0; overflow: hidden; box-shadow: inset 0 0 24vh rgba(0, 0, 0, 0.75); animation: mi-fade 520ms ease-out 260ms both; }
-.mi-hero { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturate(0.7) brightness(0.62); transform-origin: 60% 45%; animation: mi-kb 18s ease-in-out infinite alternate; }
-.mi-dim { position: absolute; inset: 0; background: #080a0e; opacity: 0.5; }
-.mi-shade { position: absolute; top: -10%; bottom: -10%; left: -14%; width: 66%; background: #080a0e; opacity: 0.7; filter: blur(9vw); }
-.mintro.mi-noimg .mi-hero { display: none; }
-.mintro.mi-noimg .mi-bg { background: #0a0c10 var(--asphalt, none) 0 0 / 256px 256px repeat; }
-.mi-flash { position: absolute; inset: 0; z-index: 3; background: #f2efe8; opacity: 0; pointer-events: none; }
+/* backdrop: the arena render, pushed in slowly; a solid veil keeps text readable */
+.mi-bg { position: absolute; inset: 0; overflow: hidden; }
+.mi-hero { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.02); transform-origin: 62% 48%; transition: opacity 420ms ease-out; will-change: transform; }
+.mi-root.mi-imgready .mi-hero { opacity: 1; animation: mi-push 16s cubic-bezier(0.25, 0.1, 0.25, 1) both; }
+.mi-veil { position: absolute; inset: 0; background: #07090c; opacity: 0.36; }
+.mi-root.mi-noimg .mi-bg { background: #0d1015; }
+.mi-plate {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 54%; background: #0a0c10; opacity: 0.84;
+  clip-path: polygon(0 0, 100% 0, 78% 100%, 0 100%); animation: mi-plate-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms both;
+}
 
-.mi-body { position: absolute; inset: 0; z-index: 2; display: grid; grid-template-rows: auto 1fr auto; padding: 3em 5.5em 3.4em; }
+.mi-body { position: absolute; inset: 0; z-index: 2; display: grid; grid-template-rows: auto 1fr auto auto; padding: 2.6em 4.4em 2.6em; }
 
-/* header: mark slot, sub line, running clock */
-.mi-top { display: flex; align-items: center; gap: 1.4em; padding-bottom: 1.1em; border-bottom: 1px solid rgba(242, 239, 232, 0.12); animation: mi-rise 320ms var(--ease) 380ms both; }
-.mi-mark svg { width: 2.2em; height: 2.2em; display: block; }
+/* header */
+.mi-top { display: flex; align-items: center; gap: 1.3em; animation: mi-rise 320ms var(--ease) 140ms both; }
+.mi-mark svg { width: 2.4em; height: 2.4em; display: block; }
 .mi-sub { font: 600 1em/1 var(--font-label); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-dim); }
-.mi-tick { margin-left: auto; display: flex; align-items: center; gap: 0.6em; font: 600 1.5em/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--text-dim); }
-.mi-tick i { width: 0.36em; height: 0.36em; border-radius: 50%; background: var(--danger); animation: mi-blink 1s steps(1) infinite; }
+.mi-facts { margin-left: auto; display: flex; gap: 2.4em; }
+.mi-facts span { display: flex; align-items: baseline; gap: 0.6em; }
+.mi-facts small { font: 600 0.85em/1 var(--font-label); letter-spacing: 0.22em; text-transform: uppercase; color: var(--text-mute); }
+.mi-facts b { font: 800 italic 1.9em/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--text); }
 
-/* main: board + plan */
-.mi-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5em; min-height: 0; }
-.mi-board { min-width: 0; }
-.mi-map { display: flex; align-items: center; gap: 0.9em; font: 700 1.45em/1 var(--font-label); letter-spacing: 0.24em; text-transform: uppercase; color: var(--blaze); animation: mi-slide 380ms var(--ease) 460ms both; }
-.mi-map i { width: 2.6em; height: 3px; background: var(--blaze); }
-.mi-mode { margin: 0.22em 0 0; font: 900 italic clamp(76px, 9.4vw, 200px)/0.84 var(--font-display); text-transform: uppercase; letter-spacing: 0.004em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 0.08em; }
-.mi-mode span { display: inline-block; animation: mi-slam 460ms cubic-bezier(0.2, 1.2, 0.35, 1) 420ms both; }
+/* title block */
+.mi-title { align-self: center; min-width: 0; max-width: 62%; }
+.mi-kick { display: flex; align-items: center; gap: 0.8em; font: 700 1.2em/1 var(--font-label); letter-spacing: 0.3em; text-transform: uppercase; color: var(--text-dim); animation: mi-slide 380ms var(--ease) 200ms both; }
+.mi-kick i { width: 2.6em; height: 0.22em; background: var(--text); transform: skewX(-20deg); }
+.mi-map { margin: 0.12em 0 0; font: 900 italic clamp(54px, 10.5vw, 210px)/0.84 var(--font-display); text-transform: uppercase; letter-spacing: 0.004em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0.04em 0.1em 0.02em 0; }
+.mi-map span { display: inline-block; animation: mi-slam 480ms cubic-bezier(0.2, 1.2, 0.35, 1) 220ms both; }
+.mi-mode { display: flex; align-items: center; gap: 1.2em; margin-top: 0.9em; min-width: 0; animation: mi-rise 340ms var(--ease) 380ms both; }
+.mi-mode b {
+  flex: none; padding: 0.3em 1.1em 0.26em 0.9em; background: var(--text); color: #0b0d11;
+  font: 900 italic 2.1em/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 0.5em) 100%, 0 100%);
+}
+.mi-rules { min-width: 0; font: 500 1.18em/1.3 var(--font-text); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* timing tiles: one joined strip, 1px solid seams */
-.mi-cells { display: inline-grid; grid-template-columns: repeat(4, auto); gap: 1px; margin-top: 2.6em; background: #2a313b; border: 1px solid #2a313b; border-radius: 0.35em; overflow: hidden; animation: mi-rise 340ms var(--ease) 620ms both; }
-.mi-cell { display: flex; flex-direction: column; gap: 0.8em; min-width: 9.4em; padding: 1em 1.4em 1.1em; background: #0a0c10; }
-.mi-cell small { font: 600 0.82em/1 var(--font-label); letter-spacing: 0.24em; color: var(--text-mute); }
-.mi-cell b { font: 800 3.3em/0.86 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; color: var(--text); }
-.mi-cell.mi-grid { box-shadow: inset 0 3px 0 var(--blaze); min-width: 11.5em; }
-.mi-cell.mi-grid small { color: var(--blaze); }
-.mi-cell.mi-grid span { display: flex; align-items: baseline; gap: 0.35em; }
-.mi-cell.mi-grid b { color: var(--blaze); }
-.mi-cell.mi-grid em { font: 600 1.6em/1 var(--font-display); font-style: normal; color: var(--text-dim); }
+/* starting grid: adapts to 2-16 karts (see renderGrid). Placeholders reserve the space but stay hidden. */
+.mi-gridwrap { min-width: 0; margin-bottom: 1.6em; }
+.mi-root:not(.mi-gridready) .mi-gridwrap { visibility: hidden; }
+.mi-root.mi-gridready .mi-gridwrap { animation: mi-rise 360ms var(--ease) both; }
+.mi-gridhead { display: flex; justify-content: center; align-items: baseline; gap: 1em; margin-bottom: 0.7em; font: 700 0.95em/1 var(--font-label); letter-spacing: 0.26em; text-transform: uppercase; color: var(--text-dim); }
+.mi-gridhead em { font-style: normal; color: var(--text-mute); letter-spacing: 0.18em; }
+.mi-grid { --slot: 15em; --gap: 0.45em; min-width: 0; }
+.mi-grid.sz-l { --slot: 17em; font-size: 1.12em; }
+.mi-grid.sz-m { --slot: 14em; }
+.mi-grid.sz-s { --slot: 12em; font-size: 0.9em; }
+.mi-slots { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, var(--slot))); gap: var(--gap); min-width: 0; }
+.mi-grid.ffa .mi-slots { justify-content: center; }
+/* teams: two sides around a VS, slots hug the middle */
+.mi-grid.teams { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: end; gap: 1.1em; }
+.mi-side { min-width: 0; display: flex; flex-direction: column; gap: 0.45em; }
+.mi-side.s0 { align-items: flex-end; }
+.mi-side.s1 { align-items: flex-start; }
+.mi-side .mi-slots { width: 100%; }
+.mi-side.s0 .mi-slots { justify-content: end; direction: rtl; }
+.mi-side.s0 .mi-slots > * { direction: ltr; }
+.mi-side.s1 .mi-slots { justify-content: start; }
+.mi-sidehead { display: flex; align-items: baseline; gap: 0.6em; padding-bottom: 0.25em; border-bottom: 0.18em solid var(--team); }
+.mi-sidehead b { font: 900 italic 1.5em/1 var(--font-display); letter-spacing: 0.04em; color: var(--team); }
+.mi-sidehead em { font: 700 0.9em/1 var(--font-label); font-style: normal; letter-spacing: 0.16em; color: var(--text-mute); }
+.mi-vs { align-self: center; font: 900 italic 2.2em/1 var(--font-display); font-style: italic; color: var(--text-mute); }
+.mi-car {
+  position: relative; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 0.6em; align-items: center;
+  padding: 0.65em 0.8em 0.6em 0.7em; background: #0d1015; border-top: 0.22em solid var(--team, #2b323d);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 0.7em), calc(100% - 0.7em) 100%, 0 100%);
+  animation: mi-car 320ms var(--ease) calc(var(--i) * 35ms) both;
+}
+.mi-car .mi-p { position: absolute; top: 0.45em; right: 0.6em; font: 800 italic 0.95em/1 var(--font-display); color: var(--text-mute); letter-spacing: 0.04em; }
+.mi-car .mi-helm { grid-row: 1 / 3; width: 2.9em; height: 2.55em; }
+.mi-car .mi-helm svg { display: block; width: 100%; height: 100%; }
+.mi-car .mi-no { font: 900 italic 1.5em/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--text); padding-right: 1.6em; }
+.mi-car .mi-nm { min-width: 0; font: 600 0.98em/1.2 var(--font-label); letter-spacing: 0.04em; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mi-car .mi-nm em { margin-left: 0.5em; font-style: normal; font-weight: 700; font-size: 0.82em; letter-spacing: 0.18em; text-transform: uppercase; color: var(--text); }
+.mi-car.me { background: #191d24; transform: translateY(-0.3em); }
+.mi-car.me .mi-nm { color: var(--text); }
+/* small slots (2 rows / big sides): helmet shrinks so 8 per side still fits */
+.mi-grid.sz-s .mi-car { padding: 0.5em 0.6em 0.5em 0.55em; column-gap: 0.45em; }
+.mi-grid.sz-s .mi-helm { width: 2.2em; height: 1.95em; }
+.mi-grid.sz-s .mi-no { font-size: 1.3em; }
 
-.mi-plan { margin: 0; width: min(38vh, 27vw); animation: mi-plan 420ms var(--ease) 520ms both; }
-.mi-plan-svg { aspect-ratio: 1; padding: 0.45em; background: #0a0c10; border: 1px solid #2f3640; border-top-color: #404957; border-radius: 0.35em; box-shadow: 0 1.4em 3em rgba(0, 0, 0, 0.5); }
-.mi-plan-svg svg { display: block; width: 100%; height: 100%; }
+/* footer: rotating tip + the real stage bar */
+.mi-foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: end; gap: 3em; animation: mi-rise 320ms var(--ease) 560ms both; }
+.mi-tip { display: flex; align-items: center; gap: 1em; min-width: 0; }
+.mi-tag { flex: none; font: 700 0.85em/1 var(--font-label); letter-spacing: 0.24em; text-transform: uppercase; color: var(--text-mute); padding-right: 1em; border-right: 1px solid #2c3440; }
+.mi-tipt { position: relative; flex: 1; min-width: 0; height: 1.3em; }
+.mi-tipt i { position: absolute; inset: 0; font: 500 italic 1.14em/1.15 var(--font-text); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateY(0.4em); transition: opacity 300ms ease, transform 300ms ease; }
+.mi-tipt i.on { opacity: 1; transform: none; }
+.mi-load { min-width: 0; }
+.mi-loadtxt { display: flex; align-items: baseline; gap: 0.9em; margin-bottom: 0.6em; min-width: 0; }
+.mi-stage { font: 700 1.05em/1 var(--font-label); letter-spacing: 0.22em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
+.mi-detail { font: 600 0.95em/1 var(--font-label); font-style: normal; letter-spacing: 0.1em; color: var(--text-mute); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mi-pct { margin-left: auto; font: 900 italic 2.3em/0.8 var(--font-display); font-variant-numeric: tabular-nums; color: var(--text); }
+.mi-bar { display: flex; gap: 0.3em; height: 0.55em; }
+.mi-bar i { position: relative; display: block; min-width: 0.4em; background: #1a1f27; overflow: hidden; transform: skewX(-20deg); }
+.mi-bar u { position: absolute; inset: 0; background: var(--text); transform-origin: 0 50%; transform: scaleX(var(--f, 0)); transition: transform 180ms ease-out; }
+.mi-bar i.full u { background: var(--text); }
+.mi-root.ready .mi-bar u { background: var(--volt); transition-duration: 80ms; }
+.mi-root.ready .mi-stage { color: var(--volt); }
 
-/* footer: bolted gantry + tip */
-.mi-foot { display: flex; align-items: center; gap: 2.4em; padding-top: 1.6em; border-top: 1px solid rgba(242, 239, 232, 0.12); animation: mi-rise 320ms var(--ease) 700ms both; }
-.mi-gantry { position: relative; display: flex; gap: 0.75em; padding: 0.95em 1.2em; background: #0d1015; border: 1px solid #232933; border-top-color: #3a424f; border-radius: 0.45em; box-shadow: 0 0.9em 1.8em rgba(0, 0, 0, 0.5); }
-.mi-pod { display: flex; flex-direction: column; gap: 0.55em; padding: 0.5em; background: #101318; border: 1px solid #222832; border-top-color: #2f3642; border-radius: 0.4em; }
-.mi-pod i { position: relative; display: block; width: 2em; height: 2em; border-radius: 50%; background: #0b0d11; border: 0.2em solid #1b2028; box-shadow: inset 0 0.2em 0.35em rgba(0, 0, 0, 0.85); transition: background-color 60ms linear, border-color 60ms linear, box-shadow 60ms linear; }
-.mi-pod i::after { content: ''; position: absolute; left: 22%; top: 16%; width: 30%; height: 22%; border-radius: 50%; background: #fff; opacity: 0.06; transform: rotate(-30deg); }
-.mi-pod.on i { background: #ff2a17; border-color: #3a1410; box-shadow: inset 0 -0.15em 0.3em rgba(120, 0, 0, 0.55), 0 0 1.1em 0.2em rgba(255, 42, 23, 0.42), 0 0 3em 0.4em rgba(255, 42, 23, 0.14); }
-.mi-pod.on i::after { opacity: 0.4; }
-.mi-screw { position: absolute; width: 0.4em; height: 0.4em; border-radius: 50%; background: #1c2129; border: 1px solid #343c48; }
-.mi-screw:nth-of-type(1) { top: 0.32em; left: 0.32em; }
-.mi-screw:nth-of-type(2) { top: 0.32em; right: 0.32em; }
-.mi-screw:nth-of-type(3) { bottom: 0.32em; left: 0.32em; }
-.mi-screw:nth-of-type(4) { bottom: 0.32em; right: 0.32em; }
-.mi-tip { margin-left: auto; display: flex; align-items: center; gap: 1em; }
-.mi-tag { font: 600 0.85em/1 var(--font-label); letter-spacing: 0.24em; text-transform: uppercase; color: var(--blaze); padding-right: 1em; border-right: 1px solid #2c3440; }
-.mi-tipt { font: 500 1.1em/1 var(--font-text); font-variant-caps: all-small-caps; letter-spacing: 0.12em; color: var(--text-dim); white-space: nowrap; }
+/* exit: plate + text leave, the picture swells a touch and dissolves into the live flyover */
+.mi-root.out { pointer-events: none; cursor: auto; background: transparent; animation: none; }
+.mi-root.out .mi-plate { animation: mi-plate-out 380ms cubic-bezier(0.6, 0, 0.8, 0.4) both; }
+.mi-root.out .mi-body { animation: mi-body-out 300ms ease-in both; }
+.mi-root.out .mi-bg { animation: mi-bg-out 560ms cubic-bezier(0.4, 0, 0.6, 1) 60ms both; }
+.mi-root.cut .mi-plate, .mi-root.cut .mi-body, .mi-root.cut .mi-bg { animation-duration: 160ms; animation-delay: 0ms; }
 
-/* exit: lights out, green beat, content drops, shutters split with weight */
-.mintro.out { pointer-events: none; }
-.mintro.dark .mi-pod i { background: #0b0d11; border-color: #1b2028; box-shadow: inset 0 0.2em 0.35em rgba(0, 0, 0, 0.85); transition-duration: 0ms; }
-.mintro.dark .mi-pod i::after { opacity: 0.06; }
-.mintro.go .mi-flash { animation: mi-flashf 140ms steps(1) both; }
-.mintro.go .mi-gantry { animation: mi-shake 260ms linear both; }
-.mintro.out .mi-body, .mintro.out .mi-bg { animation: mi-body-out 170ms ease-in 40ms both; }
-.mintro.out .mi-shut { animation: mi-split 400ms cubic-bezier(0.7, 0, 0.84, 0) 150ms both; }
-.mintro.cut .mi-body, .mintro.cut .mi-bg { animation-delay: 0ms; }
-.mintro.cut .mi-shut { animation-delay: 0ms; animation-duration: 180ms; }
-
-@keyframes mi-shut { from { transform: translateY(var(--from)); } }
-@keyframes mi-split { from { transform: none; } to { transform: translateY(var(--from)); } }
-@keyframes mi-fade { from { opacity: 0; } }
-@keyframes mi-kb { from { transform: scale(1.04) translate(-1.2%, 0.6%); } to { transform: scale(1.14) translate(1.6%, -0.8%); } }
-@keyframes mi-slam { 0% { opacity: 0; transform: translateX(-0.4em) skewX(-8deg); } 60% { opacity: 1; } 100% { transform: none; } }
+@keyframes mi-in { from { opacity: 0; } }
+@keyframes mi-push { from { transform: scale(1.02); } to { transform: scale(1.12) translate(-0.8%, 0.4%); } }
+@keyframes mi-plate-in { from { transform: translateX(-102%); } }
+@keyframes mi-plate-out { to { transform: translateX(-104%); } }
+@keyframes mi-slam { 0% { opacity: 0; transform: translateX(-0.3em) skewX(-8deg); } 60% { opacity: 1; } 100% { transform: none; } }
 @keyframes mi-slide { from { opacity: 0; transform: translateX(-40px); } }
 @keyframes mi-rise { from { opacity: 0; transform: translateY(12px); } }
-@keyframes mi-plan { from { opacity: 0; transform: translateX(40px); } }
-@keyframes mi-blink { 50% { opacity: 0; } }
-@keyframes mi-body-out { to { opacity: 0; transform: translateY(-14px); } }
-@keyframes mi-flashf { 0% { opacity: 0.14; } 50% { opacity: 0.05; } 100% { opacity: 0; } }
-@keyframes mi-shake {
-  0% { transform: translate(0, 0); } 15% { transform: translate(-0.16em, 0.1em); } 30% { transform: translate(0.14em, -0.08em); }
-  45% { transform: translate(-0.08em, 0.06em); } 60% { transform: translate(0.06em, -0.03em); } 100% { transform: none; }
+@keyframes mi-car { from { opacity: 0; transform: translateY(0.8em); } }
+@keyframes mi-body-out { to { opacity: 0; transform: translateX(-2em); } }
+@keyframes mi-bg-out { to { opacity: 0; transform: scale(1.06); } }
+
+/* narrow / short screens */
+@media (max-aspect-ratio: 4/3) { .mi-title { max-width: 100%; } .mi-plate { width: 100%; clip-path: none; } .mi-grid.sz-l { font-size: 1em; } }
+@media (max-height: 560px) {
+  .mi-body { padding: 1.6em 2.4em 1.6em; }
+  .mi-car { grid-template-columns: minmax(0, 1fr); padding: 0.45em 0.5em; }
+  .mi-car .mi-helm { display: none; }
+  .mi-car .mi-p { display: none; }
+  .mi-car .mi-no { padding-right: 0; }
+  .mi-gridhead { display: none; }
+  .mi-rules { display: none; }
+  .mi-gridwrap { margin-bottom: 1em; }
 }
 
-@media (max-aspect-ratio: 4/3) { .mi-main { grid-template-columns: 1fr; } .mi-plan { display: none; } }
-.mi-reduce *, .mi-reduce .mi-shut { animation-duration: 1ms !important; animation-delay: 0ms !important; }
-.mi-reduce .mi-hero { animation: none !important; }
-.mi-reduce.out { animation: mi-fade-out 120ms linear both; }
+/* reduced motion: no push-in, no slides; plain fades only */
+.mi-reduce, .mi-reduce * { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+.mi-reduce.mi-imgready .mi-hero { animation: none !important; transform: none; }
+.mi-reduce.out { animation: mi-fade-out 160ms linear both !important; }
+.mi-reduce.out .mi-plate, .mi-reduce.out .mi-body, .mi-reduce.out .mi-bg { animation: none !important; }
 @keyframes mi-fade-out { to { opacity: 0; } }
-
-/* GO: every lamp turns green before the shutters split (wins over lights-out) */
-.mintro.go .mi-pod i { background: #1fe06a; border-color: #0e3a20; box-shadow: inset 0 -0.15em 0.3em rgba(0, 90, 30, 0.5), 0 0 1.1em 0.2em rgba(31, 224, 106, 0.42), 0 0 3em 0.4em rgba(31, 224, 106, 0.14); transition-duration: 60ms; }
-.mintro.go .mi-pod i::after { opacity: 0.4; }

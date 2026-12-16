@@ -82,6 +82,61 @@ export function applyShadowMode(renderer: THREE.WebGLRenderer, root: THREE.Objec
   });
 }
 
+/**
+ * Low tier texture budget for a freshly built map: drops normal / bump / AO maps (flat shading reads fine at
+ * Low's resolution) and halves any downloaded colour / roughness texture over 1024 px. GPU texture memory of a map falls
+ * by roughly 60-75 %. Runs once per match build; the textures are module-cached, so later Low matches reuse the
+ * slimmed copies (switching back to High restores full detail from the next page load).
+ */
+export function slimTexturesForLow(root: THREE.Object3D) {
+  const dropped = new Set<THREE.Texture>();
+  const kept = new Set<THREE.Texture>();
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+    if (!m) return;
+    for (const mat of Array.isArray(m) ? m : [m]) {
+      const r = mat as THREE.MeshStandardMaterial;
+      let changed = false;
+      for (const k of ['normalMap', 'bumpMap', 'aoMap', 'displacementMap'] as const) {
+        const t = r[k];
+        if (t) {
+          dropped.add(t);
+          r[k] = null;
+          changed = true;
+        }
+      }
+      for (const k of ['map', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) if (r[k]) kept.add(r[k]!);
+      if (changed) r.needsUpdate = true;
+    }
+  });
+  for (const t of dropped) if (!kept.has(t)) t.dispose();
+  for (const t of kept) halveTexture(t);
+}
+function halveTexture(t: THREE.Texture, tries = 0) {
+  const img = t.image as (HTMLImageElement | HTMLCanvasElement | ImageBitmap) & { width: number; height: number };
+  if ((t.userData as { bkSlim?: boolean }).bkSlim) return;
+  // TextureLoader textures get their image when the download lands
+  if (!img || !img.width) {
+    if (tries < 8) setTimeout(() => halveTexture(t, tries + 1), 1500);
+    return;
+  }
+  // only downloaded images: canvas textures may be redrawn live (score boards, LED walls)
+  if (!(img instanceof HTMLImageElement || (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap))) return;
+  if (img instanceof HTMLImageElement && !img.complete) {
+    img.addEventListener('load', () => halveTexture(t), { once: true });
+    return;
+  }
+  if (Math.max(img.width, img.height) <= 1024) return;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, img.width >> 1);
+  c.height = Math.max(1, img.height >> 1);
+  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+  t.image = c;
+  (t.userData as { bkSlim?: boolean }).bkSlim = true;
+  t.dispose(); // frees the full-size upload; the half-size one goes up on next use
+  t.needsUpdate = true;
+}
+
 // ---------------------------------------------------------------- change bus
 let current: Gfx | null = null;
 let settingsRef: Settings | null = null;
@@ -108,10 +163,15 @@ export function applyGfx(s: Settings = settingsRef!) {
 /** Point the bus at the live settings object; Auto detects the device tier on the first run. */
 export function initGfx(s: Settings) {
   settingsRef = s;
-  if (s.gfxPreset === 'auto' && !localStorage.getItem(AUTO_KEY)) {
-    applyGfxTier(s, detectTier());
-    localStorage.setItem(AUTO_KEY, s.gfxTier);
-    saveSettings(s);
+  if (!localStorage.getItem(AUTO_KEY)) {
+    const tier = detectTier();
+    localStorage.setItem(AUTO_KEY, tier);
+    // Auto takes the detected tier; the stock Medium default also drops to Low on a weak / <= 4 GB device
+    if (s.gfxPreset === 'auto' || (s.gfxPreset === 'medium' && tier === 'low')) {
+      if (s.gfxPreset === 'medium') s.gfxPreset = 'low';
+      applyGfxTier(s, tier);
+      saveSettings(s);
+    }
   }
   current = resolveGfx(s);
   fpsMeter.show(current.showFps);
@@ -147,10 +207,11 @@ export function detectTier(): GfxTier {
   }
   // software rasterisers and old integrated parts
   if (/swiftshader|llvmpipe|software|basic render|mesa offscreen/.test(gpu)) return 'low';
-  if (cores <= 2 || mem <= 2 || maxTex < 4096) return 'low';
+  // 4 GB and under: Low (texture memory, shadow maps and the full garage are what push small devices over)
+  if (cores <= 2 || mem <= 4 || maxTex < 4096) return 'low';
   if (/intel.*(hd|uhd) graphics [2-6]\d{2}\b|mali-[gt][0-7]\d\b|adreno.*[2-5]\d\d\b|powervr/.test(gpu)) return 'low';
   if (mobile) return mem >= 6 && /apple|adreno.*[6-9]\d\d|mali-g7[1-9]|immortalis/.test(gpu) ? 'medium' : 'low';
-  if (/intel/.test(gpu) || cores <= 4 || mem <= 4) return 'medium';
+  if (/intel/.test(gpu) || cores <= 4) return 'medium';
   if (/rtx|radeon rx [67]\d{3}|apple m[2-9] (pro|max|ultra)/.test(gpu) && cores >= 8) return 'ultra';
   return 'high';
 }
