@@ -89,20 +89,35 @@ const accounts = createAccounts({
   mm: { seats: MM_SEATS, waitMs: MM_WAIT_MS },
 });
 
+/**
+ * Host's crate pool: which item ids random crates may roll in this room. Unknown ids are dropped, duplicates
+ * collapse; fewer than 2 left (or every item) = null, meaning the full default pool.
+ */
+function sanitizeItems(v) {
+  if (!Array.isArray(v)) return null;
+  const out = [...new Set(v.filter((x) => typeof x === 'string' && ITEMS.has(x)))];
+  return out.length >= 2 && out.length < ITEMS.size ? out : null;
+}
+
 /** Validates a host's room setup; null when `c` is not an object. */
 function sanitizeCfg(c) {
   if (!c || typeof c !== 'object') return null;
-  if (c.mode === 'ffa') return { ffa: true }; // private free-for-all code room
-  const mode = Object.hasOwn(VS_MODES, c.mode) ? c.mode : 'team';
   const map = MAPS.includes(c.map) ? c.map : MAPS[Math.floor(Math.random() * MAPS.length)]; // 'random' resolves here so every client agrees
   const duration = isNum(c.duration) ? Math.round(clamp(c.duration, VS_MIN_SECONDS, VS_MAX_SECONDS)) : VS_MIN_SECONDS;
+  const items = sanitizeItems(c.items);
+  const pool = items ? { items } : {};
+  if (c.mode === 'ffa') return { ffa: true, map, duration, ...pool }; // private free-for-all code room: host's arena + round length
+  const mode = Object.hasOwn(VS_MODES, c.mode) ? c.mode : 'team';
   const size = Number.isInteger(c.size) ? clamp(c.size, 1, MAX_TEAM) : DEFAULT_TEAM_SIZE;
-  return { mode, map, duration, size };
+  return { mode, map, duration, size, ...pool };
 }
 
 class Room {
-  /** cfg: null = free-for-all loop; {mode, map, duration} = versus room (lobby -> countdown -> playing -> ended -> lobby) */
-  constructor(code, cfg = null) {
+  /**
+   * cfg: null = free-for-all loop; {mode, map, duration} = versus room (lobby -> countdown -> playing -> ended -> lobby).
+   * ffa: private free-for-all code room setup {map, duration} (rounds of `duration` s on `map`); null = quick play.
+   */
+  constructor(code, cfg = null, ffa = null) {
     this.code = code;
     /** @type {Map<number, Client>} */
     this.players = new Map();
@@ -123,6 +138,8 @@ class Room {
     this.mm = false;
     /** versus rooms and quick-play rooms: the human whose client drives the bots (0 = none) */
     this.hostId = 0;
+    /** crate pool (item ids) or null = every item */
+    this.items = (cfg ?? ffa)?.items ?? null;
     if (cfg) {
       this.mode = cfg.mode;
       this.map = cfg.map;
@@ -131,7 +148,13 @@ class Room {
       this.hostId = 0;
       this.phase = 'lobby';
       this.phaseEnds = Infinity;
-    } else this.startMatch();
+    } else {
+      if (ffa) {
+        this.map = ffa.map;
+        this.duration = ffa.duration;
+      }
+      this.startMatch();
+    }
   }
   get max() {
     return this.versus ? MAX_PLAYERS_VS : MAX_PLAYERS;
@@ -157,7 +180,7 @@ class Room {
   startMatch() {
     this.round++;
     this.phase = 'playing';
-    this.phaseEnds = now() + (this.versus ? this.duration * 1000 + CLIENT_INTRO_MS : MATCH_SECONDS * 1000);
+    this.phaseEnds = now() + (this.versus ? this.duration * 1000 + CLIENT_INTRO_MS : (this.duration ?? MATCH_SECONDS) * 1000);
     this.crates.clear();
     this.teamScore = [0, 0];
     for (const p of this.players.values()) {
@@ -169,7 +192,8 @@ class Room {
   }
   matchInfo() {
     const left = this.phaseEnds === Infinity ? 0 : Math.max(0, Math.ceil((this.phaseEnds - now()) / 1000));
-    return { phase: this.phase, timeLeft: left, round: this.round };
+    // private FFA rooms also carry their arena + round length (versus rooms send them in RoomInfo)
+    return { phase: this.phase, timeLeft: left, round: this.round, ...(!this.versus && this.map ? { map: this.map, duration: this.duration } : {}), ...(this.items ? { items: this.items } : {}) };
   }
   scores() {
     return [...this.players.values()]
@@ -202,6 +226,7 @@ class Room {
       teams: this.teamScore.slice(),
       maxTeam: MAX_TEAM,
       size: this.size,
+      ...(this.items ? { items: this.items } : {}),
       players: [...this.players.values()].map((p) => p.info()),
     };
   }
@@ -552,7 +577,7 @@ function findRoom(code, create, ip = '') {
     let mine = 0;
     for (const r of rooms.values()) if (r.private && r.ip === ip) mine++;
     if (ip && mine >= MAX_ROOMS_PER_IP) return 'busy';
-    const r = new Room(randomCode(), cfg.ffa ? null : cfg);
+    const r = new Room(randomCode(), cfg.ffa ? null : cfg, cfg.ffa ? cfg : null);
     r.private = true; // code rooms are excluded from auto-matchmaking
     r.ip = ip;
     rooms.set(r.code, r);
@@ -977,6 +1002,13 @@ function handleLobby(c, m) {
       room.broadcastRoom();
       room.broadcast(room.scoreMsg());
       room.maybeAutoStart();
+      return;
+    }
+    case 'items': {
+      // host edits the crate pool in the lobby (null / fewer than 2 valid ids = every item)
+      if (!host) return;
+      room.items = sanitizeItems(m.items);
+      room.broadcastRoom();
       return;
     }
     case 'removeBot': {
