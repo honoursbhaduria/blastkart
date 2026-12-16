@@ -501,3 +501,23 @@ export function rockGeo(seed: number, sx: number, sy: number, sz: number, detail
   worldUV(g, 4);
   return g;
 }
+
+/** Flush ground rectangle [x0,x1]x[z0,z1] with rectangular holes cut out (pools, basins): a list of geometries. */
+export function flatHoles(x0: number, x1: number, z0: number, z1: number, holes: { minX: number; maxX: number; minZ: number; maxZ: number }[], y = 0, uv = 4) {
+  const xs = [x0, x1];
+  for (const h of holes) for (const x of [h.minX, h.maxX]) if (x > x0 && x < x1) xs.push(x);
+  xs.sort((a, b) => a - b);
+  const out: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < xs.length - 1; i++) {
+    const a = xs[i], b = xs[i + 1];
+    if (b - a < 1e-3) continue;
+    const mx = (a + b) / 2;
+    const cuts = holes.filter((h) => mx > h.minX && mx < h.maxX).map((h) => [Math.max(z0, h.minZ), Math.min(z1, h.maxZ)] as [number, number]).filter(([p, q]) => q > p).sort((p, q) => p[0] - q[0]);
+    let z = z0;
+    for (const [p, q] of [...cuts, [z1, z1] as [number, number]]) {
+      if (p - z > 1e-3) out.push(flat(null as unknown as THREE.Material, mx, (z + p) / 2, b - a, p - z, y, uv));
+      z = Math.max(z, q);
+    }
+  }
+  return out;
+}

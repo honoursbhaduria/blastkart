@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Arena } from '../arena';
 import type { MapDef } from './types';
 import { canvasTex, jerseyGeometry, pbr, rng, worldUV, xform } from './common';
-import { fbm, makeWaterMaterial, signTex } from './helpers';
+import { fbm, hazardTex, makeWaterMaterial, signTex } from './helpers';
 import { Field, flat, looseSpawns, pines, rockGeo, stoneTex, teamBase, teamCloth, teamGlow, terrainRing, turfTex } from './twobase';
 
 /*
@@ -32,7 +32,8 @@ function terrainHeight(x: number, z: number) {
   h += rise > 0 ? (fbm(x * 0.03, z * 0.03, 1, 3, 12) - 0.5) * 6 * Math.min(1, rise / 40) : 0;
   // the river cut along z = 0 (east) / the dam gorge (west)
   h -= 7 * (1 - THREE.MathUtils.smoothstep(Math.abs(z), 9, 16));
-  return h;
+  // mountains saturate (no needle peaks from the coarse far rings)
+  return h > 0 ? 170 * (1 - Math.exp(-h / 170)) : h;
 }
 
 function foamTexture() {
@@ -56,7 +57,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   // ---- materials
   const pad = pbr('concrete_floor_worn_001', { aniso, color: 0xbab6ae });
   const damCon = pbr('concrete_floor_worn_001', { aniso, color: 0xd4d0c6 });
-  const darkCon = pbr('concrete_floor_worn_001', { aniso, color: 0x8d8a84 });
+  const darkCon = pbr('concrete_floor_worn_001', { aniso, color: 0xaaa69e });
   const tunnelCon = pbr('concrete_floor_worn_001', { aniso, color: 0x9c968c, roughness: 0.95 });
   tunnelCon.envMapIntensity = 0.35;
   const asphalt = pbr('asphalt_02', { aniso, color: 0x9a968f });
@@ -213,6 +214,16 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     for (const s of [-1, 1]) B.box(sign, -70, 8.6, s * 22.75, 9, 2.2, 0.06);
   }
 
+  // cover blocks: cast concrete with a chamfered cap, a hazard-striped foot band and stencil-grey edges
+  const hazard = new THREE.MeshStandardMaterial({ map: hazardTex(), roughness: 0.6 });
+  hazard.map!.repeat.set(1, 1);
+  const cover = (x: number, z: number, sx: number, sz: number, h: number) => {
+    F.wall(damCon, x, z, sx, sz, h, { uv: 2 });
+    B.box(hazard, x, 0.32, z, sx + 0.06, 0.36, sz + 0.06, { luv: 0.9 });
+    B.box(darkCon, x, h + 0.08, z, sx - 0.3, 0.16, sz - 0.3, { cast: true });
+    for (const ex of [-1, 1]) for (const ez of [-1, 1]) B.box(steel, x + ex * (sx / 2), h / 2, z + ez * (sz / 2), 0.12, h, 0.12);
+  };
+
   // ---- the two halves (mirror across z = 0); s = +1 ION side, -1 BLAZE side
   const spawns: Arena['spawns'] = [];
   for (const s of [-1, 1] as const) {
@@ -243,8 +254,8 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     }
 
     // centre lane: valve blocks + a jersey chicane + the control kiosk on the plaza
-    F.wall(darkCon, -10, Z(46), 5, 3, 2.4);
-    F.wall(darkCon, 10, Z(46), 5, 3, 2.4);
+    cover(-10, Z(46), 5, 3, 2.4);
+    cover(10, Z(46), 5, 3, 2.4);
     for (const x of [-10, 10]) {
       B.box(yellow, x, 2.9, Z(46), 0.3, 1, 0.3);
       B.add(new THREE.TorusGeometry(0.7, 0.09, 6, 16), yellow, xform(x, 3.4, Z(46), Math.PI / 2, 0, 0));
@@ -256,8 +267,8 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     F.wall(damCon, 0, Z(24), 5, 4, 3.4);
     B.box(glass, 0, 2.4, Z(24) - s * 2.02, 4, 1.2, 0.06);
     B.box(roofTin, 0, 3.6, Z(24), 5.6, 0.25, 4.6, { cast: true });
-    F.wall(darkCon, -30, Z(16), 4, 4, 2.2);
-    F.wall(darkCon, 30, Z(16), 4, 4, 2.2);
+    cover(-30, Z(16), 4, 4, 2.2);
+    cover(30, Z(16), 4, 4, 2.2);
 
     // retaining walls between the centre lane and the flanks (penstock anchors on the west one)
     wallZ(-29, -24, 34, 62, 3.6);
@@ -338,7 +349,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
       F.arrows(arrowPaint, 62, Z(19), toCh, 2, 3.0);
       F.arrows(arrowPaint, 0, Z(16), toCh, 2, 4.0);
       for (const [x, v, sx, sv, h] of [[-46, 16, 6, 2, 1.6], [44, 24, 2, 6, 1.6], [-12, 30, 3, 3, 2.2], [12, 30, 3, 3, 2.2]] as const) {
-        F.wall(darkCon, x, Z(v), sx, sv, h);
+        cover(x, Z(v), sx, sv, h);
         B.box(yellow, x, h + 0.03, Z(v), sx + 0.04, 0.06, sv + 0.04); // painted cap
       }
     }
@@ -413,7 +424,8 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   const terrain = terrainRing({
     inner: HALF + 1.6,
     outer: 900,
-    height: (x, z) => (x < -186 && Math.abs(z) < 210 ? Math.min(terrainHeight(x, z), 40) : terrainHeight(x, z)),
+    // behind the dam the valley floor sinks under the reservoir (smooth blend, no cliffs)
+    height: (x, z) => terrainHeight(x, z) * (1 - THREE.MathUtils.smoothstep(-x, 176, 230) * (1 - THREE.MathUtils.smoothstep(Math.abs(z), 150, 240)) * 0.75),
     color: (_x, _z, y, slope) => {
       const snow = THREE.MathUtils.smoothstep(y, 120, 170) * (slope < 0.35 ? 1 : 0.4);
       const rockK = THREE.MathUtils.smoothstep(slope, 0.25, 0.5);
@@ -433,8 +445,8 @@ function build(renderer: THREE.WebGLRenderer): Arena {
       if (Math.abs(z) < 18) continue;
       if (x < -140 && Math.abs(z) < 215) continue;
       const y = terrainHeight(x, z);
-      if (y > 95) continue;
-      pts.push({ x, y, z, s: 1.6 + rr() * 1.8 });
+      if (y > 22 || d > HALF + 150) continue; // stay where the ring mesh is fine enough to seat them
+      pts.push({ x, y: y - 1.2, z, s: 1.6 + rr() * 1.8 });
     }
     group.add(pines(pts, 4, 0x26381f));
   }

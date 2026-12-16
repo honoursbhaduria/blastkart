@@ -461,6 +461,11 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     }
   }
   group.add(skyDome(900, nightSky));
+  // cool moonlight fill so vertical faces (retaining walls, piers) never go black; no shadows, two cheap lights
+  group.add(new THREE.AmbientLight(0x7484a8, 0.85));
+  const fill = new THREE.DirectionalLight(0xa8b8ff, 0.7);
+  fill.position.set(-120, 90, -160);
+  group.add(fill);
 
   const arena = F.finish(
     [...spawns, ...looseSpawns([[-40, 70], [40, -70], [-70, 40], [70, -40], [-30, -20], [30, 20], [30, -16 - 14], [-30, 16 + 14], [-90, 70], [90, -70]])],

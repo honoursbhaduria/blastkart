@@ -60,22 +60,25 @@ const S = {
 // two-base team maps (step 72)
 Object.assign(S, {
   sluice: {
-    hero: { pos: [46, 15, 64], look: [-30, 5, 0], fov: 44 },
-    card: { pos: [22, 6, 30], look: [0, 6, 0], fov: 40 },
-    tall: { pos: [-44, 7, 52], look: [-70, 7, 18], fov: 54 },
-    karts: [[6, 30, -2.9, 1], [-4, 26, 3.0, 0], [12, 36, -2.7, 1]],
+    // signature: truss bridge over the spillway channel in front, weir crest pouring, dam wall behind
+    hero: { pos: [92, 9, 24], look: [10, 4, -4], fov: 46 },
+    card: { pos: [30, 5, 18], look: [0, 3, 0], fov: 42 },
+    tall: { pos: [72, 6, 24], look: [60, 4, -6], fov: 56 },
+    karts: [[62, 3, 3.1, 1], [58, 16, -2.5, 0], [44, 18, -1.7, 1]],
   },
   tidebreak: {
-    hero: { pos: [74, 13, 44], look: [0, 14, -8], fov: 44 },
-    card: { pos: [54, 5, -4], look: [32, 4, -14], fov: 40 },
-    tall: { pos: [60, 8, 14], look: [4, 20, -2], fov: 54 },
-    karts: [[46, 12, -1.9, 1], [40, 20, -1.8, 0], [52, 4, -2.1, 1]],
+    // ION bastion + the casemate tunnel mouth, sea behind
+    hero: { pos: [40, 8, -46], look: [74, 4, -2], fov: 50 },
+    card: { pos: [50, 4, -4], look: [32, 3, -14], fov: 42 },
+    tall: { pos: [22, 7, -40], look: [62, 8, 0], fov: 56 },
+    karts: [[40, -12, -1.6, 1], [46, -18, -1.4, 0], [52, -8, -1.7, 1]],
   },
   junction: {
-    hero: { pos: [62, 11, -44], look: [0, 8, 4], fov: 44 },
-    card: { pos: [62, 4, 34], look: [62, 3, 14], fov: 40 },
-    tall: { pos: [42, 6, -24], look: [0, 10, 6], fov: 54 },
-    karts: [[40, -26, -0.9, 0], [34, -20, -0.9, 1], [46, -32, -0.8, 1]],
+    // lit tunnel mouth and the viaduct underpass
+    hero: { pos: [50, 9, -60], look: [20, 4, -36], fov: 50 },
+    card: { pos: [62, 4, -36], look: [62, 3, -14], fov: 42 },
+    tall: { pos: [26, 6, -56], look: [0, 5, -62], fov: 56 },
+    karts: [[60, -26, 0, 0], [64, -30, 0.1, 1], [30, -50, -1.6, 1]],
   },
 });
 const CANDIDATES = JSON.parse(process.env.CANDS ?? 'null');

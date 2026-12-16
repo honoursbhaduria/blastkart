@@ -3,7 +3,7 @@ import type { Arena } from '../arena';
 import type { MapDef } from './types';
 import { canvasTex, pbr, rng, worldUV, xform } from './common';
 import { fbm, makeWaterMaterial, pixelTex, signTex, vnoise } from './helpers';
-import { Field, flat, looseSpawns, stoneTex, teamBase, teamCloth, teamGlow, turfTex } from './twobase';
+import { Field, flat, flatHoles, looseSpawns, stoneTex, teamBase, teamCloth, teamGlow, turfTex } from './twobase';
 
 /*
  * TIDEBREAK FORT — two-base team map on a sea-fort island at golden hour.
@@ -134,7 +134,13 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   const teamTrim = [new THREE.MeshStandardMaterial({ color: 0xb84a1e, roughness: 0.6 }), new THREE.MeshStandardMaterial({ color: 0x1b6f95, roughness: 0.6 })];
 
   // ---- ground: island top (flagstones), sea all round
-  B.add(flat(flag, 0, 0, HALF * 2 + 2, HALF * 2 + 2, 0, 9), flag);
+  // sunken water: tidal pools on the causeway and the harbour basin (holes in every floor layer)
+  const HOLES = [
+    { minX: -21, maxX: -11, minZ: 21, maxZ: 27 },
+    { minX: 11, maxX: 21, minZ: 11, maxZ: 17 },
+    { minX: -40, maxX: 40, minZ: -88, maxZ: -58 },
+  ];
+  for (const g of flatHoles(-HALF - 1, HALF + 1, -HALF - 1, HALF + 1, HOLES, 0, 9)) B.add(g, flag);
   {
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400).rotateX(-Math.PI / 2), seaMat);
     worldUV(sea.geometry, 14);
@@ -144,7 +150,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   }
   // grass on the battery terrace, packed sand along the causeway, cobbled harbour roads
   B.add(flat(grass, 0, 72, HALF * 2, 72, 0.006, 5), grass);
-  B.add(flat(sand, 0, 19, 120, 24, 0.007, 5), sand);
+  for (const g of flatHoles(-60, 60, 7, 31, HOLES, 0.007, 5)) B.add(g, sand);
   B.add(flat(cobble, 0, -98, HALF * 2, 20, 0.007, 4), cobble);
   B.add(flat(cobble, 0, -45, 92, 22, 0.007, 4), cobble);
 
@@ -215,6 +221,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
       const c = new THREE.Mesh(new THREE.ConeGeometry(3.2, 60, 16, 1, true).translate(0, -30, 0).rotateZ((s * Math.PI) / 2), bm);
       beamPivot.add(c);
     }
+    beamPivot.visible = false; // daylight: no visible beam
     group.add(beamPivot);
   }
   // CAUSEWAY tidal pools (sunken, solid) + mooring bollards

@@ -6,12 +6,22 @@ import type { Box } from '../arena';
 
 const loader = new THREE.TextureLoader();
 const srcCache = new Map<string, THREE.Texture>();
+/** clones made while their image was still loading: flagged for upload once it arrives */
+const waiting = new Map<string, THREE.Texture[]>();
 
 /** Loads (and caches) a texture; every call returns a clone sharing the same image source. */
 export function loadTex(url: string, srgb: boolean, repeat: [number, number] = [1, 1], aniso = 8) {
   let base = srcCache.get(url);
   if (!base) {
-    base = loader.load(url);
+    base = loader.load(
+      url,
+      () => {
+        for (const c of waiting.get(url) ?? []) c.needsUpdate = true;
+        waiting.delete(url);
+      },
+      undefined,
+      () => waiting.delete(url),
+    );
     srcCache.set(url, base);
   }
   const t = base.clone();
@@ -19,7 +29,15 @@ export function loadTex(url: string, srgb: boolean, repeat: [number, number] = [
   t.repeat.set(repeat[0], repeat[1]);
   t.anisotropy = aniso;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  if (t.image) t.needsUpdate = true; // shared Source: the loader re-flags it once the image arrives
+  if (!t.image) {
+    // Texture.copy() always flags needsUpdate: with no image yet the renderer warned "Texture marked for update but
+    // no image data found" every frame until the load finished. Hold the clone back and flag it from onLoad instead
+    // (the loader only re-flags the base texture).
+    t.version = 0;
+    let list = waiting.get(url);
+    if (!list) waiting.set(url, (list = []));
+    list.push(t);
+  }
   return t;
 }
 
