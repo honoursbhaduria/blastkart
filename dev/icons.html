@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><body style="margin:0;background:#0d1118;color:#f2efe8;font-family:Barlow;display:grid;grid-template-columns:repeat(4,240px);gap:28px;padding:50px;justify-content:center">
+<script type="module">
+import '/src/brand/fonts.ts';
+import { ICONS, ITEMS } from '/src/game/items.ts';
+for (const k of Object.keys(ICONS)) {
+  const it = ITEMS[k];
+  const d = document.createElement('div');
+  d.style.cssText='display:flex;align-items:center;gap:16px';
+  d.innerHTML = `<div style="width:72px;height:72px;color:${it?.color??'#f2efe8'}">${ICONS[k]}</div><div style="width:28px;color:${it?.color??'#f2efe8'}">${ICONS[k]}</div><div><div class="bk-display" style="font-size:30px">${it?.name??k.toUpperCase()}</div><div style="font-size:13px;opacity:.7">${it?.hint??''}</div></div>`;
+  document.body.appendChild(d);
+}
+</script></body></html>

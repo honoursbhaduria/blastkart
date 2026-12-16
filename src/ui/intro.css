@@ -1,0 +1,106 @@
+/* Match intro: a starting-grid title card. Asphalt shutters slam shut, the arena's own render fades in behind
+   as a darkened full-bleed backdrop with a slow Ken Burns drift, the timing board comes up (arena kicker,
+   huge mode title, joined timing tiles), the plan sits right, the bolted gantry fills with load progress.
+   Exit: lights out -> green + flash frame + gantry shudder -> shutters split (ease-in). Solid fills only. */
+.mintro {
+  position: fixed; inset: 0; z-index: 2500; overflow: hidden; pointer-events: auto; cursor: progress;
+  font-family: var(--font-text); color: var(--text); font-size: clamp(11px, 1.48vh, 18px);
+}
+.mi-shut { position: absolute; left: -2%; right: -2%; height: 50.5%; background: #0a0c10 var(--asphalt, none) 0 0 / 256px 256px repeat; animation: mi-shut 300ms cubic-bezier(0.7, 0, 0.3, 1) both; }
+.mi-shut.t { top: 0; --from: -101%; }
+.mi-shut.b { bottom: 0; --from: 101%; animation-delay: 30ms; background-position: 0 -49.5vh; }
+
+/* backdrop: the arena render, darkened, drifting */
+.mi-bg { position: absolute; inset: 0; overflow: hidden; box-shadow: inset 0 0 24vh rgba(0, 0, 0, 0.75); animation: mi-fade 520ms ease-out 260ms both; }
+.mi-hero { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturate(0.7) brightness(0.62); transform-origin: 60% 45%; animation: mi-kb 18s ease-in-out infinite alternate; }
+.mi-dim { position: absolute; inset: 0; background: #080a0e; opacity: 0.5; }
+.mi-shade { position: absolute; top: -10%; bottom: -10%; left: -14%; width: 66%; background: #080a0e; opacity: 0.7; filter: blur(9vw); }
+.mintro.mi-noimg .mi-hero { display: none; }
+.mintro.mi-noimg .mi-bg { background: #0a0c10 var(--asphalt, none) 0 0 / 256px 256px repeat; }
+.mi-flash { position: absolute; inset: 0; z-index: 3; background: #f2efe8; opacity: 0; pointer-events: none; }
+
+.mi-body { position: absolute; inset: 0; z-index: 2; display: grid; grid-template-rows: auto 1fr auto; padding: 3em 5.5em 3.4em; }
+
+/* header: mark slot, sub line, running clock */
+.mi-top { display: flex; align-items: center; gap: 1.4em; padding-bottom: 1.1em; border-bottom: 1px solid rgba(242, 239, 232, 0.12); animation: mi-rise 320ms var(--ease) 380ms both; }
+.mi-mark svg { width: 2.2em; height: 2.2em; display: block; }
+.mi-sub { font: 600 1em/1 var(--font-label); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-dim); }
+.mi-tick { margin-left: auto; display: flex; align-items: center; gap: 0.6em; font: 600 1.5em/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--text-dim); }
+.mi-tick i { width: 0.36em; height: 0.36em; border-radius: 50%; background: var(--danger); animation: mi-blink 1s steps(1) infinite; }
+
+/* main: board + plan */
+.mi-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5em; min-height: 0; }
+.mi-board { min-width: 0; }
+.mi-map { display: flex; align-items: center; gap: 0.9em; font: 700 1.45em/1 var(--font-label); letter-spacing: 0.24em; text-transform: uppercase; color: var(--blaze); animation: mi-slide 380ms var(--ease) 460ms both; }
+.mi-map i { width: 2.6em; height: 3px; background: var(--blaze); }
+.mi-mode { margin: 0.22em 0 0; font: 900 italic clamp(76px, 9.4vw, 200px)/0.84 var(--font-display); text-transform: uppercase; letter-spacing: 0.004em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 0.08em; }
+.mi-mode span { display: inline-block; animation: mi-slam 460ms cubic-bezier(0.2, 1.2, 0.35, 1) 420ms both; }
+
+/* timing tiles: one joined strip, 1px solid seams */
+.mi-cells { display: inline-grid; grid-template-columns: repeat(4, auto); gap: 1px; margin-top: 2.6em; background: #2a313b; border: 1px solid #2a313b; border-radius: 0.35em; overflow: hidden; animation: mi-rise 340ms var(--ease) 620ms both; }
+.mi-cell { display: flex; flex-direction: column; gap: 0.8em; min-width: 9.4em; padding: 1em 1.4em 1.1em; background: #0a0c10; }
+.mi-cell small { font: 600 0.82em/1 var(--font-label); letter-spacing: 0.24em; color: var(--text-mute); }
+.mi-cell b { font: 800 3.3em/0.86 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; color: var(--text); }
+.mi-cell.mi-grid { box-shadow: inset 0 3px 0 var(--blaze); min-width: 11.5em; }
+.mi-cell.mi-grid small { color: var(--blaze); }
+.mi-cell.mi-grid span { display: flex; align-items: baseline; gap: 0.35em; }
+.mi-cell.mi-grid b { color: var(--blaze); }
+.mi-cell.mi-grid em { font: 600 1.6em/1 var(--font-display); font-style: normal; color: var(--text-dim); }
+
+.mi-plan { margin: 0; width: min(38vh, 27vw); animation: mi-plan 420ms var(--ease) 520ms both; }
+.mi-plan-svg { aspect-ratio: 1; padding: 0.45em; background: #0a0c10; border: 1px solid #2f3640; border-top-color: #404957; border-radius: 0.35em; box-shadow: 0 1.4em 3em rgba(0, 0, 0, 0.5); }
+.mi-plan-svg svg { display: block; width: 100%; height: 100%; }
+
+/* footer: bolted gantry + tip */
+.mi-foot { display: flex; align-items: center; gap: 2.4em; padding-top: 1.6em; border-top: 1px solid rgba(242, 239, 232, 0.12); animation: mi-rise 320ms var(--ease) 700ms both; }
+.mi-gantry { position: relative; display: flex; gap: 0.75em; padding: 0.95em 1.2em; background: #0d1015; border: 1px solid #232933; border-top-color: #3a424f; border-radius: 0.45em; box-shadow: 0 0.9em 1.8em rgba(0, 0, 0, 0.5); }
+.mi-pod { display: flex; flex-direction: column; gap: 0.55em; padding: 0.5em; background: #101318; border: 1px solid #222832; border-top-color: #2f3642; border-radius: 0.4em; }
+.mi-pod i { position: relative; display: block; width: 2em; height: 2em; border-radius: 50%; background: #0b0d11; border: 0.2em solid #1b2028; box-shadow: inset 0 0.2em 0.35em rgba(0, 0, 0, 0.85); transition: background-color 60ms linear, border-color 60ms linear, box-shadow 60ms linear; }
+.mi-pod i::after { content: ''; position: absolute; left: 22%; top: 16%; width: 30%; height: 22%; border-radius: 50%; background: #fff; opacity: 0.06; transform: rotate(-30deg); }
+.mi-pod.on i { background: #ff2a17; border-color: #3a1410; box-shadow: inset 0 -0.15em 0.3em rgba(120, 0, 0, 0.55), 0 0 1.1em 0.2em rgba(255, 42, 23, 0.42), 0 0 3em 0.4em rgba(255, 42, 23, 0.14); }
+.mi-pod.on i::after { opacity: 0.4; }
+.mi-screw { position: absolute; width: 0.4em; height: 0.4em; border-radius: 50%; background: #1c2129; border: 1px solid #343c48; }
+.mi-screw:nth-of-type(1) { top: 0.32em; left: 0.32em; }
+.mi-screw:nth-of-type(2) { top: 0.32em; right: 0.32em; }
+.mi-screw:nth-of-type(3) { bottom: 0.32em; left: 0.32em; }
+.mi-screw:nth-of-type(4) { bottom: 0.32em; right: 0.32em; }
+.mi-tip { margin-left: auto; display: flex; align-items: center; gap: 1em; }
+.mi-tag { font: 600 0.85em/1 var(--font-label); letter-spacing: 0.24em; text-transform: uppercase; color: var(--blaze); padding-right: 1em; border-right: 1px solid #2c3440; }
+.mi-tipt { font: 500 1.1em/1 var(--font-text); font-variant-caps: all-small-caps; letter-spacing: 0.12em; color: var(--text-dim); white-space: nowrap; }
+
+/* exit: lights out, green beat, content drops, shutters split with weight */
+.mintro.out { pointer-events: none; }
+.mintro.dark .mi-pod i { background: #0b0d11; border-color: #1b2028; box-shadow: inset 0 0.2em 0.35em rgba(0, 0, 0, 0.85); transition-duration: 0ms; }
+.mintro.dark .mi-pod i::after { opacity: 0.06; }
+.mintro.go .mi-flash { animation: mi-flashf 140ms steps(1) both; }
+.mintro.go .mi-gantry { animation: mi-shake 260ms linear both; }
+.mintro.out .mi-body, .mintro.out .mi-bg { animation: mi-body-out 170ms ease-in 40ms both; }
+.mintro.out .mi-shut { animation: mi-split 400ms cubic-bezier(0.7, 0, 0.84, 0) 150ms both; }
+.mintro.cut .mi-body, .mintro.cut .mi-bg { animation-delay: 0ms; }
+.mintro.cut .mi-shut { animation-delay: 0ms; animation-duration: 180ms; }
+
+@keyframes mi-shut { from { transform: translateY(var(--from)); } }
+@keyframes mi-split { from { transform: none; } to { transform: translateY(var(--from)); } }
+@keyframes mi-fade { from { opacity: 0; } }
+@keyframes mi-kb { from { transform: scale(1.04) translate(-1.2%, 0.6%); } to { transform: scale(1.14) translate(1.6%, -0.8%); } }
+@keyframes mi-slam { 0% { opacity: 0; transform: translateX(-0.4em) skewX(-8deg); } 60% { opacity: 1; } 100% { transform: none; } }
+@keyframes mi-slide { from { opacity: 0; transform: translateX(-40px); } }
+@keyframes mi-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes mi-plan { from { opacity: 0; transform: translateX(40px); } }
+@keyframes mi-blink { 50% { opacity: 0; } }
+@keyframes mi-body-out { to { opacity: 0; transform: translateY(-14px); } }
+@keyframes mi-flashf { 0% { opacity: 0.14; } 50% { opacity: 0.05; } 100% { opacity: 0; } }
+@keyframes mi-shake {
+  0% { transform: translate(0, 0); } 15% { transform: translate(-0.16em, 0.1em); } 30% { transform: translate(0.14em, -0.08em); }
+  45% { transform: translate(-0.08em, 0.06em); } 60% { transform: translate(0.06em, -0.03em); } 100% { transform: none; }
+}
+
+@media (max-aspect-ratio: 4/3) { .mi-main { grid-template-columns: 1fr; } .mi-plan { display: none; } }
+.mi-reduce *, .mi-reduce .mi-shut { animation-duration: 1ms !important; animation-delay: 0ms !important; }
+.mi-reduce .mi-hero { animation: none !important; }
+.mi-reduce.out { animation: mi-fade-out 120ms linear both; }
+@keyframes mi-fade-out { to { opacity: 0; } }
+
+/* GO: every lamp turns green before the shutters split (wins over lights-out) */
+.mintro.go .mi-pod i { background: #1fe06a; border-color: #0e3a20; box-shadow: inset 0 -0.15em 0.3em rgba(0, 90, 30, 0.5), 0 0 1.1em 0.2em rgba(31, 224, 106, 0.42), 0 0 3em 0.4em rgba(31, 224, 106, 0.14); transition-duration: 60ms; }
+.mintro.go .mi-pod i::after { opacity: 0.4; }

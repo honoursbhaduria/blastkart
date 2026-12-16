@@ -1,0 +1,268 @@
+/* Blastkart Arena: shared component layer. Tokens live in src/brand/brand.css (imported first).
+   Components: .bk-card .bk-btn .bk-chip .bk-tabs .bk-seg .bk-bar .bk-modal .bk-tooltip .bk-kbd .bk-lights .bk-chequer
+   Hover language: src/ui/hover.css (.bk-hov / .bk-hov-grid). Tooltip + hover wiring helper: src/ui/hover.ts.
+   Rules: solid fills, hairline borders with a brighter top edge, hover = --hl (bone), selected = --sel (2px blaze left+bottom accent), radii 6-14px, 80-280ms motion. */
+
+/* ---------------------------------------------------------------- focus: one visible ring everywhere */
+:where(button, [role='button'], a, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--hl);
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- type helpers */
+.bk-h1 { font: 900 italic var(--fs-h1)/0.86 var(--font-display); text-transform: uppercase; letter-spacing: 0.005em; }
+.bk-h2 { font: 900 italic var(--fs-h2)/0.9 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em; }
+.bk-h3 { font: 900 italic var(--fs-h3)/0.95 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em; }
+.bk-cap { font: 700 var(--fs-label)/1 var(--font-label); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--text-dim); }
+.bk-num { font-family: var(--font-display); font-weight: 900; font-style: italic; font-variant-numeric: tabular-nums; line-height: 0.9; }
+
+/* ---------------------------------------------------------------- card: racing-game tile
+   <div class="bk-card [hov] [on]">
+     <div class="bk-card-media"><img></div>        optional, flush to the top edge, title plate sits on it
+     <div class="bk-card-body">
+       <div class="bk-card-label">Chassis</div>     12px caps, .14em, muted
+       <div class="bk-card-title">Sprint</div>      display italic 800, 24px (.sm 20 / .lg 28)
+       <div class="bk-card-meta"><span>SPD 7</span><span>ACC 6</span></div>   tabular figures
+     </div>
+   </div>
+   Hover (.hov or a <button>/<a>.bk-card): lift 2px, border -> --hl, bg-3. Selected (.on / aria-selected / aria-pressed):
+   2px --sel accent on the left + bottom edge, fill --sel-bg. Orange is never a hover colour. */
+.bk-card {
+  --card-pad-y: 16px; --card-pad-x: 20px;
+  position: relative; display: flex; flex-direction: column; min-width: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-top-color: var(--bd-top);
+  border-radius: 10px;
+  overflow: hidden;
+  color: var(--text);
+  text-align: left;
+  transition: transform var(--t-fast) var(--ease-out), border-color var(--t-snap) linear,
+    background-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out);
+}
+.bk-card.panel { background: var(--bg-1); }
+.bk-card > .bk-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  height: 40px; padding: 0 var(--card-pad-x); border-bottom: 1px solid var(--bd);
+  font: 600 12px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-mute);
+}
+.bk-card-body { display: flex; flex-direction: column; gap: 6px; padding: var(--card-pad-y) var(--card-pad-x); }
+.bk-card-label { font: 600 12px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-mute); }
+.bk-card-title {
+  font: italic 800 24px/1 var(--font-display); letter-spacing: 0.01em; text-transform: uppercase; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 4px; /* italic overhang */
+}
+.bk-card-title.sm { font-size: 20px; }
+.bk-card-title.lg { font-size: 28px; }
+.bk-card-text { font: 400 15px/1.4 var(--font-text); color: var(--text-dim); }
+.bk-card-meta {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px;
+  font: 600 13px/1 var(--font-label); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; color: var(--text-dim);
+}
+.bk-card-meta b { font-weight: 700; color: var(--text); }
+.bk-card-media { position: relative; aspect-ratio: 16 / 10; background: var(--bg-well); border-bottom: 1px solid var(--bd); overflow: hidden; }
+.bk-card-media > img, .bk-card-media > canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bk-card-media > .bk-card-plate {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 10px var(--card-pad-x) 8px;
+  background: rgba(14, 17, 23, 0.94); border-top: 1px solid var(--bd);
+}
+.bk-card svg, .bk-card .bk-ic { width: 20px; height: 20px; flex: none; }
+.bk-card-media svg { width: auto; height: auto; }
+
+/* hover / press / selected */
+.bk-card.hov, button.bk-card, a.bk-card { cursor: pointer; }
+.bk-card.hov:hover, button.bk-card:hover:not(:disabled), a.bk-card:hover,
+.bk-card.hov:focus-visible, button.bk-card:focus-visible {
+  transform: translateY(-2px); border-color: var(--hl); background: var(--bg-3);
+  box-shadow: inset 0 1px 0 var(--hl-soft);
+}
+.bk-card.hov:active, button.bk-card:active:not(:disabled) { transform: scale(0.985); transition-duration: var(--t-snap); }
+.bk-card.on, .bk-card[aria-selected='true'], .bk-card[aria-pressed='true'] {
+  background: var(--sel-bg);
+  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.6);
+}
+.bk-card.on:hover, .bk-card[aria-selected='true']:hover, .bk-card[aria-pressed='true']:hover {
+  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.6), inset 0 1px 0 var(--hl-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bk-card { transition-duration: 1ms; }
+  .bk-card:hover, .bk-card:active, .bk-card:focus-visible { transform: none !important; }
+}
+
+/* ---------------------------------------------------------------- buttons
+   .bk-btn            secondary (default)
+   .bk-btn.primary    filled blaze, the ONE focal action on a screen
+   .bk-btn.ghost      borderless until hover
+   .bk-btn.small / .big / .icon  sizes */
+.bk-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  height: 48px; padding: 0 var(--sp-5); border-radius: var(--r-md);
+  background: var(--bg-2); color: var(--text);
+  border: var(--bd-w-strong) solid var(--bd); border-top-color: var(--bd-top);
+  font: 700 16px/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap;
+  cursor: pointer; user-select: none;
+  transition: transform var(--t-fast) var(--ease-out), border-color var(--t-snap) linear, background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+}
+.bk-btn:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--hl); background: var(--bg-3); }
+.bk-btn:active:not(:disabled) { transform: scale(0.98); transition-duration: var(--t-snap); }
+.bk-btn:focus-visible { outline: 2px solid var(--hl); outline-offset: 2px; }
+.bk-btn:disabled { opacity: 0.5; cursor: default; }
+.bk-btn svg { width: 18px; height: 18px; flex: none; transition: transform var(--t-fast) var(--ease-out); }
+.bk-btn:hover:not(:disabled) svg { transform: translateX(2px); }
+.bk-btn.primary {
+  background: var(--blaze); color: var(--text-on-blaze);
+  border-color: var(--blaze-edge); border-top-color: var(--blaze-edge-top);
+}
+.bk-btn.primary:hover:not(:disabled) { background: #ff6a28; border-color: var(--blaze-edge-top); }
+.bk-btn.ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
+.bk-btn.ghost:hover:not(:disabled) { background: var(--bg-2); border-color: var(--bd); color: var(--text); }
+.bk-btn.small { height: 40px; padding: 0 var(--sp-4); font-size: 14px; }
+.bk-btn.big { height: 60px; padding: 0 var(--sp-6); font-size: 20px; border-radius: var(--r-xl); }
+.bk-btn.icon { width: 44px; height: 44px; padding: 0; }
+.bk-btn kbd, .bk-btn .bk-kbd { margin-left: var(--sp-1); }
+.bk-btn.primary kbd, .bk-btn.primary .bk-kbd { background: rgba(8, 10, 14, 0.18); border-color: rgba(8, 10, 14, 0.3); color: var(--text-on-blaze); }
+
+/* ---------------------------------------------------------------- chip / tag */
+.bk-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--sp-2);
+  border-radius: var(--r-xs); background: var(--bg-well); border: var(--bd-w) solid var(--bd);
+  font: 700 11px/1 var(--font-label); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--text-dim);
+  white-space: nowrap;
+}
+.bk-chip.on { border-color: var(--hl); color: var(--text); }
+.bk-chip.blaze { background: var(--blaze); border-color: var(--blaze-edge); color: var(--text-on-blaze); }
+.bk-chip.gold { background: var(--gold); border-color: #ffe08a; color: var(--ink-900); }
+.bk-chip.volt { border-color: var(--volt); color: var(--volt); }
+.bk-chip.ion { border-color: var(--ion); color: var(--ion); }
+.bk-chip.danger { border-color: var(--danger); color: var(--danger); }
+
+/* ---------------------------------------------------------------- tabs: underline bar on the active tab */
+.bk-tabs { display: flex; align-items: stretch; gap: var(--sp-1); border-bottom: var(--bd-w) solid var(--bd); }
+.bk-tabs > button {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 var(--sp-3);
+  color: var(--text-mute); font: 700 14px/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase;
+  transition: color var(--t-fast) var(--ease-out);
+}
+.bk-tabs > button::after {
+  content: ''; position: absolute; left: var(--sp-2); right: var(--sp-2); bottom: -1.5px; height: 3px; border-radius: 2px;
+  background: var(--blaze); transform: scaleX(0); transform-origin: 0 50%; transition: transform var(--t-med) var(--ease-out);
+}
+.bk-tabs > button:hover { color: var(--text); }
+.bk-tabs > button.on, .bk-tabs > button[aria-selected='true'] { color: var(--text); }
+.bk-tabs > button.on::after, .bk-tabs > button[aria-selected='true']::after { transform: scaleX(1); }
+.bk-tabs > button em { font-style: normal; font-weight: 600; color: var(--text-mute); font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- segmented control */
+.bk-seg {
+  display: flex; gap: 2px; padding: 3px; border-radius: var(--r-md);
+  background: var(--bg-well); border: var(--bd-w) solid var(--bd);
+}
+.bk-seg > button {
+  flex: 1; height: 34px; padding: 0 var(--sp-3); border-radius: var(--r-sm); border: var(--bd-w) solid transparent;
+  background: transparent; color: var(--text-dim);
+  font: 700 13px/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap;
+  transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), border-color var(--t-snap) linear;
+}
+.bk-seg > button:hover { color: var(--text); background: var(--bg-2); }
+.bk-seg > button.on, .bk-seg > button[aria-pressed='true'] { background: var(--blaze); border-color: transparent; box-shadow: none; color: var(--text-on-blaze); }
+.bk-seg > button:active { transform: scale(0.98); }
+
+/* ---------------------------------------------------------------- segmented progress / telemetry bar
+   <div class="bk-bar" style="--v:60%"><i></i></div>   modifiers: .blaze .volt .gold .danger .ion .thin .slant */
+.bk-bar {
+  position: relative; height: 8px; border-radius: 2px; overflow: hidden;
+  background: var(--bg-well); border: 1px solid var(--bd);
+}
+.bk-bar > i {
+  position: absolute; inset: 0 auto 0 0; width: var(--v, 0%); background: var(--text-dim);
+  transition: width var(--t-slow) var(--ease-out);
+}
+.bk-bar::after { /* segment cuts: hard stops only, draws solid gaps */
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(var(--seg, 10%) - 2px), var(--bg-well) calc(var(--seg, 10%) - 2px) var(--seg, 10%));
+}
+.bk-bar.blaze > i { background: var(--blaze); }
+.bk-bar.volt > i { background: var(--volt); }
+.bk-bar.gold > i { background: var(--gold); }
+.bk-bar.danger > i { background: var(--danger); }
+.bk-bar.ion > i { background: var(--ion); }
+.bk-bar.thin { height: 5px; }
+.bk-bar.slant { transform: skewX(var(--slant)); }
+.bk-bar.solid::after { display: none; }
+
+/* ---------------------------------------------------------------- modal */
+.bk-modal-wrap { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; pointer-events: auto; }
+.bk-modal-scrim { position: absolute; inset: 0; background: var(--scrim); animation: bk-t-fade var(--t-med) var(--ease-out) both; }
+.bk-modal {
+  position: relative; background: var(--bg-1); color: var(--text);
+  border: var(--bd-w-strong) solid var(--bd); border-top-color: var(--bd-top); border-radius: var(--r-xl);
+  box-shadow: var(--sh-modal);
+  animation: bk-t-in var(--t-slow) var(--ease-out) both;
+}
+.bk-modal > header {
+  display: flex; align-items: center; gap: var(--sp-3); min-height: 64px; padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-5);
+  border-bottom: var(--bd-w) solid var(--bd);
+}
+.bk-modal > footer {
+  display: flex; justify-content: flex-end; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4);
+  border-top: var(--bd-w) solid var(--bd); background: var(--bg-0); border-radius: 0 0 var(--r-xl) var(--r-xl);
+}
+
+/* close / icon button used in modal heads */
+.bk-x {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--r-md);
+  background: var(--bg-2); color: var(--text-dim); border: var(--bd-w) solid var(--bd); border-top-color: var(--bd-top);
+  transition: color var(--t-fast) var(--ease-out), border-color var(--t-snap) linear, transform var(--t-fast) var(--ease-out);
+}
+.bk-x svg { width: 14px; height: 14px; }
+.bk-x:hover { color: var(--text); border-color: var(--hl); }
+.bk-x:active { transform: scale(0.94); }
+
+/* ---------------------------------------------------------------- tooltip (driven by src/ui/hover.ts from [data-tip]) */
+.bk-tooltip {
+  position: fixed; left: 0; top: 0; z-index: var(--z-tooltip); pointer-events: none; max-width: 280px;
+  padding: 7px 10px; border-radius: var(--r-sm);
+  background: var(--bg-0); color: var(--text); border: var(--bd-w) solid var(--bd-hot);
+  font: 600 13px/1.3 var(--font-text); box-shadow: var(--sh-1);
+  opacity: 0; transform: translateY(4px); transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+.bk-tooltip.on { opacity: 1; transform: none; }
+.bk-tooltip b { font: 700 11px/1 var(--font-label); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--text-dim); display: block; margin-bottom: 4px; }
+
+/* ---------------------------------------------------------------- keycap */
+.bk-kbd, kbd.bk-kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 7px;
+  border-radius: var(--r-xs); background: var(--bg-3); color: var(--text);
+  border: var(--bd-w) solid var(--bd-hot); border-bottom-width: 3px;
+  font: 700 11px/1 var(--font-label); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- racing motifs */
+/* starting lights: <span class="bk-lights" style="--n:3"><i></i><i></i><i></i><i></i><i></i></span> (first --n lit) */
+.bk-lights { display: inline-flex; gap: 4px; padding: 4px 6px; border-radius: var(--r-xs); background: var(--ink-900); border: var(--bd-w) solid var(--bd); }
+.bk-lights > i { width: 8px; height: 8px; border-radius: 50%; background: #2a1014; border: 1px solid #3a1a1f; }
+.bk-lights > i.on { background: var(--danger); border-color: #ff7a8c; }
+.bk-lights.go > i { background: var(--volt); border-color: #8af0bb; }
+/* chequer strip */
+.bk-chequer { height: 8px; background: repeating-conic-gradient(var(--text) 0 25%, var(--ink-900) 0 50%) 0 0 / 8px 8px; border-radius: 1px; }
+
+/* ---------------------------------------------------------------- shared motion */
+@keyframes bk-t-fade { from { opacity: 0; } }
+@keyframes bk-t-in { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
+@keyframes bk-t-up { from { opacity: 0; transform: translateY(12px); } }
+@keyframes bk-t-left { from { opacity: 0; transform: translateX(-16px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .bk-btn, .bk-seg > button, .bk-x, .bk-tabs > button::after, .bk-tooltip, .bk-bar > i { transition-duration: 1ms !important; }
+  .bk-btn:hover, .bk-btn:active, .bk-x:active, .bk-seg > button:active { transform: none !important; }
+  .bk-modal, .bk-modal-scrim { animation: none !important; }
+}
+
+/* ---------------------------------------------------------------- equipped / selected badge
+   Selected cards: lifted --bg-3 surface + neutral border + soft shadow, and a small round blaze check in the top-right corner.
+   No orange bars, rings or outlines. Add .bk-eq to any positioned card, or use the selectors below. */
+.bk-eq::before, .cx-card.eq::before, .bk-body-opt.on::before {
+  content: ''; position: absolute; top: 8px; right: 8px; z-index: 4; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--blaze) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.5l3 3 6-6.5' fill='none' stroke='%231a0c04' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 20px 20px no-repeat;
+  pointer-events: none;
+}

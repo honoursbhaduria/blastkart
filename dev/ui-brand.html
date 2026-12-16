@@ -1,0 +1,17 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>brand bench</title></head>
+<body style="margin:0;background:#0b0e14;color:#f3f5f8;font-family:Barlow,sans-serif">
+<div style="display:grid;grid-template-columns:1fr 1fr;min-height:100vh">
+  <div id="dark" style="padding:48px;display:flex;flex-direction:column;gap:36px;align-items:flex-start"></div>
+  <div id="light" style="padding:48px;display:flex;flex-direction:column;gap:36px;align-items:flex-start;background:#e9e4da;color:#0d1118"></div>
+</div>
+<script type="module">
+import '/src/brand/fonts.ts';
+import { logoSvg, logoMarkSvg } from '/src/brand/logo.ts';
+await document.fonts.ready;
+const d = document.getElementById('dark'), l = document.getElementById('light');
+d.innerHTML = logoSvg({ width: 760 }) + logoSvg({ width: 360, emblem: false }) + logoSvg({ width: 220 }) +
+  `<div style="display:flex;gap:24px;align-items:end">${logoMarkSvg({ size: 128 })}${logoMarkSvg({ size: 48 })}${logoMarkSvg({ size: 24 })}${logoMarkSvg({ size: 16 })}</div>` +
+  `<div class="bk-display" style="font-size:96px">2:47 · 128 KM/H</div>`;
+l.innerHTML = logoSvg({ width: 640, mono: true }) + logoSvg({ width: 200, mono: true }) +
+  `<div style="display:flex;gap:24px;align-items:end">${logoMarkSvg({ size: 96, mono: true })}${logoMarkSvg({ size: 24, mono: true })}</div>`;
+</script></body></html>

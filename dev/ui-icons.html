@@ -1,0 +1,11 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;background:#0d1118;color:#f2efe8;font-family:Barlow,sans-serif;padding:32px">
+<div id="a" style="display:grid;grid-template-columns:repeat(10,110px);gap:18px"></div>
+<script type="module">
+import '/src/brand/fonts.ts';
+import { UI_ICONS, MODE_ICONS } from '/src/ui/icons.ts';
+import { ICONS, ITEMS } from '/src/game/items.ts';
+const a = document.getElementById('a');
+const all = { ...UI_ICONS, ...Object.fromEntries(Object.entries(MODE_ICONS).map(([k, v]) => ['mode:' + k, v])), ...Object.fromEntries(Object.entries(ICONS).map(([k, v]) => ['item:' + k, v])) };
+for (const [k, v] of Object.entries(all)) a.insertAdjacentHTML('beforeend', `<div style="display:flex;flex-direction:column;gap:6px;align-items:center;color:${k.startsWith('item:') ? (ITEMS[k.slice(5)]?.color ?? '#ff5a14') : k.startsWith('mode:') ? '#ff5a14' : '#f2efe8'}"><div style="width:64px;height:64px;outline:1px dashed #333">${v.replace('<svg', '<svg width=64 height=64')}</div><div style="display:flex;gap:6px;align-items:center"><span style="width:24px;height:24px;display:block">${v.replace('<svg','<svg width=24 height=24')}</span><span style="width:16px;height:16px;display:block">${v.replace('<svg','<svg width=16 height=16')}</span></div><small style="color:#9a9890">${k}</small></div>`);
+</script></body></html>

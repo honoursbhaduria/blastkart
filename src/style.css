@@ -1,0 +1,248 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
+#game, #game canvas { position: fixed; inset: 0; display: block; }
+#ui { position: fixed; inset: 0; pointer-events: none; font-family: var(--font-text); color: #f3f5f8; }
+#ui > * { pointer-events: auto; }
+
+/* 3-2-1-GO */
+.bk-countdown {
+  position: fixed; left: 50%; top: 38%; transform: translate(-50%, -50%) scale(.6);
+  font-family: var(--font-display); font-weight: 900; font-style: italic; font-size: 200px; line-height: 1; color: #fff;
+  opacity: 0; pointer-events: none !important; letter-spacing: 4px;
+  text-shadow: 0 8px 40px rgba(0,0,0,.55);
+}
+.bk-countdown.show { animation: bk-count .95s cubic-bezier(.2,.8,.2,1) forwards; }
+.bk-countdown.go { color: var(--blaze); font-size: 220px; text-shadow: 0 6px 0 rgba(0,0,0,.35), 0 10px 40px rgba(255,90,20,.35); }
+@keyframes bk-count {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(1.8); }
+  18% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  70% { opacity: 1; transform: translate(-50%, -50%) scale(.96); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(.8); }
+}
+
+.bk-global-toast {
+  position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 50;
+  font: 700 14px var(--font-label); letter-spacing: .12em; text-transform: uppercase; color: var(--text);
+  padding: 10px 18px; border-radius: var(--r-chip, 8px); background: var(--plate, #141a24);
+  box-shadow: inset 0 1px 0 var(--line-hi, rgba(255,255,255,.1)), var(--shadow, 0 8px 24px rgba(0,0,0,.35));
+}
+
+/* user: no orange/white kerb stripes anywhere (kill-switch over every screen's kerb accents) */
+.bk-kerb, #bk-boot .bt-kerb, .mi-kerb, .tlb-kerb { display: none !important; }
+.ld-bot::before, .ld-panel::before, .bk-pause .box::before { content: none !important; display: none !important; }
+/* user: no traffic-light pod inside the PLAY/START buttons */
+.ld-play .ld-lights { display: none !important; }
+/* user: the starting lights are the progress — no 0-100 number on loading screens */
+#bk-boot .bt-read, .mintro .mi-read { display: none !important; }
+
+
+/* Selection language (no orange rings/outlines around selected things):
+   selected = lighter surface + a short solid blaze indicator bar; chips = solid blaze fill.
+   Keyboard focus = soft grey outline only. */
+.bk-gx :focus-visible { outline: 2px solid var(--hl) !important; outline-offset: 2px; }
+
+/* .rm-map.on now lives in src/ui/rooms.css */
+
+
+
+/* Selection v3 (user: no orange side bars/corners/rings).
+   Selected = lifted, lighter surface, full-brightness text, and a small round blaze check badge in the top-right.
+   Unselected neighbours stay readable but calmer. */
+.bk-card.on, .bk-card[aria-selected='true'], .bk-card[aria-pressed='true'],
+.bk-card.on:hover, .bk-card[aria-selected='true']:hover, .bk-card[aria-pressed='true']:hover {
+  box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  background-color: var(--bg-3, #1c222c) !important;
+  border-color: rgba(150, 162, 180, 0.28) !important;
+}
+.ld-pkm.on, .ld-pkmap.on, .ld-inv-rail button.on, .ld-bell.on, .rm-map.on {
+  box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  border-color: rgba(150, 162, 180, 0.28) !important;
+  background-color: var(--bg-3, #1c222c) !important;
+}
+
+/* create-room map tiles: same check badge */
+.rm-map { position: relative; }
+.rm-map.on::after {
+  content: '\2713'; position: absolute; top: 8px; right: 8px; z-index: 2;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--blaze); color: var(--ink-900, #0d1118);
+  font: 900 12px/20px var(--font-label, sans-serif); text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+/* Version · Privacy · Terms: quiet legal line at the bottom of the left column (above the bottom cards). */
+.ld .ld-foot {
+  left: 22px !important; right: auto !important;
+  bottom: calc(var(--bot-h) + 14px) !important;
+  z-index: 4; gap: 8px !important;
+  font: 600 11px/1 var(--font-label) !important; letter-spacing: 0.1em !important; text-transform: uppercase;
+  color: rgba(242, 239, 232, 0.38) !important;
+  pointer-events: auto;
+}
+.ld .ld-foot i { width: 3px; height: 3px; background: rgba(242, 239, 232, 0.25) !important; }
+.ld .ld-foot a { color: rgba(242, 239, 232, 0.5) !important; text-decoration: none; padding: 4px 0; }
+.ld .ld-foot a:hover, .ld .ld-foot a:focus-visible { color: var(--text, #f2efe8) !important; text-decoration: underline; text-underline-offset: 3px; }
+.ld .ld-side { bottom: calc(var(--bot-h) + 38px) !important; }
+@media (max-height: 760px) { .ld .ld-foot { bottom: calc(var(--bot-h) + 10px) !important; font-size: 10px !important; } .ld .ld-side { bottom: calc(var(--bot-h) + 30px) !important; } }
+
+/* Bottom cards (EVENT / ARENA / PRIVATE ROOM): no bright top edge or light rim — one dark hairline all round. */
+.ld-bot .ld-ev, .ld-bot .ld-ev-mode, .ld-bot .ld-ev-map, .ld-bot .ld-roomcard {
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  border-top-color: rgba(255, 255, 255, 0.06) !important;
+  box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.8) !important;
+  outline: none !important;
+}
+.ld-bot .ld-ev::before { box-shadow: none !important; }
+.ld-bot button.ld-ev:hover, .ld-bot button.ld-ev.open,
+.ld-bot button.ld-ev-mode:hover, .ld-bot button.ld-ev-map:hover,
+.ld-bot button.ld-ev-mode.open, .ld-bot button.ld-ev-map.open {
+  border-color: var(--hl) !important;
+}
+.ld-bot .ld-ev .chev, .ld-bot .ld-ev-mode .chev, .ld-bot .ld-ev-map .chev { border-color: transparent !important; }
+.ld-bot button.ld-ev.open .chev { color: var(--blaze) !important; }
+
+/* TEAMS card (Versus): race-style "3 VS 3" — big italic numerals in team colours, bare chevrons, no boxes. */
+.ld-bot .ld-vsrow { flex-direction: column; justify-content: center; align-items: center; gap: 6px; padding: 10px 14px !important; }
+.ld-bot .ld-vsrow .ev-k { align-self: flex-start; font: 700 12px/1 var(--font-label) !important; letter-spacing: 0.16em; color: var(--text-mute); }
+.ld-bot .ld-vsrow .ld-stepper { gap: 6px; align-items: center; }
+.ld-bot .ld-vsrow .ts-btn {
+  width: 34px !important; height: 44px !important; padding: 0; display: grid; place-items: center;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; border-radius: 6px;
+  color: var(--text-mute); cursor: pointer; transition: color 120ms, transform 120ms, background-color 120ms;
+}
+.ld-bot .ld-vsrow .ts-btn svg { width: 12px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.ld-bot .ld-vsrow .ts-btn:hover:not(:disabled) { color: var(--text); background: rgba(255, 255, 255, 0.05) !important; }
+.ld-bot .ld-vsrow .ts-btn[data-step="-1"]:active:not(:disabled) { transform: translateX(-2px); }
+.ld-bot .ld-vsrow .ts-btn[data-step="1"]:active:not(:disabled) { transform: translateX(2px); }
+.ld-bot .ld-vsrow .ts-btn:disabled { opacity: 0.22; cursor: default; }
+.ld-bot .ld-vsrow .ts-v {
+  min-width: 0 !important; display: flex; align-items: baseline; gap: 10px;
+  font: 900 italic clamp(40px, 5vh, 54px)/0.9 var(--font-display) !important; letter-spacing: 0; font-variant-numeric: tabular-nums;
+  transform: skewX(-4deg);
+}
+.ld-bot .ld-vsrow .ts-v .tv-a { color: var(--blaze); text-shadow: 0 2px 0 rgba(0, 0, 0, 0.45); }
+.ld-bot .ld-vsrow .ts-v .tv-b { color: var(--ion, #3aa0ff); text-shadow: 0 2px 0 rgba(0, 0, 0, 0.45); }
+.ld-bot .ld-vsrow .ts-v .tv-x { font: 800 italic 15px/1 var(--font-display); letter-spacing: 0.12em; color: var(--text-mute); transform: translateY(-0.6em); }
+.ld-bot .ld-vsrow .ld-dots b { font: 800 italic 10px/1 var(--font-display); letter-spacing: 0.12em; color: var(--text-mute); }
+
+/* EVENTS: each mode has its own colour + sign (icon). Solid tints only, no gradients. */
+/* bottom-bar EVENT card */
+.ld-bot .ld-ev-mode { flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; gap: 14px !important; padding: 12px 16px !important;
+  background-color: color-mix(in srgb, var(--mc, #ff5a14) 9%, var(--bg-1, #12151b)) !important; }
+.ld-bot .ld-ev-mode .ld-evico { flex: none; width: 52px; height: 52px; border-radius: 12px; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--mc, #ff5a14) 20%, #0b0e13); color: var(--mc, #ff5a14);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mc, #ff5a14) 45%, transparent); transition: transform 160ms; }
+.ld-bot .ld-ev-mode .ld-evico svg { width: 28px; height: 28px; display: block; }
+.ld-bot .ld-ev-mode:hover .ld-evico { transform: rotate(-6deg) scale(1.05); }
+.ld-bot .ld-ev-mode .rplate { align-self: center !important; }
+.ld-bot .ld-ev-mode .rplate .ev-k { color: var(--mc, #ff5a14) !important; }
+
+/* picker EVENT tiles */
+.ss-mode { background-color: color-mix(in srgb, var(--mc, #ff5a14) 7%, var(--bg-1, #12151b)) !important; }
+.ss-mode .ss-mico { width: 48px !important; height: 48px !important; border-radius: 12px; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--mc, #ff5a14) 20%, #0b0e13); color: var(--mc, #ff5a14) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mc, #ff5a14) 45%, transparent); }
+.ss-mode .ss-mico svg { width: 26px !important; height: 26px !important; }
+.ss-mode .ss-meta { color: color-mix(in srgb, var(--mc, #ff5a14) 75%, #f2efe8) !important; }
+.ss-mode.focus { background-color: color-mix(in srgb, var(--mc, #ff5a14) 14%, var(--bg-2, #171b22)) !important; }
+.ss-mode.focus .ss-mico { transform: scale(1.06); }
+
+/* No "SELECTED" text on cards — the check badge already marks the selection. */
+.ss-tag { display: none !important; }
+
+/* ===== EVENTS v2: game-style mode cards (not web tiles) =====
+   - slanted motorsport card silhouette (clip-path), no rounded corners
+   - the mode sign is a huge cropped emblem in the mode colour bleeding off the right edge
+   - name set big in race italic, pilots as a number plate */
+.ss-mode {
+  border-radius: 0 !important;
+  clip-path: polygon(18px 0, 100% 0, calc(100% - 18px) 100%, 0 100%);
+  border: 0 !important;
+  background-color: color-mix(in srgb, var(--mc, #ff5a14) 10%, #10141a) !important;
+  overflow: hidden;
+}
+.ss-mode::after { display: none !important; }
+.ss-mode .ss-mico {
+  top: auto !important; left: auto !important; right: -6% !important; bottom: -14% !important;
+  width: 62% !important; height: auto !important; aspect-ratio: 1; border-radius: 0 !important;
+  background: none !important; box-shadow: none !important; z-index: 0 !important;
+  color: var(--mc, #ff5a14) !important; opacity: 0.22; transform: rotate(-8deg) !important;
+  transition: opacity 180ms, transform 260ms cubic-bezier(.2,.8,.2,1);
+}
+.ss-mode .ss-mico svg { width: 100% !important; height: 100% !important; }
+.ss-mode.focus { background-color: color-mix(in srgb, var(--mc, #ff5a14) 22%, #12161d) !important; }
+.ss-mode.focus .ss-mico { opacity: 0.55; transform: rotate(-4deg) scale(1.06) !important; }
+.ss-mode:hover .ss-mico { opacity: 0.4; }
+.ss-mode .ss-body { position: relative; z-index: 1; padding: 22px 26px 22px 30px !important; }
+.ss-mode .ss-name { font: 900 italic clamp(30px, 2.4vw, 42px)/0.9 var(--font-display) !important; text-transform: uppercase; letter-spacing: 0.005em; color: #f2efe8; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
+.ss-mode .ss-desc { font: 600 15px/1.3 var(--font-text) !important; color: rgba(242,239,232,.78) !important; }
+.ss-mode .ss-meta {
+  align-self: flex-start; margin-top: 4px; padding: 5px 12px 5px 10px;
+  font: 800 italic 14px/1 var(--font-display) !important; letter-spacing: 0.08em !important;
+  color: #0d1118 !important; background: var(--mc, #ff5a14);
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+.ss-mode.focus::before { top: 14px !important; right: 26px !important; left: auto !important; }
+
+/* bottom-bar EVENT card: same language */
+.ld-bot .ld-ev-mode {
+  position: relative; overflow: hidden !important;
+  background-color: color-mix(in srgb, var(--mc, #ff5a14) 12%, #10141a) !important;
+}
+.ld-bot .ld-ev-mode .ld-evico {
+  position: absolute !important; right: -4%; bottom: -30%; width: 46% !important; height: auto !important; aspect-ratio: 1;
+  background: none !important; box-shadow: none !important; border-radius: 0 !important;
+  color: var(--mc, #ff5a14); opacity: 0.32; transform: rotate(-8deg); z-index: 0;
+  transition: opacity 180ms, transform 260ms cubic-bezier(.2,.8,.2,1);
+}
+.ld-bot .ld-ev-mode .ld-evico svg { width: 100% !important; height: 100% !important; }
+.ld-bot .ld-ev-mode:hover .ld-evico { opacity: 0.5; transform: rotate(-4deg) scale(1.05); }
+.ld-bot .ld-ev-mode .rplate { position: relative; z-index: 1; }
+.ld-bot .ld-ev-mode .rplate .rv b { font-size: clamp(26px, 3vh, 34px) !important; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
+
+/* Legal line lives inside the left column now (in flow, under CHALLENGES). */
+.ld .ld-side .ld-foot { position: static !important; margin-top: 4px; padding-left: 4px; left: auto !important; bottom: auto !important; }
+.ld .ld-side { bottom: calc(var(--bot-h) + 12px) !important; }
+
+/* RANDOM arena: a strip of every arena slanted side by side + a big race "?" */
+.ld-ev-map .rthumb .rnd-strip { position: absolute; inset: 0; display: flex; gap: 3px; background: #0b0e13; }
+.ld-ev-map .rthumb .rnd-strip img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; filter: saturate(0.85) brightness(0.62); clip-path: polygon(10% 0, 100% 0, 90% 100%, 0 100%); margin: 0 -2.5%; }
+.ld-ev-map .rthumb .rnd-q { position: absolute; right: 18px; top: 50%; transform: translateY(-58%) skewX(-8deg); z-index: 1;
+  font: 900 italic clamp(64px, 8vh, 96px)/1 var(--font-display); color: #f2efe8; text-shadow: 0 3px 0 rgba(0,0,0,.5); }
+.ld-ev-map:hover .rthumb .rnd-strip img { filter: saturate(1) brightness(0.72); }
+
+/* SOLO/ONLINE and FFA/VERSUS: hover only brightens the label text — the dark surface never changes. */
+.ld-seg button:not(.on):hover, .ld-lobby button:not(.on):hover, .ss-lobby button:not(.on):hover,
+.ld-seg button:not(.on):focus-visible, .ld-lobby button:not(.on):focus-visible, .ss-lobby button:not(.on):focus-visible {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  transform: none !important;
+  color: #f2efe8 !important;
+}
+
+/* Same rule everywhere for tabs / segmented controls / filter chips / category rails:
+   hover only turns the label white — no background, border, shadow or lift change. */
+[role='tab']:not([aria-selected='true']):not(.on):hover,
+.bk-tabs > button:not(.on):not([aria-selected='true']):hover,
+.bk-seg > button:not(.on):not([aria-pressed='true']):hover,
+.ld-inv-rail button:not(.on):hover,
+.ss-steps button:not(.on):hover {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  transform: none !important;
+  color: #f2efe8 !important;
+}
+
+.ld-chips button:not(.on):hover { background: var(--bg-well, #0b0e13) !important; box-shadow: none !important; border-color: transparent !important; transform: none !important; color: #f2efe8 !important; }
+
+/* Shop / locker cards: no coloured rarity edge line on any side — rarity is the tint + coloured label only. */
+.sh-card, .sh-card:hover, .sh-hero, .ld-ivc, .ld-ivc:hover { box-shadow: none !important; }
+.cx-card .cx-thumb, .cx-feat .cx-thumb { border-bottom: 0 !important; }
+
+/* CHALLENGES panel hugs its 4 cards (no big empty area). */
+.ld-panel.ch-panel { height: auto !important; max-height: calc(100vh - var(--bot-h, 140px) - 100px) !important; bottom: auto !important; }
+.ld-panel.ch-panel[hidden] { display: none !important; }

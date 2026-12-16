@@ -1,0 +1,191 @@
+/* EVENT / ARENA select sheet. Solid fills only (no gradients); bone-white highlight, orange only as a small accent. */
+.ss {
+  --ch: clamp(300px, 40vh, 440px); --cw: calc(var(--ch) * 0.75); --cut: 28px; --ease-ss: cubic-bezier(0.22, 0.8, 0.24, 1);
+  position: fixed; inset: 0; z-index: var(--z-modal, 1000);
+  display: grid; grid-template-rows: auto 1fr auto; background: rgb(6 8 11 / 0.72);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  color: var(--text); font-family: var(--font-text); animation: ss-in 220ms var(--ease-ss) both;
+}
+.ss.out { animation: ss-out 180ms ease-in both; pointer-events: none; }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .ss { background: rgb(6 8 11 / 0.9); } }
+@keyframes ss-in { from { opacity: 0; } }
+.ss-head { position: relative; }
+.ss-x { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--bd); background: rgb(8 10 14 / 0.6); color: var(--text-dim); transition: color 160ms, border-color 160ms; }
+.ss-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.ss-x:hover, .ss-x:focus-visible { color: var(--text); border-color: var(--hl, #f2efe8); outline: none; }
+@keyframes ss-out { to { opacity: 0; } }
+
+/* header: step tabs + FFA / Versus */
+.ss-head { display: flex; align-items: center; justify-content: space-between; gap: 1.5em; padding: clamp(14px, 2.4vh, 28px) clamp(20px, 4vw, 72px) 0; }
+.ss-steps { display: flex; gap: 0.4em; }
+.ss-steps button { display: flex; align-items: baseline; gap: 0.5em; padding: 0.45em 0.8em; border-radius: 8px; border: 1px solid transparent; color: var(--text-mute); font: 800 italic clamp(18px, 1.6vw, 26px)/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; transition: color 160ms, border-color 160ms; }
+.ss-steps button small { font: 700 12px/1 var(--font-label); font-style: normal; letter-spacing: 0.14em; color: var(--text-mute); }
+.ss-steps button:hover { color: var(--text); border-color: var(--bd); }
+.ss-steps button.on { color: var(--text); border-color: var(--hl, #f2efe8); }
+.ss.ss-pick .ss-steps button:not(.on) { display: none; }
+.ss-lobby { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 10px; border: 1.5px solid var(--d-line, var(--bd)); background: var(--d-well, #0d1118); }
+.ss-lobby button { min-width: 7.5em; padding: 0.6em 1.1em; border-radius: 7px; background: transparent; font: 700 13px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-mute); transition: background-color 160ms, color 160ms; }
+.ss-lobby button:hover { color: var(--text); }
+.ss-lobby button.on { background: var(--blaze); color: var(--ink-900, #0d1118); }
+.ss[data-step='map'] .ss-lobby { visibility: hidden; }
+
+/* carousel */
+.ss-stage { position: relative; overflow: hidden; display: flex; align-items: center; touch-action: pan-y; cursor: grab; }
+.ss-stage:active { cursor: grabbing; }
+.ss-track { display: flex; align-items: center; column-gap: clamp(14px, 1.4vw, 26px); will-change: transform; transition: transform 260ms var(--ease-ss); }
+.ss-track.instant, .ss-track.instant .ss-card, .ss-track.instant .ss-img > * { transition: none !important; }
+
+.ss-card {
+  position: relative; flex: none; width: var(--cw); height: var(--ch); padding: 0; text-align: left; color: var(--text);
+  background: var(--bg-1, #12151b); border: 1px solid var(--bd); border-top-color: color-mix(in srgb, var(--text) 30%, var(--bd)); border-radius: 10px 10px 10px 10px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
+  overflow: hidden; filter: brightness(0.45); opacity: 0.86; transform: scale(0.94);
+  transition: transform 260ms var(--ease-ss), filter 260ms var(--ease-ss), opacity 260ms var(--ease-ss), border-color 160ms;
+}
+/* hairline across the chamfer (the clip cuts the border there) */
+.ss-card::after { content: ''; position: absolute; right: calc(var(--cut) * -0.207); bottom: calc(var(--cut) * 0.5 - 0.5px); width: calc(var(--cut) * 1.414); height: 1px; background: var(--bd); transform: rotate(-45deg); transform-origin: center; }
+.ss-card:hover { filter: brightness(0.6); }
+.ss-card.focus { filter: none; opacity: 1; transform: scale(1.04); border-color: color-mix(in srgb, var(--text) 26%, var(--bd)); border-top-color: color-mix(in srgb, var(--text) 55%, var(--bd)); }
+.ss-card.focus::before { content: ''; position: absolute; z-index: 3; left: 0; top: 0; bottom: 0; width: 3px; background: var(--sel, #f2efe8); }
+.ss-card:focus-visible { outline: none; }
+
+.ss-img { position: absolute; inset: 0; overflow: hidden; background: #0d1118; }
+.ss-img > img, .ss-img > svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; transform: translateX(calc(var(--d, 0) * -3.5%)) scale(1.1); transition: transform 360ms var(--ease-ss); }
+
+/* bottom plate: name always; info lines only on the focused card */
+.ss-body { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 0.5em; padding: 0.9em 1em 1.1em 1.1em; }
+/* legibility band baked over the art: flat, full width, no border */
+.ss-img::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 46%; background: rgb(8 10 14 / 0.62); pointer-events: none; }
+.ss-card.focus .ss-img::after { height: 52%; }
+.ss-name { font: 800 italic clamp(24px, 2.2vw, 36px)/0.95 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; }
+.ss-mode .ss-name { font-size: clamp(22px, 2vw, 32px); }
+.ss-info { display: none; flex-direction: column; gap: 0.3em; font: 500 clamp(12px, 0.8vw, 14px)/1.35 var(--font-text); color: var(--text-dim); padding-right: calc(var(--cut) * 0.6); }
+.ss-info .ss-meta { font: 700 12px/1.2 var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-mute); }
+.ss-card.focus .ss-info { display: flex; }
+@keyframes ss-info { from { opacity: 0; transform: translateY(6px); } }
+.ss-req { font: 700 12px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-dim); }
+.ss-lock { position: absolute; z-index: 2; top: 0.8em; right: 0.8em; width: 1.6em; height: 1.6em; color: var(--text); }
+.ss-lock svg { width: 100%; height: 100%; }
+.ss-card.locked .ss-img { filter: grayscale(1); }
+
+/* small top-down plan chip on the focused arena */
+.ss-plan { position: absolute; z-index: 2; top: 0.8em; right: 0.8em; width: 26%; aspect-ratio: 1; border-radius: 6px; overflow: hidden; border: 1px solid var(--bd); background: #0d1118; opacity: 0; transform: translateY(-4px); transition: opacity 200ms, transform 260ms var(--ease-ss); }
+.ss-plan img { width: 100%; height: 100%; display: block; }
+.ss-card.focus .ss-plan { opacity: 1; transform: none; }
+
+/* event cards: text-first on the dark card surface, a 24px line icon at most */
+.ss-mode { height: calc(var(--ch) * 0.56); }
+.ss-mode .ss-body { top: 0; justify-content: flex-end; padding: 1.1em 1.2em 1.3em 1.3em; gap: 0.55em; }
+.ss-mico { position: absolute; z-index: 2; top: 1.1em; left: 1.3em; width: 24px; height: 24px; color: var(--text-dim); }
+.ss-mico svg { width: 100%; height: 100%; display: block; }
+.ss-card.focus .ss-mico { color: var(--text); }
+.ss-mode .ss-name { white-space: normal; }
+.ss-desc { font: 500 clamp(13px, 0.85vw, 15px)/1.35 var(--font-text); color: var(--text-dim); }
+.ss-mode .ss-meta { font: 700 12px/1.2 var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-mute); }
+/* selected tag: small caps above the name, only on the current pick */
+.ss-tag { display: none; align-self: flex-start; font: 700 11px/1 var(--font-label); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text); padding: 0.35em 0.55em; border-left: 2px solid var(--blaze); background: rgb(8 10 14 / 0.55); }
+.ss-card.sel .ss-tag { display: inline-block; }
+
+/* random: shuffle motif */
+.ss-random .ss-img svg { transform: none; }
+
+/* footer: key hints, options, START */
+.ss-foot { display: flex; align-items: center; gap: 1.2em; padding: 0 clamp(20px, 4vw, 72px) clamp(12px, 2.2vh, 26px); }
+.ss-hints { display: flex; gap: 1.4em; flex-wrap: wrap; font: 700 12px/1 var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-dim); }
+.ss-hints span { display: inline-flex; align-items: center; gap: 0.5em; }
+.ss-hints em { font-style: normal; }
+.ss-hints kbd { min-width: 1.9em; height: 1.9em; padding: 0 0.45em; display: inline-grid; place-items: center; border-radius: 5px; border: 1px solid var(--bd); border-bottom-width: 2px; background: var(--bg-1, #12151b); color: var(--text); font: 700 11px/1 var(--font-label); letter-spacing: 0.06em; }
+.ss-opts { margin-left: auto; display: flex; align-items: center; gap: 0.8em; }
+.ss-opt { display: flex; align-items: center; gap: 0.3em; padding: 0.3em; border-radius: 9px; border: 1px solid var(--bd); background: var(--bg-1, #12151b); }
+.ss-opt[hidden] { display: none; }
+.ss-opt small { padding: 0 0.5em; font: 700 11px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-mute); }
+.ss-opt button { min-width: 2.2em; padding: 0.45em 0.6em; border-radius: 6px; font: 700 13px/1 var(--font-label); letter-spacing: 0.08em; color: var(--text-dim); }
+.ss-opt button:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.ss-opt button.on { background: var(--sel, #f2efe8); color: var(--ink-900, #0d1118); }
+.ss-opt button:disabled { opacity: 0.35; }
+.ss-opt b { min-width: 2.6em; text-align: center; font: 800 italic 18px/1 var(--font-display); }
+.ss-arena { display: flex; align-items: center; gap: 0.6em; padding: 0.3em 0.8em 0.3em 0.3em; border-radius: 9px; border: 1px solid var(--bd); background: var(--bg-1, #12151b); color: var(--text); text-align: left; }
+.ss-arena:hover { border-color: var(--hl, #f2efe8); }
+.ss-arena-img { width: 4.6em; aspect-ratio: 16 / 9; border-radius: 5px; overflow: hidden; display: block; }
+.ss-arena-img img, .ss-arena-img svg { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ss-arena-t { display: flex; flex-direction: column; gap: 0.25em; }
+.ss-arena-t small { font: 700 11px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-mute); }
+.ss-arena-t b { font: 800 italic 17px/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; }
+.ss[data-step='map'] .ss-arena { display: none; }
+.ss.ss-pick .ss-opts, .ss.ss-pick .ss-start { display: none; }
+.ss-start {
+  flex: none; display: flex; align-items: center; gap: 0.7em; height: clamp(52px, 6vh, 68px); padding: 0 1.1em 0 1.4em; border-radius: 10px;
+  background: var(--blaze); color: var(--ink-900, #0d1118); border: 1px solid color-mix(in srgb, var(--blaze) 70%, #fff);
+  transition: background-color 160ms, transform 160ms var(--ease-ss);
+}
+.ss-start b { font: 800 italic clamp(26px, 2.2vw, 38px)/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.03em; }
+.ss-start .chev { width: 0.85em; height: 1.3em; fill: currentColor; transition: transform 200ms var(--ease-ss); font-size: clamp(18px, 1.4vw, 24px); }
+.ss-start kbd { margin-left: 0.4em; padding: 0.35em 0.5em; border-radius: 5px; border: 1px solid rgb(13 17 24 / 0.45); font: 700 11px/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-900, #0d1118); }
+.ss-start:hover { background: color-mix(in srgb, var(--blaze) 88%, #fff); }
+.ss-start:hover .chev { transform: translateX(4px); }
+.ss-start:active { transform: translateY(1px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ss, .ss.out, .ss-card.focus .ss-info { animation: none; }
+  .ss-track, .ss-card, .ss-img > * { transition: none; }
+}
+
+/* event tiles: selected accent in blaze */
+.ss-mode.focus::before { background: var(--blaze); }
+
+/* Step title (EVENT / ARENA): plain text heading — never a filled/white chip. */
+.ss .ss-steps button,
+.ss .ss-steps button.on,
+.ss .ss-steps button:hover {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  transform: none !important;
+}
+.ss .ss-steps button.on { color: var(--text, #f2efe8) !important; }
+.ss .ss-steps button:not(.on) { color: var(--text-mute) !important; }
+.ss .ss-steps button:not(.on):hover { color: var(--text, #f2efe8) !important; }
+
+/* ---- card typography (label > name > description > meta), text on a flush dark band at the bottom ---- */
+.ss-card { filter: none; opacity: 1; }
+.ss-card:hover { filter: none; }
+.ss-card .ss-img { transition: filter 260ms var(--ease-ss); }
+.ss-card:not(.focus) .ss-img { filter: brightness(0.45); }
+.ss-card:not(.focus):hover .ss-img { filter: brightness(0.6); }
+.ss-img::after { display: none; }
+.ss-body { gap: 0; padding: 20px; background: rgb(11 14 19 / 0.72); border: 0; border-radius: 0; }
+.ss-mode .ss-body { background: none; padding: 20px; }
+.ss-k { display: flex; align-items: center; min-height: 14px; margin-bottom: 8px; }
+.ss-lbl { font: 700 12px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-mute); }
+.ss-card.sel .ss-lbl { display: none; }
+.ss-tag { padding: 1px 0 1px 8px; background: none; border-left: 2px solid var(--blaze); font: 700 11px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text); }
+.ss-name { font: 900 italic 27px/0.95 var(--font-display); color: #f2efe8; text-shadow: 0 1px 2px rgb(0 0 0 / 0.6); white-space: normal; overflow-wrap: break-word; opacity: 0.8; text-transform: uppercase; letter-spacing: 0.01em; }
+.ss-mode .ss-name { font-size: 27px; }
+.ss-card.focus .ss-name, .ss-card.focus.ss-mode .ss-name { font-size: clamp(28px, 1.9vw, 37px); opacity: 1; }
+.ss-desc, .ss-card .ss-meta { display: none; }
+.ss-card.focus .ss-desc { display: block; margin-top: 8px; font: 500 clamp(14px, 0.82vw, 16px)/1.35 var(--font-text); color: rgb(242 239 232 / 0.82); }
+.ss-card.focus .ss-meta { display: block; margin-top: 6px; font: 700 13px/1.2 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; font-variant-numeric: tabular-nums; color: rgb(242 239 232 / 0.62); }
+
+/* footer options: compact 30px rows (Teams stepper + MIN chips share the height) */
+.ss-opt { height: 38px; box-sizing: border-box; gap: 4px; padding: 4px; border: 0; border-radius: 8px; background: var(--d-well, #0d1014); }
+.ss-opt small { padding: 0 6px 0 4px; font: 700 11px/1 var(--font-label); letter-spacing: 0.14em; color: var(--text-mute); }
+.ss-opt button { height: 30px; min-width: 30px; padding: 0 8px; border: 0; border-radius: 6px; font: 700 13px/1 var(--font-label); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--text-dim); transition: background-color 160ms, color 160ms; }
+.ss-opt button.on { background: var(--blaze); color: var(--ink-900, #0d1118); }
+.ss-opt b { font-size: 16px; }
+
+/* ---- selection language v3 (no orange edges/bars/rings): focused card = lifted lighter surface + round blaze check badge ---- */
+.ss-card.focus { background: var(--bg-3, #1c222c); border-color: rgba(150, 162, 180, 0.28); box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+.ss-card.focus::before, .ss-mode.focus::before {
+  content: '\2713'; position: absolute; z-index: 3; top: 12px; left: 12px; right: auto; bottom: auto; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--blaze); color: var(--ink-900, #0d1118); font: 900 13px/22px var(--font-label, sans-serif); text-align: center; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+.ss-mode.focus::before { left: auto; right: 12px; }  /* event tiles: top-right (line icon sits top-left) */
+.ss-tag { border-left: 0; padding-left: 0; color: var(--blaze-hot, #ff8a4c); }
+/* FFA / VERSUS toggle: dark well, no frames; selected = solid blaze */
+.ss-lobby { border: 0; box-shadow: none; background: var(--bg-well, #0b0e13); }
+.ss-lobby button { border: 0; box-shadow: none; background: transparent; color: var(--text-mute, #8a93a3); }
+.ss-lobby button:not(.on):hover { background: var(--bg-3, #1c222c); color: var(--text, #f2efe8); }
+.ss-lobby button.on { background: var(--blaze); color: var(--ink-900, #0d1118); }
+/* keyboard focus = soft grey outline only */
+.ss :focus-visible { outline: 2px solid var(--hl); outline-offset: 2px; }
+.ss :focus:not(:focus-visible) { outline: none; }

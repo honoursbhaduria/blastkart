@@ -1,0 +1,62 @@
+/* Private rooms: Create / Join popups (landing.ts openHost / openJoin). Solid dark surfaces, hairline borders,
+   subtle grey hover; orange only for the selected choice and the primary button. No gradients. */
+
+/* ---- shared ---- */
+.rm-pop .pp-label { margin: 1.2em 0 0.55em; }
+.rm-pop .pp-label:first-child { margin-top: 0.1em; }
+.rm-pop .pp-acts .pp-btn.primary { min-width: 9.5em; justify-content: center; font-size: 1.08em; }
+.rm-pop .pp-btn.busy { padding-left: 2.6em; }
+
+/* ---- create: mode tiles ---- */
+.rm-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5em; }
+.rm-tiles button {
+  height: 3.3em; padding: 0 0.8em; font: 900 italic 1.25em/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em;
+  color: var(--text-dim); background: var(--bg-2); border: var(--bd-w) solid var(--bd); border-radius: var(--r-md); cursor: pointer;
+  transition: color var(--t-fast), border-color var(--t-fast), background-color var(--t-fast), transform var(--t-fast) var(--ease);
+}
+.rm-tiles button:hover { color: var(--text); border-color: var(--hl); transform: translateY(-1px); }
+.rm-tiles button.on { color: var(--text-on-blaze); background: var(--blaze); border-color: var(--blaze); transform: none; }
+
+/* ---- create: map thumbs (real renders) ---- */
+.rm-maps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.5em; }
+.rm-map {
+  display: flex; flex-direction: column; gap: 0.35em; padding: 0.3em 0.3em 0.45em; text-align: left; cursor: pointer;
+  color: var(--text-dim); background: var(--bg-2); border: var(--bd-w) solid var(--bd); border-radius: var(--r-sm);
+  transition: color var(--t-fast), border-color var(--t-fast), transform var(--t-fast) var(--ease);
+}
+.rm-map .rm-img { display: block; aspect-ratio: 16 / 10; border-radius: 4px; overflow: hidden; background: var(--bg-well); }
+.rm-map img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.rm-map.rnd .rm-img { display: grid; place-items: center; }
+.rm-map.rnd .rm-img::before { content: '?'; font: 900 italic 2em/1 var(--font-display); color: var(--ink-500); }
+.rm-map b { font: 700 0.8em/1.1 var(--font-label); letter-spacing: 0.08em; text-transform: uppercase; padding: 0 0.15em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rm-map:hover { color: var(--text); border-color: var(--hl); transform: translateY(-1px); }
+.rm-map.on { color: var(--text); border-color: var(--bd); background: var(--bg-3); box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.6); transform: none; }
+
+/* ---- create: length chips ---- */
+.rm-chips { display: flex; gap: 0.4em; }
+.rm-chips button {
+  flex: 1; height: 2.5em; display: flex; align-items: baseline; justify-content: center; gap: 0.25em; cursor: pointer;
+  font: 900 italic 1.2em/2.1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--text-dim);
+  background: var(--bg-2); border: var(--bd-w) solid var(--bd); border-radius: var(--r-sm);
+  transition: color var(--t-fast), border-color var(--t-fast);
+}
+.rm-chips small { font: 700 0.55em/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; font-style: normal; }
+.rm-chips button:hover { color: var(--text); border-color: var(--hl); }
+.rm-chips button.on { color: var(--text-on-blaze); background: var(--blaze); border-color: var(--blaze); }
+.rm-note { margin: 1.1em 0 0; font: 600 0.9em/1.3 var(--font-text); color: var(--text-dim); }
+.rm-pop .pp-body button:disabled { cursor: progress; opacity: 0.6; }
+
+/* ---- join: five character boxes ---- */
+.rm-join .pp-p { margin-bottom: 0.8em; }
+.rm-code { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.45em; }
+.rm-ch {
+  width: 100%; height: 2.4em; padding: 0; text-align: center; caret-color: var(--text);
+  font: 900 italic 2em/1 var(--font-display); text-transform: uppercase; color: var(--text);
+  background: var(--bg-well); border: var(--bd-w-strong) solid var(--bd); border-radius: var(--r-md); outline: none;
+  transition: border-color var(--t-fast);
+}
+.rm-ch:hover { border-color: var(--bd-hot); }
+.rm-ch:focus { border-color: var(--hl); background: var(--bg-2); }
+.rm-ch:disabled { opacity: 0.6; }
+.rm-code.bad { animation: pp-shake 320ms var(--ease); }
+@media (prefers-reduced-motion: reduce) { .rm-code.bad { animation: none; } }

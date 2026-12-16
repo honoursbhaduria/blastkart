@@ -1,0 +1,22 @@
+/* In-match ping readout: small solid plate, top-right corner (online only). Brand tokens, no gradients. */
+.bk-ping {
+  position: absolute; top: 0.9em; right: 1.3em; z-index: 5; pointer-events: none;
+  display: flex; align-items: center; gap: 0.5em; height: 2em; padding: 0 0.7em 0 0.6em;
+  font-size: clamp(10.5px, 1.48vh, 19px);
+  background: var(--bg-1); border: var(--bd-w) solid var(--bd); border-top-color: var(--bd-top); border-radius: var(--r-sm);
+  color: var(--text-dim);
+  --pq: var(--text-mute);
+}
+.bk-ping svg { width: 1.15em; height: 1em; display: block; }
+.bk-ping rect { fill: var(--bd-top); transition: fill 200ms; }
+.bk-ping b { font: 700 0.95em/1 var(--font-label); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; color: var(--text); min-width: 3.6em; text-align: right; }
+.bk-ping[data-q='good'] { --pq: var(--volt); }
+.bk-ping[data-q='ok'] { --pq: var(--gold); }
+.bk-ping[data-q='bad'] { --pq: var(--danger); }
+.bk-ping[data-q='good'] rect,
+.bk-ping[data-q='ok'] .b1, .bk-ping[data-q='ok'] .b2,
+.bk-ping[data-q='bad'] .b1 { fill: var(--pq); }
+.bk-ping[data-q='bad'] b { color: var(--danger); }
+.bk-ping[data-q='none'] b { color: var(--text-mute); }
+/* the kill feed sits in the same corner: drop it below the ping plate */
+body.bk-has-ping .bk-feed { top: 3.6em; }

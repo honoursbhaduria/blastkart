@@ -1,0 +1,31 @@
+/* Match-start flyover: HUD hidden, lower-third with mode + arena, skip hint. Solid plates, no gradients. */
+#ui.bk-flying > .bk-hud,
+#ui.bk-flying > .bk-mode-layer,
+#ui.bk-flying > .bk-weapon-layer { opacity: 0; }
+#ui > .bk-hud, #ui > .bk-mode-layer, #ui > .bk-weapon-layer { transition: opacity 260ms var(--ease); }
+
+#ui > .bk-fly { position: absolute; inset: 0; pointer-events: none; font-family: var(--font-text); color: var(--text); }
+.bk-fly-plate {
+  position: absolute; left: clamp(20px, 4vw, 72px); bottom: clamp(28px, 9vh, 110px);
+  display: flex; flex-direction: column; gap: 0.35em; padding: 0.7em 1.3em 0.8em 1.1em;
+  background: var(--ink-900); border-left: 0.32em solid var(--blaze); border-radius: 2px;
+  font-size: clamp(13px, 1.25vw, 20px);
+  opacity: 0; transform: translateX(-1.5em); transition: opacity 320ms var(--ease), transform 420ms var(--ease);
+}
+.bk-fly-plate small { font: 700 0.9em/1 var(--font-label); letter-spacing: 0.2em; text-transform: uppercase; color: var(--blaze); }
+.bk-fly-plate b { font: 900 italic 2.6em/0.9 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em; color: var(--text); white-space: nowrap; }
+.bk-fly-skip {
+  position: absolute; right: clamp(20px, 3vw, 56px); bottom: clamp(24px, 5vh, 64px);
+  display: flex; align-items: center; gap: 0.6em; padding: 0.45em 0.7em;
+  background: var(--ink-900); border: 1.5px solid var(--ink-600); border-radius: 2px;
+  font: 700 clamp(11px, 0.85vw, 14px)/1 var(--font-label); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-dim);
+  opacity: 0; transition: opacity 320ms var(--ease) 300ms;
+}
+.bk-fly-skip kbd { font: inherit; letter-spacing: 0.1em; color: var(--text); padding: 0.25em 0.45em; border: 1.5px solid var(--ink-600); border-radius: 2px; }
+.bk-fly.show .bk-fly-plate { opacity: 1; transform: none; }
+.bk-fly.show .bk-fly-skip { opacity: 1; }
+.bk-fly.out .bk-fly-plate { opacity: 0; transform: translateX(-1em); transition-duration: 240ms; }
+.bk-fly.out .bk-fly-skip { opacity: 0; transition-delay: 0ms; transition-duration: 200ms; }
+@media (prefers-reduced-motion: reduce) {
+  .bk-fly-plate, .bk-fly-skip { transition: opacity 120ms linear; transform: none !important; }
+}

@@ -1,0 +1,208 @@
+/**
+ * Blastkart Arena wire protocol (JSON over WebSocket at /ws).
+ * server/server.js implements exactly these shapes — keep them in sync.
+ *
+ * Model: client-authoritative movement. Each client sends its own kart state at 20 Hz;
+ * the server aggregates the latest state of every player into a room snapshot at 20 Hz.
+ * The server owns: match timer, scoreboard (from kill events), crate pickup claims.
+ *
+ * Timestamps: all `t`/`st` fields are SERVER clock ms. Clients estimate the offset from pong.
+ * Limits: max message 4 KB, ~80 msgs/s per socket (excess dropped, sustained abuse = kick).
+ */
+import type { KartLook } from '../game/kart';
+import type { ItemId } from '../game/items';
+
+export const PROTOCOL_VERSION = 1;
+export const MAX_PLAYERS = 12;
+/** versus rooms (Team Battle / Capture the Core): up to 8 per side, uneven sides allowed */
+export const MAX_PLAYERS_VS = 16;
+export const MAX_TEAM = 8;
+export const VS_COUNTDOWN_SECONDS = 3;
+export const STATE_HZ = 20;
+export const MATCH_SECONDS = 180;
+export const RESULTS_SECONDS = 10;
+export const CRATE_RESPAWN_SECONDS = 6;
+export const MAX_CRATES = 64;
+
+/** Bit flags in NetState.f */
+export const F_DRIFT = 1;
+export const F_SHIELD = 2;
+export const F_BOOST = 4;
+export const F_SPIN = 8;
+export const F_INVULN = 16;
+
+/** Compact per-kart state (client -> server, and inside snapshots). */
+export interface NetState {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  hp: number;
+  alive: boolean;
+  /** steering visual -1..1 */
+  st: number;
+  /** F_* bit flags */
+  f: number;
+  item: ItemId | null;
+}
+
+export interface PlayerInfo {
+  id: number;
+  name: string;
+  look: KartLook;
+  /** versus rooms only: 0 = BLAZE, 1 = ION */
+  team?: number;
+  /** versus rooms only: lobby ready flag */
+  ready?: boolean;
+  /** versus rooms only: a bot seat (always ready; the room host's client drives it) */
+  bot?: boolean;
+}
+
+export interface ScoreRow {
+  id: number;
+  name: string;
+  kills: number;
+  deaths: number;
+  score: number;
+  /** versus rooms only */
+  team?: number;
+}
+
+/** free-for-all rooms: playing <-> results. Versus rooms: lobby -> countdown -> playing -> ended -> lobby. */
+export type MatchPhase = 'playing' | 'results' | 'lobby' | 'countdown' | 'ended';
+
+export type VersusModeId = 'team' | 'flag';
+
+/**
+ * Host's setup for a new private room. mode 'ffa' = private free-for-all code room; team/flag = versus room
+ * (server clamps duration 720..1800 s; unknown map = random, resolved server-side). The server picks the code.
+ */
+export interface RoomConfig {
+  mode: VersusModeId | 'ffa';
+  map: string;
+  duration: number;
+  /** versus: seats per side FILL WITH BOTS fills to (1..8, default 4) */
+  size?: number;
+}
+
+/** Full versus-room state, re-sent on every lobby change. */
+export interface RoomInfo {
+  mode: VersusModeId;
+  map: string;
+  duration: number;
+  code: string;
+  hostId: number;
+  phase: MatchPhase;
+  /** seconds left in the current phase (0 in lobby) */
+  timeLeft: number;
+  /** team scores [BLAZE, ION] */
+  teams: [number, number];
+  maxTeam: number;
+  /** seats per side the room fills to with bots (a side that already has more raises it) */
+  size: number;
+  players: Array<Required<Omit<PlayerInfo, 'bot'>> & { bot?: boolean }>;
+}
+
+export interface MatchInfo {
+  phase: MatchPhase;
+  /** seconds remaining in the current phase */
+  timeLeft: number;
+  /** increments on every restart */
+  round: number;
+}
+
+// ---------------- gameplay events (client -> server -> other clients) ----------------
+export type Vec3 = [number, number, number];
+
+export interface FireEvent { type: 'fire'; weapon: ItemId; origin: Vec3; dir: Vec3; targetId?: number }
+/** Sent by the attacker; the victim applies the damage locally. */
+export interface HitEvent { type: 'hit'; attackerId: number; victimId: number; dmg: number; weapon?: ItemId }
+/** Sent by the VICTIM when it dies (server only accepts kill where sender == victimId). killerId -1 = self/environment. */
+export interface KillEvent { type: 'kill'; killerId: number; victimId: number; weapon: ItemId | 'wall' }
+/** Claim request; the server answers with a ServerCrate message (first claim wins). */
+export interface PickupEvent { type: 'pickup'; crateIndex: number }
+/** Capture the Core (versus): the carrier reports its own capture; the server scores it (rate limited) and relays {type:'cap', team}. */
+export interface CapEvent { type: 'cap'; team?: number }
+
+export type GameEvent = FireEvent | HitEvent | KillEvent | PickupEvent | CapEvent;
+
+// ---------------- client -> server ----------------
+/**
+ * Room selection: `create` = open a private room (server picks the code; with `room` naming an existing versus room
+ * and a versus `create`, that room is joined instead: rematch). `room` alone = join; an unknown code gets
+ * error 'room not found' + close 4004 (never creates). Neither = free-for-all matchmaking.
+ * `join` marks an explicit Join (informational). `token` = welcome.token from an earlier connection to this room:
+ * reclaims the seat (id, side, host, score) for 15 s after a drop.
+ */
+export interface CHello { t: 'hello'; v: number; name: string; look: KartLook; room?: string; create?: RoomConfig; join?: boolean; token?: string }
+/** `b` (room host only): states of the bots it drives, relayed in snapshots under the bots' ids. */
+export interface CState { t: 'state'; s: NetState; b?: Array<{ id: number; s: NetState }> }
+/** `as` (room host only): the event comes from that bot (fire / kill / cap are scored and relayed as the bot). */
+export interface CEvent { t: 'ev'; e: GameEvent; as?: number }
+export interface CPing { t: 'ping'; c: number }
+/**
+ * Versus lobby actions (max 8/s; only in lobby/countdown phase). A human joining a room that is full, or already at
+ * RoomInfo.size on both sides, takes a bot's seat (the bot on the smaller side leaves: 'leave' message). ready: own flag. team: switch own side (refused if
+ * that side has 8). move: host moves a player. start: host starts the 3 s lights once both sides have >= 1 player.
+ * Everyone ready (both sides >= 1) starts the lights automatically. Any change during the lights aborts them.
+ */
+export type CLobby =
+  | { t: 'lobby'; a: 'ready'; ready: boolean }
+  | { t: 'lobby'; a: 'team'; team: 0 | 1 }
+  | { t: 'lobby'; a: 'move'; id: number; team: 0 | 1 }
+  /** host: remove a player (they get error 'kicked' + close 4005); a bot id just removes the bot */
+  | { t: 'lobby'; a: 'kick'; id: number }
+  /** host: one bot (default side: the smaller one) / bots into every open seat up to RoomInfo.size a side / drop a bot */
+  | { t: 'lobby'; a: 'addBot'; team?: 0 | 1 }
+  | { t: 'lobby'; a: 'fillBots' }
+  | { t: 'lobby'; a: 'removeBot'; id: number }
+  | { t: 'lobby'; a: 'start' };
+export type ClientMsg = CHello | CState | CEvent | CPing | CLobby;
+
+// ---------------- server -> client ----------------
+export interface SWelcome {
+  t: 'welcome';
+  id: number;
+  room: string;
+  players: PlayerInfo[];
+  match: MatchInfo;
+  scores: ScoreRow[];
+  /** crate indices currently taken */
+  taken: number[];
+  st: number;
+  /** versus rooms only */
+  versus?: RoomInfo;
+  teams?: [number, number];
+  /** versus rooms only: seat token for a reconnect (CHello.token) */
+  token?: string;
+}
+/**
+ * Errors: 'room not found' (4004), 'room full' (4002), 'server busy' (4006: too many rooms from this address),
+ * 'protocol version mismatch' (4000), 'kicked' (4005), 'room idle' (4007), 'team full' (socket stays open).
+ */
+export interface SError { t: 'error'; msg: string }
+/** Informational line for the player (e.g. a refused START: 'Both teams need a pilot'). */
+export interface SNotice { t: 'notice'; msg: string }
+export interface SJoin { t: 'join'; p: PlayerInfo }
+export interface SLeave { t: 'leave'; id: number }
+/** Snapshot: latest state of every player that has sent one. `t` = server receipt time of that state. */
+export interface SSnap { t: 'snap'; st: number; k: Array<{ id: number; t: number; s: NetState }> }
+/** Relayed event (`from` = sender id). Kill events are relayed after scoring. */
+export interface SEvent { t: 'ev'; from: number; e: GameEvent }
+/**
+ * Crate state change. taken=true + by=<id>: claimed by that player (if by === you, grant the item).
+ * denied=true is sent only to a requester who lost the race. taken=false: crate respawned.
+ */
+export interface SCrate { t: 'crate'; index: number; taken: boolean; by?: number; denied?: boolean }
+/** `teams` (versus rooms): authoritative team scores [BLAZE, ION]. */
+export interface SScore { t: 'score'; scores: ScoreRow[]; teams?: [number, number] }
+/** Versus room state (lobby roster, teams, ready flags, host, phase). */
+export interface SRoom { t: 'room'; room: RoomInfo }
+/** Phase change. On 'results', `results` is the final sorted table. On 'playing' (restart) clients should respawn and reset stats. */
+/** versus 'ended': winner 0 | 1 (-1 = draw), reason 'target' | 'time' | 'forfeit' (a side emptied). */
+export interface SMatch { t: 'match'; match: MatchInfo; results?: ScoreRow[]; teams?: [number, number]; winner?: number; reason?: 'target' | 'time' | 'forfeit' }
+export interface SPong { t: 'pong'; c: number; st: number }
+export type ServerMsg = SWelcome | SError | SJoin | SLeave | SSnap | SEvent | SCrate | SScore | SMatch | SPong | SRoom | SNotice;
+export type ServerMsgType = ServerMsg['t'];

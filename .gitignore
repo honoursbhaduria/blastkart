@@ -1,0 +1,22 @@
+node_modules
+dist
+*.log
+
+# screenshots belong in ../smash-screenshots
+/*.png
+/*.jpg
+/*.webp
+
+# raw third-party downloads (not shipped as-is)
+/incoming-models/
+.vercel
+
+# third-party / scraped material — never commit or deploy
+/public/assets/crashkarts/
+/rea/
+.env*
+.claude/settings.local.json
+
+# local runtime files
+*.pid
+.ux-go

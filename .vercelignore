@@ -1,0 +1,13 @@
+# never upload third-party/scraped or scratch material
+public/assets/crashkarts
+rea
+incoming-models
+dev
+server
+*.png
+!public/**/*.png
+*.md
+!README.md
+.claude
+.ux-go
+logo-explorations.svg

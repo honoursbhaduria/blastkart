@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>collection dev</title>
+<style>html,body{margin:0;height:100%;background:#e8e6e1;overflow:hidden}#ui{position:absolute;inset:0}</style></head>
+<body><div id="ui"></div>
+<script type="module">
+import '/src/brand/brand.css';
+import '/src/ui/ui.css';
+import { KartPreview } from '/src/ui/preview.ts';
+import * as C from '/src/ui/collection.ts';
+import * as P from '/src/ui/profile.ts';
+import { loadSettings } from '/src/settings.ts';
+import { showMainMenu } from '/src/ui/menu.ts';
+KartPreview.fpsCap = 4;
+window.C = C; window.P = P; window.loadSettings = loadSettings; window.showMainMenu = showMainMenu;
+window.ready = true;
+</script></body></html>

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Blastkart audio test bench</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { margin: 0; padding: 24px 32px; background: #12151c; color: #e6e9ef; font: 14px/1.4 system-ui, sans-serif; }
+      h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .04em; }
+      h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: #8a93a6; margin: 22px 0 10px; }
+      .grid { display: flex; flex-wrap: wrap; gap: 8px; }
+      button { background: #1f2430; color: #e6e9ef; border: 1px solid #343b4c; border-radius: 6px; padding: 8px 12px; cursor: pointer; font: inherit; }
+      button:hover { border-color: #ff6a1a; }
+      button.on { background: #ff6a1a; color: #111; border-color: #ff6a1a; }
+      label { display: inline-flex; align-items: center; gap: 8px; margin-right: 18px; }
+      input[type=range] { width: 220px; }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      #log { font: 12px ui-monospace, monospace; color: #8fd18f; white-space: pre; margin-top: 14px; }
+      canvas { background: #0b0d12; border: 1px solid #262b38; border-radius: 6px; margin-top: 10px; }
+    </style>
+  </head>
+  <body>
+    <h1>BLASTKART ARENA - AUDIO BENCH</h1>
+    <div style="color:#8a93a6">All sounds synthesised live with Web Audio. Click anything to unlock audio.</div>
+    <h2>One-shots</h2>
+    <div class="grid" id="sfx"></div>
+    <label style="margin-top:10px"><input type="checkbox" id="spatial" /> play positional (random spot around listener)</label>
+    <h2>Player engine</h2>
+    <div class="row">
+      <button id="engOn">Engine on</button>
+      <label>speed <input type="range" id="speed" min="0" max="40" step="0.1" value="0" /> <span id="speedV">0</span> m/s</label>
+      <label>throttle <input type="range" id="throttle" min="0" max="1" step="0.01" value="1" /></label>
+      <label><input type="checkbox" id="drift" /> drifting</label>
+      <label><input type="checkbox" id="boost" /> boosting</label>
+      <label><input type="checkbox" id="auto" /> auto-accelerate</label>
+      <label><input type="checkbox" id="remote" /> 3 remote karts orbiting</label>
+    </div>
+    <h2>Music</h2>
+    <div class="row" id="music"></div>
+    <h2>Volumes</h2>
+    <div class="row">
+      <label>master <input type="range" id="vm" min="0" max="1" step="0.01" value="0.8" /></label>
+      <label>music <input type="range" id="vmu" min="0" max="1" step="0.01" value="0.5" /></label>
+      <label>sfx <input type="range" id="vs" min="0" max="1" step="0.01" value="0.9" /></label>
+    </div>
+    <canvas id="scope" width="900" height="120"></canvas>
+    <div id="log"></div>
+    <script type="module" src="./audio.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,15 @@
+# Blastkart Arena multiplayer server (WebSocket relay). The web client is on Vercel.
+services:
+  - type: web
+    name: blastkart-server
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install --omit=dev --ignore-scripts
+    startCommand: node server/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: TRUST_PROXY
+        value: "1"
+      - key: NODE_VERSION
+        value: "22"

@@ -1,0 +1,11 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>logo</title></head>
+<body style="margin:0;background:#080a0e">
+<script type="module">
+import '/src/brand/fonts.ts';
+import { boardSvg } from '/src/brand/logo-concepts.ts';
+await document.fonts.ready;
+const s = boardSvg();
+window.__board = s;
+document.body.innerHTML = s;
+document.title = 'ready';
+</script></body></html>

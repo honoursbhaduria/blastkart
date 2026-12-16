@@ -1,0 +1,23 @@
+/* Boot screen: the baked shutter image (public/boot/, shown by index.html before any JS) + a progress hairline
+   + the roll-up exit. Base rules are repeated here for pages without the inline splash (dev benches). */
+#bk-boot { position: fixed; inset: 0; z-index: 3000; overflow: hidden; font-size: clamp(11px, 1.48vh, 18px); background: #5f6369; }
+#bk-boot .bt-door { position: absolute; inset: 0; background: #5f6369 url("/boot/shutter-1920.webp") 50% 100% / cover no-repeat; will-change: transform; }
+@media (max-width: 1299px) { #bk-boot .bt-door { background-image: url("/boot/shutter-1280.webp"); } }
+/* image failed: plain CSS slats */
+#bk-boot.bt-noimg .bt-door { background: #5f6369 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='54' viewBox='0 0 4 54' preserveAspectRatio='none'%3E%3Crect width='4' height='54' fill='%235f6369'/%3E%3Crect y='0' width='4' height='3' fill='%2380858c'/%3E%3Crect y='3' width='4' height='12' fill='%236c7077'/%3E%3Crect y='15' width='4' height='11' fill='%2364686f'/%3E%3Crect y='26' width='4' height='2' fill='%23767b82'/%3E%3Crect y='28' width='4' height='2' fill='%234d5157'/%3E%3Crect y='30' width='4' height='16' fill='%235d6168'/%3E%3Crect y='46' width='4' height='4' fill='%2344474d'/%3E%3Crect y='50' width='4' height='4' fill='%2335383d'/%3E%3C/svg%3E") 0 0 / 100% 3.6em repeat-y !important; }
+
+/* progress: a hairline just above the bottom rail (the image is bottom-anchored, so the rail sits at ~7.6 % of its height) */
+#bk-boot .bt-line { position: absolute; left: 50%; bottom: calc(max(100vh, 56.25vw) * 0.085); width: 14em; height: 1px; margin-left: -7em; background: rgba(242, 239, 232, 0.08); }
+#bk-boot .bt-line b { display: block; height: 100%; background: rgba(255, 196, 140, 0.45); transform-origin: left center; transform: scaleX(0); }
+
+/* exit: only the door is opaque while it rolls, so the landing shows through (no grey frame) */
+#bk-boot.bt-out, #bk-boot.bt-fade { background: transparent; }
+#bk-boot.bt-out .bt-door { animation: bt-roll 740ms both; }
+#bk-boot.bt-fade { opacity: 0; transition: opacity 200ms linear; }
+@keyframes bt-roll {
+  0% { transform: translateY(0); animation-timing-function: ease-out; }
+  7% { transform: translateY(-0.8em); animation-timing-function: ease-in-out; }
+  12% { transform: translateY(-0.25em); animation-timing-function: ease-out; }
+  17% { transform: translateY(-1.2em); animation-timing-function: cubic-bezier(0.45, 0, 0.8, 0.35); }
+  100% { transform: translateY(-101%); }
+}

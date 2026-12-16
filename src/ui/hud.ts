@@ -1,0 +1,582 @@
+import '../brand/fonts';
+import './ui.css';
+import './hud.css';
+import * as THREE from 'three';
+import type { Kart } from '../game/kart';
+import { ICONS, ITEMS } from '../game/items';
+import { el, esc, fmtTime, kartColor } from './dom';
+import { DeathCam, type DamageRow } from './deathcam';
+import { Minimap, type RunnerLike } from './minimap';
+import type { Arena } from '../game/arena';
+
+/** Gauge sweep as a fraction of the full circle (270 deg, open at the bottom). */
+const ARC = 75;
+const ARC_TICKS = 16;
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const arcTicks = () => {
+  const step = ARC / (ARC_TICKS - 1);
+  const parts: string[] = [];
+  for (let i = 0; i < ARC_TICKS - 1; i++) parts.push('0.5', (step - 0.5).toFixed(3));
+  parts.push('0.5', String(100 - ARC));
+  return parts.join(' ');
+};
+
+interface DmgAgg {
+  hits: number;
+  dmg: number;
+  items: string[];
+}
+
+/** Options for Hud.showDeath(). Anything omitted is filled from what the HUD has seen. */
+export interface DeathOpts {
+  /** killer kart id (null/undefined or the player's own id = wrecked by the arena / self) */
+  killerId?: number | null;
+  /** fallback when the id is unknown (e.g. online) */
+  killerName?: string;
+  /** killing weapon: ItemId or 'wall' */
+  item?: string | null;
+  /** respawn delay in seconds; 0 = no respawn this round (default 3) */
+  respawnIn?: number;
+}
+
+interface Tag {
+  el: HTMLElement;
+  fill: HTMLElement;
+  name: HTMLElement;
+  seen: boolean;
+}
+
+/** In-match heads-up display. Call update() every frame. */
+export class Hud {
+  readonly el: HTMLElement;
+  private timerEl: HTMLElement;
+  private timerT: HTMLElement;
+  private boardEl: HTMLElement;
+  private boardList: HTMLElement;
+  private posNum: HTMLElement;
+  private posOf: HTMLElement;
+  private rowEls = new Map<Kart, HTMLElement>();
+  private feedEl: HTMLElement;
+  private mini: HTMLCanvasElement;
+  private minimap = new Minimap();
+  private bigEl: HTMLElement;
+  private bigCv: HTMLCanvasElement;
+  private bigOpen = false;
+  private onKey = (e: KeyboardEvent) => this.handleKey(e);
+  private itemEl: HTMLElement;
+  private hpEl: HTMLElement;
+  private hpFill: HTMLElement;
+  private hpGhost: HTMLElement;
+  private hpVal: HTMLElement;
+  private speedEl: HTMLElement;
+  private kmhEl: HTMLElement;
+  private arcFill: SVGCircleElement;
+  private driftEl: HTMLElement;
+  private driftFill: HTMLElement;
+  private driftLb: HTMLElement;
+  /** name -> livery colour, refreshed each frame so the kill feed can colour names. */
+  private colors = new Map<string, string>();
+  private toastsEl: HTMLElement;
+  private respawnEl: HTMLElement;
+  private respawnN: HTMLElement;
+  private respawnBar: HTMLElement;
+  private death: DeathCam;
+  private deathKiller: Kart | null = null;
+  /** damage log for the player's current life: attacker id -> totals (-1 = arena) */
+  private taken = new Map<number, DmgAgg>();
+  /** damage the player dealt this life: victim id -> totals */
+  private dealt = new Map<number, DmgAgg>();
+  private lastDeath: { killer: string | null; weapon: string } | null = null;
+  private karts: Kart[] = [];
+  private player: Kart | null = null;
+  private tagsEl: HTMLElement;
+  private tags = new Map<Kart, Tag>();
+
+  private last = { item: '' as string, ammo: -1, hp: -1, kmh: -1, time: -1, board: '', shield: false, score: NaN };
+  private hpTarget = 100;
+  private dispHp = 100;
+  private dispScore = 0;
+  private scoreEl: HTMLElement | null = null;
+  private respawnUntil = 0;
+  private respawnTimer = 0;
+  private miniAcc = 0;
+  private v = new THREE.Vector3();
+  /** Arena half-size used for the minimap scale; the match should set this from its arena (QA U4). */
+  arenaHalf = 60;
+
+  constructor(root: HTMLElement) {
+    this.el = el('div', 'bk-layer bk-hud');
+    this.el.innerHTML = `
+      <div class="bk-tags"></div>
+      <div class="bk-timer pl"><span class="lbl">TIME</span><span class="t num">0:00</span></div>
+      <div class="bk-board pl"><div class="hd"><div class="pos"><span class="lbl">POS</span><span class="num pn">1</span><span class="of">/1</span></div><div class="pts"><span class="num you">0</span><span class="lbl">PTS</span></div></div><div class="list"></div></div>
+      <div class="bk-feed"></div>
+      <div class="bk-mini pl"><canvas width="312" height="312"></canvas><kbd class="mk">M</kbd></div>
+      <div class="bk-mapbig"><div class="card"><div class="hd"><span class="lbl">Arena map</span><span class="hint"><kbd>M</kbd> close</span></div><canvas width="900" height="900"></canvas></div></div>
+      <div class="bk-toasts"></div>
+      <div class="bk-center">
+        <div class="bk-item pl empty"></div>
+        <div class="bk-hp pl"><div class="lb">HP</div><div class="bar"><div class="ghost"></div><div class="fill"></div><div class="seg"></div></div><div class="v">100</div></div>
+      </div>
+      <div class="bk-speed pl">
+        <svg class="gauge" viewBox="0 0 120 120" aria-hidden="true">
+          <defs><linearGradient id="bk-spd-g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#f2efe8"/><stop offset="0.55" stop-color="#ffae00"/><stop offset="1" stop-color="#ff5a14"/></linearGradient></defs>
+          <circle class="trk" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="${ARC} 100"/>
+          <circle class="tk" cx="60" cy="60" r="41" pathLength="100" stroke-dasharray="${arcTicks()}"/>
+          <circle class="fl" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="0 100"/>
+        </svg>
+        <div class="kmh"><span class="num">0</span><span class="lbl">KM/H</span></div>
+        <div class="dr"><div class="lb">DRIFT</div><div class="bar"><i></i></div></div>
+      </div>
+      <div class="bk-respawn"><div class="band"><div class="big">ELIMINATED</div><div class="sub"><span class="lbl">Back in</span><b>3</b></div><div class="prog"><i></i></div></div></div>`;
+    root.appendChild(this.el);
+    const q = (s: string) => this.el.querySelector(s) as HTMLElement;
+    this.tagsEl = q('.bk-tags');
+    this.timerEl = q('.bk-timer');
+    this.timerT = q('.bk-timer .t');
+    this.boardEl = q('.bk-board');
+    this.boardList = q('.bk-board .list');
+    this.posNum = q('.bk-board .hd .pn');
+    this.posOf = q('.bk-board .hd .of');
+    this.scoreEl = q('.bk-board .hd .you');
+    this.feedEl = q('.bk-feed');
+    this.mini = q('.bk-mini canvas') as HTMLCanvasElement;
+    this.bigEl = q('.bk-mapbig');
+    this.bigCv = q('.bk-mapbig canvas') as HTMLCanvasElement;
+    window.addEventListener('keydown', this.onKey, true);
+    this.itemEl = q('.bk-item');
+    this.hpEl = q('.bk-hp');
+    this.hpFill = q('.bk-hp .fill');
+    this.hpGhost = q('.bk-hp .ghost');
+    this.hpGhost.style.width = '100%';
+    this.hpVal = q('.bk-hp .v');
+    this.speedEl = q('.bk-speed');
+    this.kmhEl = q('.bk-speed .kmh .num');
+    this.arcFill = this.el.querySelector('.bk-speed .fl') as SVGCircleElement;
+    this.driftEl = q('.bk-speed .dr');
+    this.driftFill = q('.bk-speed .dr .bar i');
+    this.driftLb = q('.bk-speed .dr .lb');
+    this.toastsEl = q('.bk-toasts');
+    this.respawnEl = q('.bk-respawn');
+    this.respawnN = q('.bk-respawn .sub b');
+    this.respawnBar = q('.bk-respawn .prog i');
+    this.death = new DeathCam(this.el);
+    this.renderItem(null, 0);
+  }
+
+  update(player: Kart, karts: Kart[], timeLeft: number, dt: number) {
+    this.player = player;
+    this.karts = karts;
+    // timer
+    const ts = Math.max(0, Math.ceil(timeLeft));
+    if (ts !== this.last.time) {
+      this.last.time = ts;
+      this.timerT.textContent = fmtTime(ts);
+      this.timerEl.classList.toggle('low', ts <= 30);
+      const urgent = ts <= 10 && ts > 0;
+      this.timerEl.classList.toggle('urgent', urgent);
+      if (urgent) {
+        // pulse once per second in the final ten (restart the CSS animation)
+        this.timerEl.classList.remove('tick');
+        void this.timerEl.offsetWidth;
+        this.timerEl.classList.add('tick');
+      }
+    }
+
+    // item
+    const itemKey = player.item ?? '';
+    if (itemKey !== this.last.item || player.ammo !== this.last.ammo) {
+      const changed = itemKey !== this.last.item && itemKey !== '';
+      this.last.item = itemKey;
+      this.last.ammo = player.ammo;
+      this.renderItem(player.item, player.ammo);
+      if (changed) {
+        this.itemEl.classList.remove('pop');
+        void this.itemEl.offsetWidth;
+        this.itemEl.classList.add('pop');
+      }
+    }
+
+    // hp: drains over ~250ms (exponential tween), white damage ghost trails via CSS
+    const hpT = Math.max(0, Math.min(100, player.hp));
+    const shield = player.shieldTime > 0;
+    if (hpT < this.hpTarget - 0.5) {
+      this.hpEl.classList.remove('hit');
+      void this.hpEl.offsetWidth;
+      this.hpEl.classList.add('hit');
+    }
+    if (hpT !== this.hpTarget) {
+      this.hpTarget = hpT;
+      this.hpGhost.style.width = `${hpT}%`;
+    }
+    this.dispHp = tween(this.dispHp, hpT, dt, 0.25);
+    const hp = Math.round(this.dispHp);
+    if (hp !== this.last.hp || shield !== this.last.shield) {
+      this.last.hp = hp;
+      this.last.shield = shield;
+      this.hpFill.style.width = `${this.dispHp}%`;
+      this.hpVal.textContent = String(hp);
+      this.hpEl.classList.toggle('mid', hp <= 60 && hp > 30);
+      this.hpEl.classList.toggle('low', hp <= 30);
+      this.hpEl.classList.toggle('shield', shield);
+    }
+    if (Math.abs(this.dispHp - hpT) > 0.01) this.hpFill.style.width = `${this.dispHp}%`;
+
+    // score count-up
+    this.dispScore = tween(this.dispScore, player.score, dt, 0.5);
+    const sc = Math.round(this.dispScore);
+    if (sc !== this.last.score && this.scoreEl) {
+      this.last.score = sc;
+      this.scoreEl.textContent = String(sc);
+    }
+
+    // speed + drift
+    const kmh = Math.round(player.speed * 3.6);
+    if (kmh !== this.last.kmh) {
+      this.last.kmh = kmh;
+      this.kmhEl.textContent = String(kmh);
+      const f = Math.min(1, Math.max(0, player.speed / 36));
+      this.arcFill.setAttribute('stroke-dasharray', `${(f * ARC).toFixed(2)} 100`);
+    }
+    this.speedEl.classList.toggle('boost', player.boostTime > 0);
+    this.driftEl.classList.toggle('on', player.drifting);
+    const ready = player.drifting && player.driftCharge > 0.7;
+    if (ready !== this.driftEl.classList.contains('ready')) {
+      this.driftEl.classList.toggle('ready', ready);
+      this.driftLb.textContent = ready ? 'RELEASE' : 'DRIFT';
+    }
+    this.driftFill.style.width = `${Math.min(100, (player.driftCharge / 2.2) * 100)}%`;
+
+    // leaderboard (rebuild only when it changes)
+    const sorted = rank(karts);
+    for (const k of karts) this.colors.set(k.name, kartColor(k));
+    const top = sorted.slice(0, 5);
+    const myPos = sorted.indexOf(player);
+    const rows = top.map((k) => [k, sorted.indexOf(k)] as const);
+    if (myPos >= 5) rows.push([player, myPos] as const);
+    const sig = rows.map(([k, p]) => `${p}|${k.name}|${k.kills}|${k.score}|${k === player}`).join(',') + `|${karts.length}`;
+    if (sig !== this.last.board) {
+      this.last.board = sig;
+      const posTxt = String(myPos + 1);
+      if (this.posNum.textContent !== posTxt) {
+        this.posNum.textContent = posTxt;
+        bump(this.posNum);
+      }
+      this.posOf.textContent = `/${karts.length}`;
+      this.renderBoard(rows, player);
+    }
+
+    // minimap at ~20 Hz
+    // minimap at ~30 Hz (layout bitmap is cached; only markers are redrawn)
+    this.miniAcc += dt;
+    if (this.miniAcc >= 1 / 30) {
+      this.miniAcc = 0;
+      this.minimap.setHalf(this.arenaHalf);
+      this.minimap.draw(this.mini, player, karts, true);
+      if (this.bigOpen) this.minimap.draw(this.bigCv, player, karts, false);
+    }
+
+    // respawn countdown
+    if (this.respawnTimer > 0) {
+      this.respawnTimer -= dt;
+      const n = Math.max(1, Math.ceil(this.respawnTimer));
+      this.respawnN.textContent = String(n);
+      this.death.setCount(n);
+      if (this.respawnTimer <= 0) this.respawnEl.classList.remove('on');
+    }
+    if (this.death.active) {
+      if (this.deathKiller) this.death.setKillerHp(this.deathKiller.alive ? this.deathKiller.hp : 0);
+      if (player.alive) this.hideDeath();
+    }
+    if (player.alive && this.respawnTimer > 0) {
+      this.respawnTimer = 0;
+      this.respawnEl.classList.remove('on');
+    }
+  }
+
+  /** Keyed standings rows; rows that change rank glide to their new slot (FLIP). */
+  private renderBoard(rows: (readonly [Kart, number])[], player: Kart) {
+    const before = new Map<HTMLElement, number>();
+    for (const r of this.rowEls.values()) before.set(r, r.getBoundingClientRect().top);
+    const keep = new Set<Kart>();
+    rows.forEach(([k, p], i) => {
+      keep.add(k);
+      let r = this.rowEls.get(k);
+      const fresh = !r;
+      if (!r) {
+        r = el('div', 'r', `<span class="p"><span></span></span><span class="c"></span><span class="n"></span><span class="k"></span><span class="s"></span>`);
+        this.rowEls.set(k, r);
+      }
+      r.className = `r${k === player ? ' me' : ''}${p === 0 ? ' lead' : ''}${i === 5 ? ' sep' : ''}${fresh ? ' enter' : ''}`;
+      const [pe, ce, ne, ke, se] = r.children as unknown as HTMLElement[];
+      (pe.firstElementChild as HTMLElement).textContent = String(p + 1);
+      ce.style.background = kartColor(k);
+      if (ne.textContent !== k.name) ne.textContent = k.name;
+      ke.textContent = `${k.kills} KO`;
+      const sc = String(k.score);
+      if (se.textContent !== sc) {
+        if (!fresh) bump(se);
+        se.textContent = sc;
+      }
+      // appendChild moves existing rows into rank order
+      if (this.boardList.children[i] !== r) this.boardList.insertBefore(r, this.boardList.children[i] ?? null);
+    });
+    for (const [k, r] of this.rowEls) {
+      if (!keep.has(k)) {
+        r.remove();
+        this.rowEls.delete(k);
+      }
+    }
+    if (reducedMotion()) return;
+    const moved: HTMLElement[] = [];
+    for (const [r, top] of before) {
+      if (!r.isConnected) continue;
+      const dy = top - r.getBoundingClientRect().top;
+      if (Math.abs(dy) < 0.5) continue;
+      r.style.transition = 'none';
+      r.style.transform = `translateY(${dy.toFixed(1)}px)`;
+      moved.push(r);
+    }
+    if (!moved.length) return;
+    void this.boardList.offsetHeight;
+    for (const r of moved) {
+      r.style.transition = '';
+      r.style.transform = '';
+    }
+  }
+
+  private renderItem(id: Kart['item'], ammo: number) {
+    if (!id) {
+      this.itemEl.className = 'bk-item pl empty';
+      this.itemEl.style.removeProperty('--ic');
+      this.itemEl.innerHTML = `<div class="ic">${ICONS.wall}</div><div class="tx"><div class="nm">No item</div><div class="hn">Find a crate</div></div>`;
+      return;
+    }
+    const def = ITEMS[id];
+    this.itemEl.className = 'bk-item pl';
+    this.itemEl.style.setProperty('--ic', def.color);
+    this.itemEl.innerHTML = `<div class="ic">${ICONS[id]}</div><div class="tx"><div class="nm">${def.name}</div><div class="hn"><kbd>SPACE</kbd>Fire</div></div><div class="am"><span class="num">${ammo}</span><span class="lbl">AMMO</span></div>`;
+  }
+
+  /** Arena layout, pickup spots and mode objectives for the minimap. Call once after the mode runner exists. */
+  setMap(arena: Arena, pickups: { pos: { x: number; z: number }; active: boolean }[], runner?: RunnerLike | null, mapId?: string) {
+    this.arenaHalf = arena.half;
+    this.minimap.setMap(arena, pickups, runner, mapId);
+  }
+
+  /** Large north-up overview (M toggles; Esc closes without opening the pause menu). */
+  toggleMap(open = !this.bigOpen) {
+    this.bigOpen = open;
+    this.bigEl.classList.toggle('on', open);
+    this.miniAcc = 1; // draw on the next update
+  }
+
+  private handleKey(e: KeyboardEvent) {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+    if (e.code === 'KeyM' && !e.repeat) {
+      if (document.querySelector('.bk-pause, .bk-results')) return;
+      this.toggleMap();
+    } else if (e.code === 'Escape' && this.bigOpen) {
+      this.toggleMap(false);
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }
+  }
+
+  killFeed(killer: string | null, victim: string, weapon: string, playerName?: string) {
+    if (playerName && victim === playerName) this.lastDeath = { killer, weapon };
+    const icon = (ICONS as Record<string, string>)[weapon] ?? ICONS.skull;
+    const color = (ITEMS as Record<string, { color: string }>)[weapon]?.color ?? '#ffffff';
+    const e = el('div', 'e');
+    const me = playerName && (killer === playerName || victim === playerName);
+    if (me) e.classList.add('me');
+    const kc = killer ? this.colors.get(killer) : undefined;
+    const vc = this.colors.get(victim);
+    if (kc) e.style.setProperty('--kc', kc);
+    if (vc) e.style.setProperty('--vc', vc);
+    e.innerHTML = killer
+      ? `<span class="kl">${esc(killer)}</span><span class="w" style="color:${color}">${icon}</span><span class="x">${esc(victim)}</span>`
+      : `<span class="w" style="color:${color}">${icon}</span><span class="x">${esc(victim)}</span>`;
+    this.feedEl.prepend(e);
+    // trim: the oldest live entries slide out instead of vanishing
+    const live = [...this.feedEl.children].filter((c) => !c.classList.contains('out'));
+    for (const old of live.slice(5)) {
+      old.classList.add('out');
+      setTimeout(() => old.remove(), 320);
+    }
+    setTimeout(() => e.classList.add('out'), 5200);
+    setTimeout(() => e.remove(), 5600);
+  }
+
+  toast(text: string) {
+    const t = el('div', 'bk-toast', `<span>${esc(text)}</span>`);
+    this.toastsEl.prepend(t);
+    while (this.toastsEl.children.length > 3) this.toastsEl.lastElementChild!.remove();
+    setTimeout(() => t.remove(), 2500);
+  }
+
+  /**
+   * Logs one hit for the death recap. Call from the weapons onHit hook for every hit.
+   * Only hits involving the player are kept; ids or karts are accepted, null attacker = arena.
+   */
+  recordDamage(attacker: number | Kart | null, victim: number | Kart, dmg: number, item?: string | null) {
+    const P = this.player;
+    if (!P || dmg <= 0) return;
+    {
+      const aid0 = attacker == null ? -1 : typeof attacker === 'number' ? attacker : attacker.id;
+      const vid0 = typeof victim === 'number' ? victim : victim.id;
+      if (aid0 >= 0 && aid0 !== P.id) this.minimap.noteShot(aid0, vid0 === P.id);
+    }
+    const aid = attacker == null ? -1 : typeof attacker === 'number' ? attacker : attacker.id;
+    const vid = typeof victim === 'number' ? victim : victim.id;
+    const add = (m: Map<number, DmgAgg>, id: number) => {
+      let a = m.get(id);
+      if (!a) m.set(id, (a = { hits: 0, dmg: 0, items: [] }));
+      a.hits++;
+      a.dmg += dmg;
+      const it = item ?? (aid >= 0 ? (this.karts.find((k) => k.id === aid)?.item ?? 'unknown') : 'wall');
+      if (!a.items.includes(it)) a.items.push(it);
+    };
+    if (vid === P.id && aid !== P.id) add(this.taken, aid);
+    else if (aid === P.id && vid !== P.id) add(this.dealt, vid);
+  }
+
+  /** Blood Raven death sequence + recap card. Hidden automatically when the player is alive again. */
+  showDeath(o: DeathOpts = {}) {
+    const P = this.player;
+    const byId = (id: number | null | undefined) => (id == null || id < 0 || id === P?.id ? null : this.karts.find((k) => k.id === id) ?? null);
+    const name = o.killerId !== undefined ? (o.killerName ?? null) : (o.killerName ?? this.lastDeath?.killer ?? null);
+    const killer = byId(o.killerId) ?? (o.killerId === undefined && name && name !== P?.name ? this.karts.find((k) => k.name === name) ?? null : null);
+    const item = o.item ?? this.lastDeath?.weapon ?? null;
+    const seconds = o.respawnIn ?? 3;
+    this.deathKiller = killer;
+    const taken: DamageRow[] = [...this.taken]
+      .map(([id, a]) => {
+        const k = id >= 0 ? this.karts.find((x) => x.id === id) : undefined;
+        return { name: k ? k.name : 'Arena', color: k ? kartColor(k) : '#6c6b66', hits: a.hits, dmg: a.dmg, items: a.items };
+      })
+      .sort((a, b) => b.dmg - a.dmg);
+    const d = killer ? this.dealt.get(killer.id) : undefined;
+    this.death.show({
+      killer: killer ? { name: killer.name, color: kartColor(killer), hp: killer.hp } : name && name !== P?.name ? { name, color: this.colors.get(name) ?? '#6c6b66', hp: 0 } : null,
+      item,
+      taken,
+      dealt: killer ? { hits: d?.hits ?? 0, dmg: d?.dmg ?? 0 } : null,
+      seconds,
+    });
+    this.respawnEl.classList.remove('on');
+    this.respawnTimer = seconds;
+  }
+
+  /** Clears the death card and starts a fresh damage log (call on respawn). */
+  hideDeath() {
+    this.death.hide();
+    this.deathKiller = null;
+    this.taken.clear();
+    this.dealt.clear();
+    this.lastDeath = null;
+    this.respawnTimer = 0;
+  }
+
+  /**
+   * Legacy entry point (match.ts calls this on the player's death): now plays the Blood Raven death
+   * sequence. The classic band overlay is kept in the DOM for API compatibility but no longer shown.
+   */
+  showRespawn(seconds: number, killer?: string) {
+    this.showDeath({ killerName: killer, respawnIn: seconds });
+  }
+
+  /** The classic eliminated band (unused by default; kept for callers that want the minimal overlay). */
+  showRespawnBand(seconds: number, killer?: string) {
+    this.respawnTimer = seconds;
+    this.respawnN.textContent = String(Math.ceil(seconds));
+    const band = this.respawnEl.querySelector('.band')!;
+    band.querySelector('.by')?.remove();
+    if (killer) band.querySelector('.sub')!.insertAdjacentHTML('beforebegin', `<div class="by">Taken out by <b>${esc(killer)}</b></div>`);
+    // progress strip drains over the respawn time (transform only)
+    this.respawnBar.style.animation = 'none';
+    void this.respawnBar.offsetWidth;
+    this.respawnBar.style.animation = '';
+    this.respawnBar.style.animationDuration = `${seconds}s`;
+    this.respawnEl.classList.add('on');
+  }
+
+  hideRespawn() {
+    this.respawnTimer = 0;
+    this.respawnEl.classList.remove('on');
+    this.hideDeath();
+  }
+
+  /** Floating name + HP bars over other karts. Call after camera update each frame. */
+  setHealthTags(karts: Kart[], camera: THREE.Camera, renderer: THREE.WebGLRenderer, player?: Kart) {
+    const canvas = renderer.domElement;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    for (const t of this.tags.values()) t.seen = false;
+    for (const k of karts) {
+      if (k === player) continue;
+      let t = this.tags.get(k);
+      if (!t) {
+        const e = el('div', 'bk-tag', `<div class="n"></div><div class="b"><i></i></div>`);
+        this.tagsEl.appendChild(e);
+        t = { el: e, fill: e.querySelector('i')!, name: e.querySelector('.n')!, seen: false };
+        t.name.textContent = k.name;
+        t.name.style.color = '#fff';
+        this.tags.set(k, t);
+      }
+      t.seen = true;
+      this.v.set(k.pos.x, k.pos.y + 1.75, k.pos.z);
+      const dist = camera.position.distanceTo(this.v);
+      this.v.project(camera);
+      const visible = k.alive && this.v.z < 1 && this.v.z > -1 && Math.abs(this.v.x) < 1.1 && Math.abs(this.v.y) < 1.1 && dist < 55;
+      if (!visible) {
+        t.el.style.display = 'none';
+        continue;
+      }
+      t.el.style.display = '';
+      const x = (this.v.x * 0.5 + 0.5) * w;
+      const y = (-this.v.y * 0.5 + 0.5) * h;
+      const s = THREE.MathUtils.clamp(14 / dist, 0.55, 1.15);
+      t.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%) scale(${s.toFixed(3)})`;
+      t.el.style.opacity = String(THREE.MathUtils.clamp(1.4 - dist / 45, 0.25, 1));
+      const hp = Math.max(0, k.hp);
+      t.fill.style.width = `${hp}%`;
+      t.el.classList.toggle('mid', hp <= 60 && hp > 30);
+      t.el.classList.toggle('low', hp <= 30);
+      t.el.classList.toggle('sh', k.shieldTime > 0);
+      if (t.name.textContent !== k.name) t.name.textContent = k.name;
+    }
+    for (const [k, t] of this.tags) {
+      if (!t.seen) {
+        t.el.remove();
+        this.tags.delete(k);
+      }
+    }
+  }
+
+  destroy() {
+    window.removeEventListener('keydown', this.onKey, true);
+    this.death.destroy();
+    this.el.remove();
+    this.tags.clear();
+  }
+}
+
+/** Standings order: score, then kills, then fewer deaths. */
+export function rank(karts: Kart[]) {
+  return [...karts].sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
+}
+
+/** Restarts a short scale pulse on a number that just changed. */
+function bump(e: HTMLElement) {
+  e.classList.remove('bump');
+  void e.offsetWidth;
+  e.classList.add('bump');
+}
+
+/** Frame-rate independent exponential approach; reaches ~95% of the way in `time` seconds. */
+function tween(cur: number, target: number, dt: number, time: number) {
+  if (Math.abs(target - cur) < 0.01) return target;
+  return target + (cur - target) * Math.exp((-3 * dt) / time);
+}

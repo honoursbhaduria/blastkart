@@ -1,0 +1,1014 @@
+import * as THREE from 'three';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import type { Look } from './render';
+import { ChaseCamera } from './camera';
+import { Flyover } from './flyover';
+import { findBases } from './modes/common';
+import { Kart, type KartLook } from './kart';
+import { BODIES, RIM_COLORS } from './cosmetics';
+import { FX } from './fx';
+import { KartFeel } from './feel';
+import { WeaponSystem } from './weapons';
+import { BotBrain, type BotWorld } from './bot';
+import type { MapDef } from './maps';
+import type { Arena } from './arena';
+import { ITEMS, type ItemId } from './items';
+import type { GameAudio, SfxName } from '../audio/audio';
+import { Hud } from '../ui/hud';
+import { readControls, type Controls } from '../input';
+import { HELMETS, PAINTS, type Settings, lookFromSettings } from '../settings';
+import type { NetClient, RemoteKartSync } from '../net/client';
+import { getMode, ModeRunner, teamOf } from './modes';
+import { VictoryShow } from './victory';
+import { ChargeMeter, DamageNumbers, HitMarker, ItemRoulette, LockReticle, ThreatIndicator } from './weaponHud';
+import { FINISHES, HELMET_DESIGNS, LIVERIES, RIMS, SUITS, VISORS, activeItems } from './cosmetics';
+import type { ModeContext } from './modes/types';
+import { PingHud } from '../ui/pingHud';
+
+const BOT_NAMES = [
+  'Vortex', 'Rook', 'Kestrel', 'Blitz', 'Nova', 'Havoc', 'Sable', 'Torque', 'Jinx', 'Ronin', 'Piston', 'Mako',
+  'Cinder', 'Wraith', 'Gauge', 'Ember',
+];
+
+const NO_INPUT: Controls = { throttle: 0, steer: 0, drift: false, fire: false };
+
+const hdrCache = new Map<string, Promise<THREE.Texture>>();
+function loadHdr(url: string) {
+  let p = hdrCache.get(url);
+  if (!p) {
+    p = new HDRLoader().loadAsync(url).then((t) => {
+      t.mapping = THREE.EquirectangularReflectionMapping;
+      return t;
+    });
+    hdrCache.set(url, p);
+  }
+  return p;
+}
+
+const FIRE_SFX: Record<ItemId, SfxName> = {
+  rocket: 'rocket_launch',
+  blaster: 'blaster',
+  mine: 'mine_drop',
+  pulse: 'pulse',
+  shield: 'shield_up',
+  nitro: 'nitro',
+  harpoon: 'harpoon',
+  slick: 'slick_drop',
+  lance: 'lance',
+  mortar: 'mortar',
+  ram: 'ram_on',
+};
+
+export type MatchPhase = 'countdown' | 'playing' | 'ended';
+
+export interface MatchOptions {
+  look: Look;
+  audio: GameAudio;
+  settings: Settings;
+  map: MapDef;
+  ui: HTMLElement;
+  /** versus: a Team Battle / Capture the Core room (mode, teams and team score come from the server) */
+  online?: { net: NetClient; sync: RemoteKartSync; versus?: boolean };
+  /** bot line-up from the team lobby (names, paint, numbers, sides) */
+  roster?: { team: 0 | 1; name: string; color: string; number?: number }[];
+  onEnd(match: Match): void;
+}
+
+/** One running match: world, karts, bots, weapons, HUD, camera, audio wiring. */
+export class Match {
+  scene = new THREE.Scene();
+  chase: ChaseCamera;
+  arena: Arena;
+  fx: FX;
+  /** skid marks, drift sparks, scorch decals, scrape sparks */
+  feel: KartFeel;
+  weapons: WeaponSystem;
+  karts: Kart[] = [];
+  player: Kart;
+  brains: BotBrain[] = [];
+  hud: Hud;
+  runner!: ModeRunner;
+  private whud!: {
+    layer: HTMLElement;
+    roulette: ItemRoulette;
+    reticle: LockReticle;
+    threat: ThreatIndicator;
+    dmg: DamageNumbers;
+    marker: HitMarker;
+    charge: ChargeMeter;
+  };
+  hudLayer!: HTMLElement;
+  phase: MatchPhase = 'countdown';
+  timeLeft: number;
+  paused = false;
+  /** test hook: overrides keyboard */
+  override: Controls | null = null;
+  /** running victory animation (sim frozen while set; local visuals only) */
+  victory: VictoryShow | null = null;
+  /** UI hook: the player just knocked someone out (KO banner etc.); fires at the start of the KO slow-mo */
+  onKO?: (victim: Kart, weapon: ItemId | 'wall', streak: number) => void;
+
+  private sun: THREE.DirectionalLight;
+  /** direction toward the sun, scaled to a fixed shadow-casting distance */
+  private sunDir = new THREE.Vector3();
+  private countdown = 3.999;
+  private lastBeep = 4;
+  /** match-start establishing shot, runs before the 3-2-1 (solo only; null once finished) */
+  private flyover: Flyover | null = null;
+  private overlay: HTMLElement;
+  private hitStop = 0;
+  /** real-time seconds of the kill-confirm slow-mo left (game runs at KO_TIME_SCALE) */
+  private slowMo = 0;
+  private heartT = 0;
+  private fireMap = new Map<Kart, boolean>();
+  private nearBuf: { id: number; pos: THREE.Vector3; speed: number; d: number }[] = [];
+  private streak = 0;
+  private streakTimer = 0;
+  private blasterSfxCd = 0;
+  private remotes = new Map<number, Kart>();
+  /** online versus: every bot seat in the room by id; the room host drives them (brains), everyone else interpolates */
+  private netBots = new Map<number, Kart>();
+  private unsub: (() => void)[] = [];
+  private time = 0;
+  private botWorld: BotWorld;
+  /** seconds the player has been pressing throttle without getting anywhere (wedged on geometry) */
+  private stuckT = 0;
+  /** who killed the player (death cam follows them after deathHold seconds on the wreck) */
+  private deathKiller: Kart | null = null;
+  private deathHold = 0;
+  private stuckFrom = new THREE.Vector3();
+  /** online only: ping readout in the top-right corner */
+  private pingHud: PingHud | null = null;
+
+  constructor(readonly o: MatchOptions) {
+    const { look, map, settings } = o;
+    this.timeLeft = settings.duration;
+
+    // --- environment
+    const env = map.env;
+    this.scene.background = new THREE.Color(env.background);
+    this.scene.fog = new THREE.Fog(env.fog.color, env.fog.near, env.fog.far);
+    look.renderer.toneMappingExposure = env.exposure;
+    // bloom runs on linear HDR before tone mapping: sunlit surfaces reach ~2.5, so only real
+    // emissives should cross the threshold. Night maps get a lower threshold for their neon.
+    look.bloom.threshold = env.sun.intensity < 2 ? 1.1 : 2.2;
+    if (env.hdr) {
+      loadHdr(env.hdr).then((t) => {
+        this.scene.environment = t;
+        this.scene.background = t;
+        this.scene.environmentIntensity = env.envIntensity;
+        this.scene.backgroundIntensity = 0.9;
+      });
+    }
+    this.sunDir.set(...env.sun.dir).normalize().multiplyScalar(90);
+    this.sun = new THREE.DirectionalLight(env.sun.color, env.sun.intensity);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = sc.bottom = -45;
+    sc.right = sc.top = 45;
+    sc.near = 1;
+    sc.far = 200;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.03;
+    this.scene.add(this.sun, this.sun.target);
+    this.scene.add(new THREE.HemisphereLight(env.hemi.sky, env.hemi.ground, env.hemi.intensity));
+
+    this.arena = map.build(look.renderer);
+    this.scene.add(this.arena.group);
+
+    this.chase = new ChaseCamera(window.innerWidth / window.innerHeight);
+    look.setScene(this.scene, this.chase.camera);
+
+    // --- systems
+    this.fx = new FX(this.scene);
+    this.feel = new KartFeel(this.scene, this.fx);
+    this.weapons = new WeaponSystem(this.scene, this.arena, this.fx, map.pickups);
+
+    // --- karts
+    const myLook: KartLook = lookFromSettings(settings);
+    this.player = this.addKart(myLook, settings.name || 'You', 0);
+    if (o.online) {
+      this.player.id = o.online.net.id;
+      if (o.online.versus) (this.player as Kart & { rosterTeam?: number }).rosterTeam = Math.max(0, o.online.net.team);
+    } else {
+      const names = shuffle(BOT_NAMES.slice());
+      const roster = o.roster ?? [];
+      const nBots = roster.length || settings.bots;
+      for (let i = 0; i < nBots; i++) {
+        const r = roster[i];
+        const lk: KartLook = {
+          body: Math.floor(Math.random() * BODIES.length),
+          paint: r?.color ?? PAINTS[(PAINTS.indexOf(settings.paint) + 1 + i) % PAINTS.length],
+          helmet: HELMETS[(i * 3 + 1) % HELMETS.length],
+          number: r?.number ?? 10 + Math.floor(Math.random() * 89),
+          livery: pick(LIVERIES).id,
+          finish: pick(FINISHES).id,
+          wheel: pick(RIMS).id,
+          helmetDesign: pick(activeItems(HELMET_DESIGNS)).id,
+          driverSuit: pick(activeItems(SUITS)).id,
+          visor: pick(VISORS).id,
+          rimColor: Math.random() < 0.6 ? pick(RIM_COLORS).id : '',
+        };
+        const k = this.addKart(lk, r?.name ?? names[i % names.length], i + 1);
+        k.isBot = true;
+        if (r) (k as Kart & { rosterTeam?: number }).rosterTeam = r.team;
+        this.brains.push(new BotBrain(k, settings.difficulty));
+      }
+    }
+    this.botWorld = { karts: this.karts, pickups: this.weapons.pickups, arena: this.arena };
+    this.placeAtSpawns();
+    this.weapons.karts = this.karts;
+
+    // --- UI
+    this.hud = new Hud(o.ui);
+    this.hud.arenaHalf = this.arena.half;
+    this.overlay = document.createElement('div');
+    this.overlay.className = 'bk-countdown';
+    o.ui.appendChild(this.overlay);
+
+    const wl = document.createElement('div');
+    wl.className = 'bk-layer bk-weapon-layer';
+    wl.style.pointerEvents = 'none';
+    o.ui.appendChild(wl);
+    this.whud = {
+      layer: wl,
+      roulette: new ItemRoulette(wl),
+      reticle: new LockReticle(wl),
+      threat: new ThreatIndicator(wl),
+      dmg: new DamageNumbers(wl),
+      marker: new HitMarker(wl),
+      charge: new ChargeMeter(wl),
+    };
+    this.wireEvents();
+    if (o.online) this.wireNet();
+
+    // game mode (created after wireEvents: the runner wraps the weapon callbacks)
+    this.hudLayer = document.createElement('div');
+    this.hudLayer.className = 'bk-layer bk-mode-layer';
+    this.hudLayer.style.pointerEvents = 'none';
+    o.ui.appendChild(this.hudLayer);
+    const ctx: ModeContext = {
+      scene: this.scene,
+      arena: this.arena,
+      karts: this.karts,
+      player: this.player,
+      weapons: this.weapons,
+      fx: this.fx,
+      hudLayer: this.hudLayer,
+      toast: (t) => this.hud.toast(t),
+      sound: (n, p) => o.audio.play(n as SfxName, p),
+      end: () => this.end(),
+    };
+    this.runner = new ModeRunner(getMode(o.online && !o.online.versus ? 'ffa' : settings.mode), ctx);
+    if (o.online) {
+      this.pingHud = new PingHud(o.ui, o.online.net);
+      const tm = this.runner.mode as { netScored?: boolean; onNetCapture?: (k: Kart) => void; setNetScore?(s: readonly number[]): void };
+      if (o.online.versus && tm.setNetScore) {
+        const net = o.online.net;
+        tm.netScored = true;
+        tm.onNetCapture = (k) => {
+          if (k === this.player) net.sendEvent({ type: 'cap' });
+          else if (this.isLocalNetBot(k)) net.sendEvent({ type: 'cap' }, k.id);
+        };
+        tm.setNetScore(net.room?.teams ?? net.welcome?.teams ?? [0, 0]);
+      }
+    }
+    this.hud.setMap(this.arena, this.weapons.pickups, this.runner, o.map.id);
+    o.audio.musicMode('game');
+    o.audio.updateListener(this.player.pos, this.player.yaw);
+    this.chase.update(0, this.player);
+    if (!o.online) {
+      const md = this.runner.mode;
+      this.flyover = new Flyover({
+        arena: this.arena,
+        renderer: o.look.renderer,
+        ui: o.ui,
+        mapName: o.map.name,
+        modeName: md.name,
+        bases: md.teams === 2 ? findBases(this.arena) : null,
+        isPaused: () => this.paused,
+      });
+    }
+  }
+
+  private addKart(look: KartLook, name: string, id: number) {
+    const k = new Kart(look);
+    k.name = name;
+    k.id = id;
+    this.scene.add(k.mesh.root);
+    this.karts.push(k);
+    return k;
+  }
+
+  private placeAtSpawns() {
+    const sp = shuffle(this.arena.spawns.slice());
+    this.karts.forEach((k, i) => {
+      const s = sp[i % sp.length];
+      k.spawn(s.x, s.z, s.yaw);
+      k.applyVisuals();
+    });
+  }
+
+  // ---------------------------------------------------------------- events
+  private wireEvents() {
+    const { audio } = this.o;
+    const w = this.weapons;
+    const P = this.player;
+
+    w.onFire = (k, item, pos) => {
+      if (this.o.online && (k === P || this.isLocalNetBot(k))) {
+        const f = k.forward();
+        this.o.online.net.sendEvent({ type: 'fire', weapon: item, origin: [pos.x, pos.y, pos.z], dir: [f.x, 0, f.y] }, k === P ? undefined : k.id);
+      }
+      if (item === 'blaster') {
+        if (k === P) {
+          if (this.blasterSfxCd > 0) return;
+          this.blasterSfxCd = 0.07;
+        } else if (Math.random() < 0.7) return;
+      }
+      audio.play(FIRE_SFX[item], k === P ? undefined : pos);
+      if (k === P) {
+        if (item === 'rocket' || item === 'pulse') this.chase.shake(0.18);
+        if (item === 'nitro') this.o.look.fx.speed = 1;
+        if (item === 'shield') this.o.look.fx.heal = 0.6;
+      }
+    };
+
+    const H = this.whud;
+    w.aimKart = P;
+    w.onSfx = (n, p, k) => audio.play(n, k === P ? undefined : p);
+    w.onItemRoll = (k, it, d) => {
+      if (k !== P) return;
+      H.roulette.start(it, d);
+      audio.play('item_roll');
+    };
+    w.onItemReady = (k) => {
+      if (k !== P) return;
+      H.roulette.skip();
+      audio.play('item_slot');
+    };
+    w.onLockOn = (a, v) => {
+      if (a === P && v) audio.play('lock_on');
+    };
+    w.onIncoming = (v, pos, kind) => {
+      if (v !== P) return;
+      H.threat.warn(this.chase.camera, pos, kind, ITEMS[kind === 'rocket' ? 'rocket' : kind].color);
+      audio.play('incoming');
+    };
+
+    w.onExplode = (pos, scale) => {
+      audio.play('explosion', pos);
+      this.feel.scorchAt(pos, scale);
+      const d = pos.distanceTo(P.pos);
+      const near = Math.max(0, 1 - d / 40);
+      this.chase.shake(near * 0.7 * scale);
+      // blast pushes the camera away from the explosion
+      if (d < 25) this.chase.kick(P.pos.x - pos.x, P.pos.z - pos.z, (1 - d / 25) * 0.6 * scale);
+      if (d < 18) audio.duck(0.35 * (1 - d / 18) * Math.min(1.5, scale), 0.7);
+    };
+
+    w.onShieldBlock = (victim, pos) => {
+      audio.play('shield_hit', victim === P ? undefined : pos);
+      if (victim !== P && victim.pos.distanceTo(P.pos) < 60) H.marker.hit('shield');
+    };
+
+    w.onHit = (attacker, victim, dmg, weapon) => {
+      this.hud.recordDamage(attacker, victim, dmg, weapon);
+      victim.mesh.driver?.flinch(Math.min(1, dmg / 50));
+      // push direction: attacker -> victim (random for self / environment damage)
+      let hx = 0;
+      let hz = 0;
+      if (attacker && attacker !== victim) {
+        hx = victim.pos.x - attacker.pos.x;
+        hz = victim.pos.z - attacker.pos.z;
+      }
+      if (Math.abs(hx) + Math.abs(hz) < 1e-3) {
+        const a = Math.random() * Math.PI * 2;
+        hx = Math.cos(a);
+        hz = Math.sin(a);
+      }
+      const hl = Math.hypot(hx, hz);
+      hx /= hl;
+      hz /= hl;
+      // visual wobble on every hit; a small extra shove sells the knockback (local karts only)
+      victim.hitReact(hx, hz, Math.min(1, 0.25 + dmg / 55));
+      if (!this.weapons.remote.has(victim) && victim.hp > 0) victim.impulse(hx * Math.min(2.5, dmg * 0.05) * victim.spec.mass, hz * Math.min(2.5, dmg * 0.05) * victim.spec.mass);
+      if (victim === P) {
+        this.o.look.fx.damage = Math.min(1, 0.4 + dmg / 60);
+        this.chase.shake(Math.min(0.55, 0.15 + dmg / 120));
+        this.chase.kick(hx, hz, Math.min(1, 0.2 + dmg / 70));
+        // edge arc toward the attacker (screen space)
+        if (attacker && attacker !== P) this.setDamageDir(attacker.pos, Math.min(1, 0.5 + dmg / 60));
+        audio.play('hit', undefined, dmg / 50);
+        if (dmg >= 40) audio.duck(0.4, 0.6);
+        this.hitStop = Math.max(this.hitStop, hitStopFor(dmg));
+      } else if (attacker === P) {
+        audio.play('hit', victim.pos, dmg / 50);
+        const kill = victim.hp <= 0;
+        H.dmg.spawn(victim.pos, dmg, { kill, crit: dmg >= 40 });
+        H.marker.hit(kill ? 'kill' : dmg >= 40 ? 'big' : 'hit');
+        H.reticle.confirm(victim.pos); // flashes only if this kart is under the lock brackets
+        this.hitStop = Math.max(this.hitStop, hitStopFor(dmg));
+      }
+    };
+
+    w.onPickup = (k, item) => {
+      if (k !== P) return;
+      audio.play('crate_break');
+      audio.play('pickup');
+      this.hud.toast(`${ITEMS[item].name}`);
+    };
+
+    w.onKill = (killer, victim, weapon) => {
+      if (killer && killer !== victim && killer.alive) killer.mesh.driver?.celebrate();
+      this.hud.killFeed(killer?.name ?? null, victim.name, weapon, P.name);
+      // the room host reports the deaths of the bots it drives (the server scores them like players)
+      if (this.o.online && this.isLocalNetBot(victim)) {
+        this.o.online.net.sendEvent({ type: 'kill', killerId: killer && killer !== victim ? killer.id : -1, victimId: victim.id, weapon }, victim.id);
+      }
+      if (victim === P) {
+        audio.play('eliminated');
+        audio.duck(0.6, 1.4);
+        const killerId = killer && killer !== P ? killer.id : null;
+        this.hud.showDeath({ killerId, item: weapon, respawnIn: (this.runner?.canRespawn(P) ?? true) ? 3 : 0 });
+        // death cam: hold on the wreck, then follow whoever did it; mode chips hide behind the recap
+        this.deathKiller = killer && killer !== P ? killer : null;
+        this.deathHold = 0.8;
+        this.hudLayer.style.visibility = 'hidden';
+        this.chase.shake(0.8);
+        this.o.look.fx.damage = 1;
+        this.streak = 0;
+        if (this.o.online) {
+          this.o.online.net.sendEvent({ type: 'kill', killerId: killer && killer !== P ? killer.id : -1, victimId: P.id, weapon });
+        }
+      } else if (killer === P) {
+        // challenge tracker (src/ui/challengeToast.ts) toasts KO challenges the moment they complete
+        window.dispatchEvent(new CustomEvent('bka:player-ko', { detail: { match: this, kills: P.kills, mode: this.runner?.mode.id ?? '' } }));
+        audio.play('kill_confirm');
+        audio.play('ko_slam');
+        audio.duck(0.55, 0.9);
+        // kill confirm: short hit-stop, then a brief slow-mo so the wreck reads
+        this.hitStop = Math.max(this.hitStop, 0.06);
+        this.slowMo = KO_SLOWMO;
+        this.chase.kick(victim.pos.x - P.pos.x, victim.pos.z - P.pos.z, 0.35);
+        this.chase.shake(0.3);
+        this.streak++;
+        this.streakTimer = 4;
+        const streakName = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'RAMPAGE', 'UNSTOPPABLE'][Math.min(5, this.streak)];
+        this.hud.toast(streakName ? `${streakName}!` : `ELIMINATED ${victim.name.toUpperCase()}`);
+        this.onKO?.(victim, weapon, this.streak);
+      } else {
+        audio.play('explosion', victim.pos);
+      }
+    };
+
+    w.onRespawn = (k) => {
+      if (k === P) {
+        audio.play('respawn');
+        this.hud.hideRespawn();
+        this.deathKiller = null;
+        this.hudLayer.style.visibility = '';
+        this.chase.snap();
+      }
+    };
+  }
+
+  private wireNet() {
+    const { net, sync } = this.o.online!;
+    const add = (p: { id: number; name: string; look: KartLook; team?: number; bot?: boolean }) => {
+      if (p.id === net.id || this.remotes.has(p.id) || this.netBots.has(p.id)) return;
+      const k = this.addKart(p.bot ? botLook(p.look, p.id) : p.look, p.name, p.id);
+      if (p.team === 0 || p.team === 1) (k as Kart & { rosterTeam?: number }).rosterTeam = p.team;
+      this.remotes.set(p.id, k);
+      this.weapons.remote.add(k);
+      this.weapons.karts = this.karts;
+      if (p.bot) {
+        k.isBot = true;
+        this.netBots.set(p.id, k);
+        // a bot that is new to this match (not a host hand-over) starts on a spawn point
+        if (net.isHost) {
+          const sp = this.arena.spawns[Math.floor(Math.random() * this.arena.spawns.length)];
+          k.spawn(sp.x, sp.z, sp.yaw);
+          k.applyVisuals();
+        }
+      }
+    };
+    const removeKart = (id: number) => {
+      const k = this.remotes.get(id) ?? this.netBots.get(id);
+      if (!k) return;
+      this.scene.remove(k.mesh.root);
+      this.remotes.delete(id);
+      this.netBots.delete(id);
+      this.weapons.remote.delete(k);
+      this.brains = this.brains.filter((b) => b.kart !== k);
+      const i = this.karts.indexOf(k);
+      if (i >= 0) this.karts.splice(i, 1);
+      sync.remove(id);
+    };
+    // versus: the live room roster (the welcome list is stale after a lobby: people came and went)
+    (net.room?.players ?? net.welcome?.players ?? []).forEach(add);
+    this.syncBotAuthority();
+    if (net.match) this.timeLeft = net.phaseTimeLeft();
+    this.unsub.push(
+      net.on('join', (m) => add(m.p)),
+      // a join that landed between the lobby closing and this match wiring up; host changes move the bots
+      net.on('room', (m) => {
+        m.room.players.forEach(add);
+        for (const id of [...this.netBots.keys()]) if (!m.room.players.some((p) => p.id === id)) removeKart(id);
+        this.syncBotAuthority();
+      }),
+      net.on('leave', (m) => removeKart(m.id)),
+      net.on('ev', ({ from, e }) => {
+        const k = this.remotes.get(from);
+        if (!k) return;
+        // replay the remote shot locally: victim-side hit detection keeps it fair and cheap
+        if (e.type === 'fire') {
+          k.item = e.weapon;
+          k.ammo = 1;
+          this.weapons.useItem(k);
+        } else if (e.type === 'kill') {
+          const killer = this.kartById(e.killerId);
+          this.hud.killFeed(killer?.name ?? null, k.name, e.weapon, this.player.name);
+          if (killer === this.player) {
+            this.o.audio.play('kill_confirm');
+            this.hud.toast(`ELIMINATED ${k.name.toUpperCase()}`);
+          }
+          this.fx.explosion(k.pos.clone(), 1.2);
+        }
+      }),
+      net.on('score', (m) => {
+        if (m.teams) (this.runner?.mode as { setNetScore?(s: readonly number[]): void } | undefined)?.setNetScore?.(m.teams);
+        for (const s of m.scores) {
+          const k = this.kartById(s.id);
+          if (!k) continue;
+          k.kills = s.kills;
+          k.deaths = s.deaths;
+          k.score = s.score;
+        }
+      }),
+      net.on('close', () => {
+        // server went away mid-match: say so and wrap up instead of driving alone forever
+        if (this.phase === 'ended') return;
+        this.hud.toast('CONNECTION LOST');
+        this.end();
+      }),
+      net.on('match', (m) => {
+        this.timeLeft = m.match.timeLeft;
+        const tm = this.runner?.mode as { setNetScore?(s: readonly number[]): void; netWinner?: number } | undefined;
+        if (m.teams) tm?.setNetScore?.(m.teams);
+        if (tm?.setNetScore && m.winner !== undefined) tm.netWinner = m.winner;
+        if ((m.match.phase === 'results' || m.match.phase === 'ended') && this.phase === 'playing') this.end();
+      }),
+    );
+  }
+
+  private kartById(id: number): Kart | null {
+    if (id === this.player.id) return this.player;
+    return this.remotes.get(id) ?? this.netBots.get(id) ?? null;
+  }
+
+  /** online: a bot seat this client drives (it is the room host) */
+  private isLocalNetBot(k: Kart) {
+    return this.netBots.get(k.id) === k && !this.remotes.has(k.id);
+  }
+
+  /**
+   * Online versus: the room host drives every bot with the solo bot AI; everyone else interpolates them like
+   * players. A host change hands them over from their last relayed state (and back, if the old host returns).
+   */
+  private syncBotAuthority() {
+    const online = this.o.online;
+    if (!online) return;
+    const mine = online.net.isHost;
+    for (const k of this.netBots.values()) {
+      const local = !this.remotes.has(k.id);
+      if (mine && !local) {
+        this.remotes.delete(k.id);
+        this.weapons.remote.delete(k);
+        k.mesh.root.visible = k.alive;
+        if (!k.alive) k.respawnTimer = Math.min(k.respawnTimer > 0 ? k.respawnTimer : 3, 3);
+        this.brains.push(new BotBrain(k, this.o.settings.difficulty));
+      } else if (!mine && local) {
+        this.brains = this.brains.filter((b) => b.kart !== k);
+        this.remotes.set(k.id, k);
+        this.weapons.remote.add(k);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- loop
+  update(rawDt: number) {
+    if (this.paused) return;
+    if (this.victory) {
+      // every other kart, projectile and particle holds still; only the winner's show moves
+      const fx = this.o.look.fx;
+      fx.speed = fx.lines = fx.damage = fx.dmgDirAmt = 0;
+      this.victory.update(Math.min(rawDt, 1 / 20));
+      return;
+    }
+    let dt = rawDt;
+    if (this.hitStop > 0) {
+      this.hitStop -= rawDt;
+      dt = rawDt * HIT_STOP_SCALE;
+    } else if (this.slowMo > 0) {
+      this.slowMo -= rawDt;
+      dt = rawDt * KO_TIME_SCALE;
+    }
+    this.time += dt;
+    this.blasterSfxCd -= dt;
+    this.streakTimer -= dt;
+    if (this.streakTimer <= 0) this.streak = Math.min(this.streak, 1);
+
+    const { audio } = this.o;
+    const P = this.player;
+
+    // countdown (after the flyover: karts frozen, bots idle until then)
+    if (this.phase === 'countdown' && this.flyover && !this.flyover.done) {
+      this.flyover.update(dt);
+    } else if (this.phase === 'countdown') {
+      this.countdown -= dt;
+      const n = Math.ceil(this.countdown);
+      if (n !== this.lastBeep) {
+        this.lastBeep = n;
+        if (n > 0) {
+          audio.play('countdown_beep');
+          this.showOverlay(String(n), false);
+        } else {
+          audio.play('countdown_go');
+          this.showOverlay('GO!', true);
+          this.phase = 'playing';
+        }
+      }
+    } else if (this.phase === 'playing') {
+      if (!this.o.online) this.timeLeft -= dt;
+      else this.timeLeft = Math.max(0, this.timeLeft - dt);
+      if (this.timeLeft <= 0 && !this.o.online) this.end();
+    }
+
+    const live = this.phase === 'playing';
+    const myControls = live && P.alive ? (this.override ?? readControls()) : NO_INPUT;
+    const botControls = this.brains.map((b) => (live ? this.runner.botThink(b, dt, this.botWorld) : NO_INPUT));
+
+    // physics substeps
+    const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
+    const h = dt / steps;
+    for (let s = 0; s < steps; s++) {
+      if (P.alive) P.update(h, myControls, this.arena.boxes, this.arena.half);
+      this.brains.forEach((b, i) => b.kart.alive && b.kart.update(h, botControls[i], this.arena.boxes, this.arena.half));
+    }
+    // online remotes are driven by interpolation
+    if (this.o.online) {
+      const now = performance.now();
+      for (const k of this.remotes.values()) this.o.online.sync.apply(k, now);
+      this.o.online.net.sendState(P, false, this.brains.length ? this.brains.map((b) => b.kart) : undefined);
+    }
+    this.collideKarts();
+    this.unstick(dt, myControls);
+    for (const k of this.karts) {
+      if (k.alive) k.mesh.driver?.update(dt, { steer: k.steerVis / 0.45, speed: k.speed, drifting: k.drifting });
+      const cd = k.pos.distanceTo(this.chase.camera.position);
+      k.mesh.setDetail?.(cd > 70 ? 2 : cd > 35 ? 1 : 0);
+      const bl = k.mesh.lights?.boost as THREE.MeshStandardMaterial | undefined;
+      if (bl) bl.emissiveIntensity = k.boostTime > 0 ? 1.5 : 0;
+    }
+
+    // weapons (fire inputs)
+    const fire = this.fireMap;
+    fire.clear();
+    fire.set(P, myControls.fire);
+    this.brains.forEach((b, i) => fire.set(b.kart, botControls[i].fire));
+    this.weapons.update(dt, fire);
+    // player-side feel audio reads the one-frame kart events before feel.update consumes them
+    if (P.alive) {
+      if (P.evTier > 0) audio.play('drift_tier', undefined, P.evTier);
+      if (P.evBoost > 0) {
+        audio.play('boost_kick', undefined, P.evBoost);
+        this.chase.punch(2 + P.evBoost);
+        this.chase.shake(0.06 + 0.03 * P.evBoost);
+      }
+      audio.setScrape(P.scrape > 4 ? Math.min(1, (P.scrape - 4) / 14) : 0);
+    } else audio.setScrape(0);
+    this.feel.update(dt, this.karts, this.chase.camera.position);
+    this.fx.update(dt);
+    if (this.phase === 'playing') this.runner.update(dt);
+    this.o.map.update?.(dt, this.time);
+
+    // wall impacts
+    for (const k of this.karts) {
+      if (k.lastHit > 5) {
+        audio.play('wall_hit', k === P ? undefined : k.pos);
+        if (k === P) {
+          this.chase.shake(Math.min(0.45, k.lastHit * 0.025));
+          this.chase.kick(-k.vel.x, -k.vel.y, Math.min(0.5, k.lastHit * 0.03));
+        }
+        this.fx.sparks(k.pos.clone().setY(0.4), 8);
+      }
+      k.lastHit = 0;
+    }
+
+    // camera, light, audio, post fx
+    let spec = !P.alive ? this.runner.spectateTarget : null;
+    if (!P.alive && !spec) {
+      this.deathHold -= dt;
+      if (this.deathHold <= 0 && this.deathKiller?.alive) spec = this.deathKiller;
+    }
+    this.chase.zoom += ((P.alive || spec ? 1 : 1.6) - this.chase.zoom) * Math.min(1, dt * 2);
+    this.chase.update(dt, spec && spec.alive ? spec : P);
+    this.sun.position.set(P.pos.x + this.sunDir.x, this.sunDir.y, P.pos.z + this.sunDir.z);
+    this.sun.target.position.set(P.pos.x, 0, P.pos.z);
+    if (this.flyover) {
+      this.flyover.apply(this.chase.camera, this.sun, this.sunDir, P.pos);
+      if (this.flyover.done) this.flyover = null;
+    }
+    const fx = this.o.look.fx;
+    fx.speed = P.boostTime > 0 ? 1 : Math.max(0, (P.speed - 18) / 8) * 0.3;
+    fx.lines = !P.alive ? 0 : P.boostTime > 0 ? 1 : Math.min(1, Math.max(0, (P.speed - 15.5) / 4)) * 0.45;
+    audio.updateListener(P.pos, P.yaw);
+    audio.setPlayerEngine(P.speed, myControls.throttle, P.boostTime > 0, P.drifting, P.alive, P.drifting ? P.driftTier : 0);
+    // low-HP heartbeat (faster as HP drops)
+    if (P.alive && P.hp > 0 && P.hp < 30 && this.phase === 'playing') {
+      this.heartT -= rawDt;
+      if (this.heartT <= 0) {
+        audio.play('heartbeat');
+        this.heartT = 0.55 + (P.hp / 30) * 0.4;
+      }
+    } else this.heartT = 0;
+    const near = this.nearBuf;
+    let nn = 0;
+    for (const k of this.karts) {
+      if (k === P || !k.alive) continue;
+      const e = near[nn] ?? (near[nn] = { id: 0, pos: k.pos, speed: 0, d: 0 });
+      e.id = k.id;
+      e.pos = k.pos;
+      e.speed = k.speed;
+      e.d = k.pos.distanceToSquared(P.pos);
+      nn++;
+    }
+    near.length = nn;
+    near.sort(byD);
+    audio.setRemoteEngines(nn > 3 ? near.slice(0, 3) : near);
+
+    // weapon HUD helpers
+    {
+      const H = this.whud;
+      const cam = this.chase.camera;
+      const tgt = P.alive && P.item ? this.weapons.aimTarget(P) : null;
+      H.reticle.update(cam, tgt ? tgt.pos : null, P.item ? ITEMS[P.item].color : '#ffffff', !!tgt, dt);
+      H.charge.update(this.weapons.chargeOf(P), P.item === 'lance', ITEMS.lance.color);
+      H.roulette.update(dt);
+      H.threat.update(dt);
+      H.marker.update(dt);
+      H.dmg.update(dt, cam);
+    }
+
+    // HUD
+    this.hud.update(P, this.karts, Math.max(0, this.timeLeft), dt);
+    this.hud.setHealthTags(this.karts, this.chase.camera, this.o.look.renderer, P);
+  }
+
+  /**
+   * Wedged-kart recovery: if the player has been on the throttle (either direction) for 4 s and
+   * moved less than 1.5 m, drop them on the nearest spawn (no death, no penalty).
+   */
+  private unstick(dt: number, c: Controls) {
+    const P = this.player;
+    if (!P.alive || this.phase !== 'playing' || c.throttle === 0 || P.spinTime > 0) {
+      this.stuckT = 0;
+      this.stuckFrom.copy(P.pos);
+      return;
+    }
+    if (P.pos.distanceTo(this.stuckFrom) > 1.5) {
+      this.stuckT = 0;
+      this.stuckFrom.copy(P.pos);
+      return;
+    }
+    this.stuckT += dt;
+    if (this.stuckT < 4) return;
+    this.stuckT = 0;
+    // nearest spawn: a local un-wedge, not a free teleport across the map (mode objectives)
+    let best = this.arena.spawns[0];
+    let bestD = Infinity;
+    for (const sp of this.arena.spawns) {
+      const d = Math.hypot(P.pos.x - sp.x, P.pos.z - sp.z);
+      if (d < bestD) {
+        bestD = d;
+        best = sp;
+      }
+    }
+    const hp = P.hp;
+    P.spawn(best.x, best.z, best.yaw);
+    P.hp = hp;
+    P.invulnTime = 0.5;
+    P.applyVisuals();
+    this.stuckFrom.copy(P.pos);
+    this.chase.snap();
+    this.fx.pickupSparkle(new THREE.Vector3(best.x, 0.6, best.z), 0xffffff);
+    this.hud.toast('UNSTUCK');
+  }
+
+  /** Kart-vs-kart bumping (soft circles, mass-weighted). */
+  private collideKarts() {
+    const ks = this.karts;
+    const R = 2.0;
+    for (let i = 0; i < ks.length; i++) {
+      const a = ks[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < ks.length; j++) {
+        const b = ks[j];
+        if (!b.alive) continue;
+        const dx = b.pos.x - a.pos.x;
+        const dz = b.pos.z - a.pos.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= R * R) continue;
+        const d = Math.sqrt(d2);
+        // exactly coincident (shared spawn): separate along an arbitrary axis instead of skipping
+        const nx = d > 1e-3 ? dx / d : 1;
+        const nz = d > 1e-3 ? dz / d : 0;
+        const pen = R - d;
+        const ma = a.spec.mass;
+        const mb = b.spec.mass;
+        const aRemote = this.remotes.has(a.id) && a !== this.player;
+        const bRemote = this.remotes.has(b.id) && b !== this.player;
+        const wa = aRemote ? 0 : bRemote ? 1 : mb / (ma + mb);
+        const wb = 1 - wa;
+        a.pos.x -= nx * pen * wa;
+        a.pos.z -= nz * pen * wa;
+        b.pos.x += nx * pen * wb;
+        b.pos.z += nz * pen * wb;
+        const rv = (b.vel.x - a.vel.x) * nx + (b.vel.y - a.vel.y) * nz;
+        if (rv < 0) {
+          const j2 = -1.4 * rv;
+          if (!aRemote) a.impulse(-nx * j2 * wa * ma, -nz * j2 * wa * ma);
+          if (!bRemote) b.impulse(nx * j2 * wb * mb, nz * j2 * wb * mb);
+          if (-rv > 6 && (a === this.player || b === this.player)) {
+            this.o.audio.play('wall_hit');
+            this.chase.shake(0.25);
+          }
+        }
+      }
+    }
+  }
+
+  /** Point the screen-edge damage arc toward a world position. */
+  private setDamageDir(from: THREE.Vector3, amount: number) {
+    const cam = this.chase.camera;
+    _v.copy(from).applyMatrix4(cam.matrixWorldInverse);
+    const l = Math.hypot(_v.x, _v.z) || 1;
+    const fx = this.o.look.fx;
+    fx.dmgDir.set(_v.x / l, -_v.z / l);
+    fx.dmgDirAmt = Math.max(fx.dmgDirAmt, amount);
+  }
+
+  private showOverlay(text: string, go: boolean) {
+    this.overlay.textContent = text;
+    this.overlay.className = 'bk-countdown';
+    void this.overlay.offsetWidth; // restart animation
+    this.overlay.className = `bk-countdown show${go ? ' go' : ''}`;
+  }
+
+  end() {
+    if (this.phase === 'ended') return;
+    this.phase = 'ended';
+    // projectiles still in flight keep their visuals but can no longer score after the whistle
+    this.weapons.ceasefire = true;
+    this.o.audio.play('match_end');
+    this.o.audio.stopEngine();
+    this.o.onEnd(this);
+  }
+
+  /** True if the local player won: first place, or on the winning side in team modes. */
+  localWin(): boolean {
+    const mode = this.runner?.mode as { teamScore?: number[]; netWinner?: number } | undefined;
+    if (mode && Array.isArray(mode.teamScore)) {
+      const ts = mode.teamScore;
+      const w = mode.netWinner ?? (ts[0] > ts[1] ? 0 : ts[1] > ts[0] ? 1 : -1);
+      return w >= 0 && teamOf(this.player) === w;
+    }
+    const ranked = this.runner ? this.runner.rank(this.karts) : this.karts;
+    return ranked[0] === this.player;
+  }
+
+  /**
+   * Plays victory animation `id` on the player's kart: freezes the rest of the match, takes the camera, shows the
+   * title. Resolves when it finishes or is skipped (click / Enter / Space). Local only; safe online.
+   */
+  playVictory(id: string, kicker?: string): Promise<void> {
+    this.victory?.skip();
+    const P = this.player;
+    const show = new VictoryShow({
+      scene: this.scene,
+      camera: this.chase.camera,
+      kart: { mesh: P.mesh, pos: P.pos, yaw: P.yaw },
+      id,
+      ui: this.o.ui,
+      boxes: this.arena.boxes,
+      half: this.arena.half,
+      kicker,
+      sfx: (n) => this.o.audio.play(n),
+    });
+    this.victory = show;
+    this.weapons.ceasefire = true;
+    return show.finished.then(() => {
+      if (this.victory === show) this.victory = null;
+      // after a dev-hook replay mid-match the kart mesh snaps back to its physics pose next frame
+      if (this.phase !== 'ended') this.weapons.ceasefire = false;
+      this.chase.snap();
+    });
+  }
+
+  /** Remove in-match overlays (weapon HUD + mode widgets) so the results screen is clean. */
+  clearOverlays() {
+    this.pingHud?.destroy();
+    this.pingHud = null;
+    this.whud?.layer.remove();
+    this.hudLayer?.remove();
+    this.overlay.remove();
+  }
+
+  dispose() {
+    this.victory?.skip();
+    this.victory = null;
+    if (this.whud) {
+      for (const h of [this.whud.roulette, this.whud.reticle, this.whud.threat, this.whud.dmg, this.whud.marker, this.whud.charge]) h.destroy();
+      this.whud.layer.remove();
+    }
+    this.pingHud?.destroy();
+    this.pingHud = null;
+    this.runner?.dispose();
+    this.flyover?.dispose();
+    this.hudLayer?.remove();
+    this.unsub.forEach((u) => u());
+    this.hud.destroy();
+    this.overlay.remove();
+    this.o.audio.setRemoteEngines([]);
+    this.o.audio.stopEngine();
+    // free GPU memory: geometries, materials and their textures (three re-uploads any shared/cached
+    // resource transparently if a later match uses it again)
+    const mats = new Set<THREE.Material>();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose?.();
+      const mm = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mm)) mm.forEach((x) => mats.add(x));
+      else if (mm) mats.add(mm);
+    });
+    const texs = new Set<THREE.Texture>();
+    for (const mt of mats) {
+      for (const v of Object.values(mt)) if (v && (v as THREE.Texture).isTexture) texs.add(v as THREE.Texture);
+      const u = (mt as THREE.ShaderMaterial).uniforms;
+      if (u) for (const k in u) if (u[k]?.value?.isTexture) texs.add(u[k].value);
+      mt.dispose();
+    }
+    if (this.scene.background && (this.scene.background as THREE.Texture).isTexture) texs.add(this.scene.background as THREE.Texture);
+    if (this.scene.environment) texs.add(this.scene.environment);
+    texs.forEach((t) => t.dispose());
+    this.sun.dispose(); // shadow-map render target
+    // after the traversal: weapons.dispose() detaches its root (crates, projectiles, shields) from the scene
+    this.weapons.dispose();
+    this.scene.clear();
+  }
+}
+
+/** Game-time scale while hit-stopped, and the kill-confirm slow-mo (real seconds / scale). */
+const HIT_STOP_SCALE = 0.1;
+const KO_SLOWMO = 0.15;
+const KO_TIME_SCALE = 0.4;
+/** Hit-stop length grows with damage: chip hits none, rocket ~70 ms, capped at 80 ms. */
+function hitStopFor(dmg: number) {
+  return dmg < 12 ? 0 : Math.min(0.08, 0.012 + dmg * 0.001);
+}
+const byD = (a: { d: number }, b: { d: number }) => a.d - b.d;
+const _v = new THREE.Vector3();
+
+/** online bot seats: the server sends a plain look; every client dresses it the same way from the bot's id */
+function botLook(l: KartLook, id: number): KartLook {
+  let seed = (id * 2654435761) >>> 0;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const pk = <T>(a: readonly T[]) => a[Math.floor(rnd() * a.length)];
+  return {
+    ...l,
+    livery: l.livery ?? pk(LIVERIES).id,
+    finish: l.finish ?? pk(FINISHES).id,
+    wheel: l.wheel ?? pk(RIMS).id,
+    helmetDesign: l.helmetDesign ?? pk(activeItems(HELMET_DESIGNS)).id,
+    driverSuit: l.driverSuit ?? pk(activeItems(SUITS)).id,
+    visor: l.visor ?? pk(VISORS).id,
+    rimColor: l.rimColor ?? (rnd() < 0.6 ? pk(RIM_COLORS).id : ''),
+  };
+}
+
+function pick<T>(a: readonly T[]): T {
+  return a[Math.floor(Math.random() * a.length)];
+}
+
+function shuffle<T>(a: T[]) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}

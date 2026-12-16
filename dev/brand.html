@@ -1,0 +1,8 @@
+<!DOCTYPE html><html><body style="margin:0;background:#07090d;display:flex;flex-direction:column;gap:40px;align-items:center;justify-content:center;height:100vh">
+<div id="a"></div><div id="b"></div><div id="c" style="font-size:90px;color:#fff" class="bk-display">2:47 &nbsp; 128 KM/H</div>
+<script type="module">
+import '/src/brand/fonts.ts';
+import { logoSvg } from '/src/brand/logo.ts';
+document.getElementById('a').innerHTML = logoSvg({ width: 760 });
+document.getElementById('b').innerHTML = logoSvg({ width: 360, emblem: false });
+</script></body></html>

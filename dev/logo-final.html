@@ -1,0 +1,30 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>logo final</title>
+<style>
+body{margin:0;background:#080a0e;color:#f2efe8;font:500 14px Barlow,sans-serif}
+.row{display:flex;gap:56px;align-items:flex-end;padding:40px 56px;border-bottom:1px solid #1c2430}
+.lab{font:700 12px 'Barlow Condensed';letter-spacing:.16em;color:#6c6b66;text-transform:uppercase;margin-bottom:10px}
+.bone{background:#e9e4da;color:#0b0d11}.blz{background:#ff5a14;color:#0b0d11}
+canvas{image-rendering:pixelated}
+</style></head>
+<body>
+<script type="module">
+import '/src/brand/fonts.ts';
+const L = await import(new URLSearchParams(location.search).get('m') || '/src/brand/logo.ts');
+await document.fonts.ready;
+const cell = (lab, html, cls='') => `<div class="${cls}" style="padding:${cls?'22px':'0'}"><div class="lab">${lab}</div>${html}</div>`;
+document.body.innerHTML = `
+<div class="row">${cell('Horizontal / bone + blaze', L.lockupSvg({ width: 1000 }))}${cell('Mark', L.markSvg({ size: 210 }))}</div>
+<div class="row">${cell('Stacked', L.lockupStackSvg({ width: 420 }))}${cell('Wordmark', L.wordmarkSvg({ width: 600 }))}
+ ${cell('App icon', L.markSvg({ size: 128, tile: true }))}
+ <div><div class="lab">Favicon 64 / 32 / 16 (1:1 and 8x)</div><div style="display:flex;gap:16px;align-items:flex-end">${L.markSvg({ size: 64, tile: true })}${L.markSvg({ size: 32, tile: true })}${L.markSvg({ size: 16, tile: true })}<canvas id="z32" width="32" height="32" style="width:128px;height:128px"></canvas><canvas id="z16" width="16" height="16" style="width:128px;height:128px"></canvas></div></div></div>
+<div class="row bone">${cell('Mono black', L.lockupSvg({ width: 560, color: 'black' }))}${cell('', L.markSvg({ size: 72, color: 'black' }))}${cell('24', L.markSvg({ size: 24, color: 'black' }))}${cell('16', L.markSvg({ size: 16, color: 'black' }))}${cell('Small lock-up 200', L.lockupSvg({ width: 200, color: 'black' }))}</div>
+<div class="row">${cell('Mono white', L.lockupSvg({ width: 560, color: 'white' }))}${cell('currentColor (blaze)', `<span style="color:#ff5a14">${L.lockupSvg({ width: 400, color: 'current' })}</span>`)}${cell('Lock-up 168', L.lockupSvg({ width: 168 }))}</div>`;
+for (const [id, n] of [['z32', 32], ['z16', 16]]) {
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(L.markSvg({ size: n, tile: true }));
+  await img.decode();
+  const c = document.getElementById(id).getContext('2d');
+  c.drawImage(img, 0, 0, n, n);
+}
+document.title = 'ready';
+</script></body></html>

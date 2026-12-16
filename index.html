@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0b0e14" />
+    <title>Blastkart Arena</title>
+    <link rel="icon" href="/favicon.svg" />
+    <style>
+      /* pre-JS boot splash: the closed roller shutter (src/ui/boot.ts adopts it and lights it) */
+      #bk-boot { position: fixed; inset: 0; z-index: 3000; overflow: hidden; font-size: clamp(11px, 1.48vh, 18px); background: #5f6369; }
+      #bk-boot .bt-door { position: absolute; inset: 0; background: #5f6369 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='54' viewBox='0 0 4 54' preserveAspectRatio='none'%3E%3Crect width='4' height='54' fill='%235f6369'/%3E%3Crect y='0' width='4' height='3' fill='%2380858c'/%3E%3Crect y='3' width='4' height='12' fill='%236c7077'/%3E%3Crect y='15' width='4' height='11' fill='%2364686f'/%3E%3Crect y='26' width='4' height='2' fill='%23767b82'/%3E%3Crect y='28' width='4' height='2' fill='%234d5157'/%3E%3Crect y='30' width='4' height='16' fill='%235d6168'/%3E%3Crect y='46' width='4' height='4' fill='%2344474d'/%3E%3Crect y='50' width='4' height='4' fill='%2335383d'/%3E%3C/svg%3E") 0 0 / 100% 3.6em repeat-y; }
+    </style>
+    <link rel="preload" as="image" href="/boot/shutter-1920.webp" imagesrcset="/boot/shutter-1280.webp 1280w, /boot/shutter-1920.webp 1920w" imagesizes="100vw" />
+    <style id="bk-shutter-img">
+      /* approved look: the baked shutter image is the whole loading screen (no runtime painting) */
+      #bk-boot .bt-door { background: #5f6369 image-set(url("/boot/shutter-1280.webp") 1x, url("/boot/shutter-1920.webp") 2x) 50% 100% / cover no-repeat !important; /* bottom-anchored: rail + handle never cropped */ }
+      @media (min-width: 1300px) { #bk-boot .bt-door { background-image: url("/boot/shutter-1920.webp") !important; } }
+      #bk-boot .bt-cv, #bk-boot .bt-grain, #bk-boot .bt-vig { display: none !important; }
+      /* no grey flash: while the door rolls up, only the door is opaque, so the garage shows through */
+      #bk-boot.bt-out, #bk-boot.bt-fade { background: transparent !important; }
+      #bk-boot.bt-out::before, #bk-boot.bt-out::after { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="bk-boot" aria-busy="true" aria-label="Loading"><div class="bt-door"></div></div>
+    <div id="game"></div>
+    <div id="ui"></div>
+    <script type="module" src="/src/main.ts"></script>
+      <script id="bk-boot-failsafe">
+      // last resort: if the app never dismisses the splash (script error, slow load), remove it
+      setTimeout(function () { var b = document.getElementById('bk-boot'); if (b) b.remove(); }, 12000);
+    </script>
+  </body>
+</html>

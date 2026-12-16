@@ -1,0 +1,425 @@
+import * as THREE from 'three';
+import type { Box } from './arena';
+import type { Controls } from '../input';
+import { BODIES } from './cosmetics';
+import { IMPORTED_KARTS } from './importedModels';
+import { SHOP_BODIES } from './bodies/catalog';
+
+export interface KartLook {
+  body: number; // index into BODIES (cosmetics.ts): 0 sprint, 1 brute, 2 dart, 3 bulwark, 4 bounder, 5 comet
+  paint: string;
+  helmet: string;
+  number: number;
+  // --- optional cosmetics (ids from src/game/cosmetics.ts); omitted = defaults
+  livery?: string; // LIVERIES id (default 'stripes')
+  accent?: string; // secondary livery colour (#hex); default = derived dark tone
+  finish?: string; // FINISHES id (default 'gloss')
+  wheel?: string; // RIMS id (default per body)
+  trail?: string; // TRAILS id
+  driverSuit?: string; // SUITS id (default 'team')
+  helmetDesign?: string; // HELMET_DESIGNS id (default 'stripe')
+  visor?: string; // VISORS id (default 'smoke')
+  helmetShell?: string; // HELMET_SHELLS id (default 'classic')
+  wing?: string; // WINGS id (default 'stock')
+  nose?: string; // NOSES id (default 'stock')
+  exhaust?: string; // EXHAUSTS id (default 'stock')
+  rimColor?: string; // RIM_COLORS id or '#rrggbb' (default: the rim's own colour)
+  driverModel?: string; // DRIVER_MODELS id (default 'stock'); imported driver figures
+  kartBody?: string; // KART_MODELS id: imported kart body (shop previews); overrides body when set
+}
+
+interface BodySpec {
+  length: number;
+  width: number;
+  accel: number;
+  maxSpeed: number;
+  turn: number;
+  grip: number;
+  mass: number;
+}
+
+export const BODY_SPECS: BodySpec[] = [
+  { length: 1.0, width: 1.0, accel: 17.5, maxSpeed: 21.5, turn: 2.5, grip: 9, mass: 1.0 }, // sprint
+  { length: 1.05, width: 1.15, accel: 15, maxSpeed: 20, turn: 2.2, grip: 11, mass: 1.4 }, // brute
+  { length: 1.12, width: 0.94, accel: 19, maxSpeed: 23, turn: 2.35, grip: 8, mass: 0.85 }, // dart
+  { length: 1.02, width: 1.12, accel: 16, maxSpeed: 21, turn: 2.3, grip: 10.5, mass: 1.3 }, // bulwark: planted slab
+  { length: 0.98, width: 1.04, accel: 18.5, maxSpeed: 20.5, turn: 2.45, grip: 8.5, mass: 0.95 }, // bounder: punchy, loose buggy
+  { length: 1.08, width: 1.02, accel: 16.5, maxSpeed: 22.5, turn: 2.25, grip: 9.5, mass: 1.1 }, // comet: high-speed cruiser
+];
+// shop kart bodies (bodies/catalog.ts) bring their own stat lines, in BODIES order
+for (const b of SHOP_BODIES) BODY_SPECS.push({ ...b.spec });
+// imported kart models reuse their base body's handling (physics stays procedural)
+for (const b of BODIES.slice(BODY_SPECS.length)) {
+  const base = BODY_SPECS[BODIES.findIndex((x) => x.id === IMPORTED_KARTS.find((k) => k.id === b.imported)?.baseBody)] ?? BODY_SPECS[0];
+  BODY_SPECS.push({ ...base });
+}
+
+export const KART_RADIUS = 1.05;
+
+/** Driving-feel tuning (see FEEL-TUNING.md). Physics values first, then visual-only ones. */
+export const KART_TUNING = {
+  /** launch bonus on top of the base accel curve; fades to 0 at terminal speed so top speed is unchanged */
+  launch: 0.8,
+  steerRampSpeed: 5, // m/s at which steering reaches full authority (was 7)
+  steerHighCut: 0.4, // steering authority removed at max speed (was 0.35)
+  steerResponse: 14, // yaw-rate response (1/s) when gripping (was 10)
+  counterSteer: 1.6, // yaw-rate per rad of slip that swings the nose back toward the travel direction
+  driftKick: 0.6, // rad/s yaw kick into the turn on drift entry
+  chargeBase: 0.7,
+  chargeInto: 0.5,
+  tiers: [0.7, 1.45, 2.2] as const, // drift charge for blue / orange / purple
+  turboTime: [0.55, 1.0, 1.5] as const,
+  turboKick: [1.5, 2.5, 3.5] as const, // instant m/s on release (capped by boost max speed next step)
+  // visual
+  hopV: 2.6,
+  hopGrav: 30,
+  squashK: 260,
+  squashD: 16,
+  wobK: 120,
+  wobD: 7,
+  rollPerG: 0.008,
+  rollMax: 0.1,
+  driftLean: 0.05,
+  driftVisYaw: 0.22,
+  pitchPerAccel: 0.0022,
+  pitchMax: 0.06,
+};
+
+const NO_CONTROLS: Controls = { throttle: 0, steer: 0, drift: false, fire: false };
+const _f = new THREE.Vector2();
+const _r = new THREE.Vector2();
+const _nf = new THREE.Vector2();
+
+/** Mesh building lives in kartModel.ts (premium procedural karts). */
+export { buildKartMesh } from './kartModel';
+import { buildKartMesh } from './kartModel';
+
+/** Arcade kart physics on the XZ plane. */
+export class Kart {
+  mesh: ReturnType<typeof buildKartMesh>;
+  pos = new THREE.Vector3();
+  vel = new THREE.Vector2(); // x,z world velocity
+  yaw = 0;
+  yawRate = 0;
+  steerVis = 0;
+  roll = 0;
+  pitch = 0;
+  wheelSpin = 0;
+  drifting = false;
+  driftDir = 0;
+  driftCharge = 0;
+  boostTime = 0;
+  /** 0 none, 1 blue, 2 orange, 3 purple (mini-turbo tier reached in the current drift) */
+  driftTier = 0;
+  /** one-frame events for FX/audio (set by physics, cleared by the consumer): tier reached / mini-turbo fired */
+  evTier = 0;
+  evBoost = 0;
+  /** wall scrape this frame: tangential speed along the wall (m/s) and contact point; cleared by the consumer */
+  scrape = 0;
+  scrapeX = 0;
+  scrapeZ = 0;
+  // visual-only state
+  private visT = Math.random() * 10;
+  visYaw = 0;
+  hopY = 0;
+  private hopV = 0;
+  squash = 0;
+  private squashV = 0;
+  private wobR = { x: 0, v: 0 };
+  private wobP = { x: 0, v: 0 };
+  private wobY = { x: 0, v: 0 };
+  /** Planar speed (m/s), always derived from vel so it reads 0 the moment a kart is killed (vel is zeroed). */
+  get speed() {
+    return this.vel.length();
+  }
+  set speed(_v: number) {
+    /* derived from vel; kept assignable for older callers */
+  }
+  lastHit = 0;
+
+  // --- match state (shared contract for weapons / bots / UI / net)
+  id = 0;
+  name = '';
+  isBot = false;
+  hp = 100;
+  alive = true;
+  respawnTimer = 0;
+  kills = 0;
+  deaths = 0;
+  score = 0;
+  item: import('./items').ItemId | null = null;
+  ammo = 0;
+  shieldTime = 0;
+  spinTime = 0; // >0 while spun out after a hit (controls ignored)
+  invulnTime = 0; // spawn protection
+  /** Pushes the kart (world-space XZ impulse in m/s). */
+  impulse(x: number, z: number) {
+    this.vel.x += x / this.spec.mass;
+    this.vel.y += z / this.spec.mass;
+  }
+
+  constructor(look: KartLook) {
+    this.mesh = buildKartMesh(look);
+  }
+
+  get spec() {
+    return this.mesh.spec;
+  }
+
+  forward() {
+    return new THREE.Vector2(Math.sin(this.yaw), Math.cos(this.yaw));
+  }
+
+  /** Allocation-free forward(). */
+  forwardInto(out: THREE.Vector2) {
+    return out.set(Math.sin(this.yaw), Math.cos(this.yaw));
+  }
+
+  spawn(x: number, z: number, yaw: number) {
+    this.pos.set(x, 0, z);
+    this.vel.set(0, 0);
+    this.yaw = yaw;
+    this.yawRate = 0;
+    this.hp = 100;
+    this.alive = true;
+    this.spinTime = 0;
+    this.boostTime = 0;
+    this.drifting = false;
+    this.driftCharge = 0;
+    this.driftTier = 0;
+    this.hopY = this.hopV = this.squash = this.squashV = this.visYaw = 0;
+    this.wobR.x = this.wobR.v = this.wobP.x = this.wobP.v = this.wobY.x = this.wobY.v = 0;
+    this.invulnTime = 2;
+    this.mesh.root.visible = true;
+  }
+
+  update(dt: number, c: Controls, boxes: Box[], half: number) {
+    const s = this.spec;
+    const T = KART_TUNING;
+    this.visT += dt;
+    if (this.spinTime > 0) {
+      this.spinTime -= dt;
+      c = NO_CONTROLS;
+      this.yaw += dt * 11 * Math.min(1, this.spinTime);
+    }
+    this.shieldTime = Math.max(0, this.shieldTime - dt);
+    this.invulnTime = Math.max(0, this.invulnTime - dt);
+    const f = this.forwardInto(_f);
+    const r = _r.set(f.y, -f.x); // right vector
+    let fwd = this.vel.dot(f);
+    let lat = this.vel.dot(r);
+
+    // drift state: hold drift while steering at speed
+    if (c.drift && Math.abs(c.steer) > 0.1 && fwd > 6.5) {
+      if (!this.drifting) {
+        this.drifting = true;
+        this.driftDir = Math.sign(c.steer);
+        this.driftCharge = 0;
+        this.driftTier = 0;
+        // hop + weight shift into the turn: the kart "plants" into the drift instead of just sliding
+        if (this.hopY <= 0.001) this.hopV = T.hopV;
+        this.yawRate -= this.driftDir * T.driftKick;
+      }
+    } else if (this.drifting && (!c.drift || fwd < 5)) {
+      this.drifting = false;
+      const tier = this.driftTier;
+      if (tier > 0) {
+        // tiered mini-turbo: blue / orange / purple
+        this.boostTime = Math.max(this.boostTime, T.turboTime[tier - 1]);
+        fwd += T.turboKick[tier - 1];
+        this.evBoost = tier;
+      }
+      this.driftCharge = 0;
+      this.driftTier = 0;
+    }
+    if (this.drifting) {
+      // steering INTO the drift charges faster (tight line = reward), counter-steer still charges
+      this.driftCharge += dt * (T.chargeBase + T.chargeInto * Math.max(0, c.steer * this.driftDir));
+      const tier = this.driftCharge >= T.tiers[2] ? 3 : this.driftCharge >= T.tiers[1] ? 2 : this.driftCharge >= T.tiers[0] ? 1 : 0;
+      if (tier > this.driftTier) {
+        this.driftTier = tier;
+        this.evTier = tier;
+      }
+    }
+
+    // longitudinal: punchy launch, same terminal speed (the launch bonus fades to 0 before top speed)
+    const boosting = this.boostTime > 0;
+    const maxF = s.maxSpeed * (boosting ? 1.3 : 1);
+    const fwd0 = fwd;
+    if (c.throttle > 0) {
+      const u = Math.max(0, fwd) / maxF;
+      const ut = s.accel / (s.accel + 0.12 * s.maxSpeed); // terminal fraction of maxSpeed under air drag
+      const launch = 1 + T.launch * Math.pow(Math.max(0, 1 - u / ut), 2);
+      const a = s.accel * (1 - u) * launch * (boosting ? 1.8 : 1);
+      fwd += a * c.throttle * dt;
+    } else if (c.throttle < 0) {
+      if (fwd > 0.5) fwd -= 38 * dt; // brake
+      else fwd = Math.max(-10, fwd - 14 * dt);
+    } else {
+      fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), 6 * dt); // engine braking
+    }
+    if (boosting) {
+      fwd = Math.max(fwd, Math.min(maxF, fwd + 24 * dt));
+      this.boostTime -= dt;
+    }
+    fwd -= fwd * 0.12 * dt; // air drag
+    const accel = (fwd - fwd0) / Math.max(1e-4, dt);
+
+    // lateral grip
+    const grip = this.drifting ? s.grip * 0.22 : s.grip;
+    lat *= Math.exp(-grip * dt);
+
+    // steering: speed-sensitive (fast ramp-in at low speed, calmer at the top end)
+    const af = Math.abs(fwd);
+    const speedFactor = Math.min(1, af / T.steerRampSpeed) * (1 - Math.min(T.steerHighCut, (af / s.maxSpeed) * T.steerHighCut));
+    let steer = c.steer;
+    if (this.drifting) steer = this.driftDir * (0.85 + 0.55 * c.steer * this.driftDir);
+    let targetRate = -steer * s.turn * speedFactor * Math.sign(fwd || 1) * (this.drifting ? 1.25 : 1);
+    // counter-steer assist: when sliding (drift exit, knockback) rotate the nose toward the travel direction
+    if (!this.drifting && fwd > 4 && this.spinTime <= 0) {
+      const slip = Math.atan2(lat, fwd);
+      targetRate -= slip * T.counterSteer;
+    }
+    this.yawRate += (targetRate - this.yawRate) * Math.min(1, dt * (this.drifting ? 10 : T.steerResponse));
+    this.yaw += this.yawRate * dt;
+
+    const nf = this.forwardInto(_nf);
+    // when drifting keep some old velocity direction (slide)
+    this.vel.set(nf.x * fwd + nf.y * lat, nf.y * fwd - nf.x * lat);
+    if (this.drifting) {
+      const k = this.driftDir * fwd * 0.5 * dt;
+      this.vel.x += r.x * k;
+      this.vel.y += r.y * k;
+    }
+
+    this.pos.x += this.vel.x * dt;
+    this.pos.z += this.vel.y * dt;
+
+    this.collide(boxes, half);
+    // NaN guard: a bad dt / impulse must never poison the kart forever (it would vanish and break bots/camera)
+    if (!Number.isFinite(this.pos.x + this.pos.z + this.vel.x + this.vel.y + this.yaw + this.yawRate)) {
+      if (!Number.isFinite(this.pos.x + this.pos.z)) this.pos.set(0, 0, 0);
+      if (!Number.isFinite(this.yaw)) this.yaw = 0;
+      this.vel.set(0, 0);
+      this.yawRate = 0;
+    }
+
+    // ---- visuals (mesh only, never feeds back into physics)
+    this.steerVis += (c.steer * 0.45 - this.steerVis) * Math.min(1, dt * 12);
+    const latAccel = this.yawRate * fwd;
+    const lean = this.drifting ? this.driftDir * T.driftLean : 0;
+    this.roll += (THREE.MathUtils.clamp(latAccel * T.rollPerG, -T.rollMax, T.rollMax) + lean - this.roll) * Math.min(1, dt * 7);
+    // pitch follows real longitudinal acceleration: squat on launch, dive on brakes
+    const pitchT = THREE.MathUtils.clamp(-accel * T.pitchPerAccel, -T.pitchMax, T.pitchMax);
+    this.pitch += (pitchT - this.pitch) * Math.min(1, dt * 6);
+    this.wheelSpin += (fwd / 0.15) * dt;
+    // drift over-rotation: the body visibly points deeper into the turn than the physics heading
+    const visYawT = this.drifting ? -this.driftDir * T.driftVisYaw : 0;
+    this.visYaw += (visYawT - this.visYaw) * Math.min(1, dt * 9);
+    // hop / landing squash
+    if (this.hopY > 0 || this.hopV !== 0) {
+      this.hopV -= T.hopGrav * dt;
+      this.hopY += this.hopV * dt;
+      if (this.hopY <= 0) {
+        this.hopY = 0;
+        this.squashV -= Math.min(3, -this.hopV * 0.6);
+        this.hopV = 0;
+      }
+    }
+    // springs: squash and hit wobble (roll / pitch / yaw offsets)
+    this.squashV += (-T.squashK * this.squash - T.squashD * this.squashV) * dt;
+    this.squash += this.squashV * dt;
+    this.wobR.v += (-T.wobK * this.wobR.x - T.wobD * this.wobR.v) * dt;
+    this.wobR.x += this.wobR.v * dt;
+    this.wobP.v += (-T.wobK * this.wobP.x - T.wobD * this.wobP.v) * dt;
+    this.wobP.x += this.wobP.v * dt;
+    this.wobY.v += (-T.wobK * 0.6 * this.wobY.x - T.wobD * this.wobY.v) * dt;
+    this.wobY.x += this.wobY.v * dt;
+    this.applyVisuals();
+  }
+
+  /** Visual hit reaction: world-space push direction (dx,dz) and strength 0..1 -> body roll/pitch/yaw wobble + squash. */
+  hitReact(dx: number, dz: number, strength: number) {
+    const l = Math.hypot(dx, dz) || 1;
+    const f = this.forwardInto(_f);
+    const side = (dx * f.y - dz * f.x) / l; // +right
+    const front = (dx * f.x + dz * f.y) / l; // +forward
+    const s = Math.min(1, strength);
+    this.wobR.v += side * 3.2 * s;
+    this.wobP.v += -front * 2.4 * s;
+    this.wobY.v += (Math.random() < 0.5 ? -1 : 1) * 4 * s;
+    this.squashV -= 1.6 * s;
+  }
+
+  /** Wall / bump squash (speed into the wall, m/s). */
+  bumpSquash(v: number) {
+    this.squashV -= Math.min(2.2, v * 0.12);
+  }
+
+  private collide(boxes: Box[], half: number) {
+    const R = KART_RADIUS;
+    const lim = half - R;
+    if (this.pos.x > lim) { this.pos.x = lim; this.bounce(-1, 0); }
+    if (this.pos.x < -lim) { this.pos.x = -lim; this.bounce(1, 0); }
+    if (this.pos.z > lim) { this.pos.z = lim; this.bounce(0, -1); }
+    if (this.pos.z < -lim) { this.pos.z = -lim; this.bounce(0, 1); }
+    for (const b of boxes) {
+      const cx = THREE.MathUtils.clamp(this.pos.x, b.minX, b.maxX);
+      const cz = THREE.MathUtils.clamp(this.pos.z, b.minZ, b.maxZ);
+      let dx = this.pos.x - cx;
+      let dz = this.pos.z - cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= R * R) continue;
+      if (d2 < 1e-6) {
+        // center inside box: push out along shortest axis
+        const pen = [this.pos.x - b.minX, b.maxX - this.pos.x, this.pos.z - b.minZ, b.maxZ - this.pos.z];
+        const i = pen.indexOf(Math.min(...pen));
+        dx = i === 0 ? -1 : i === 1 ? 1 : 0;
+        dz = i === 2 ? -1 : i === 3 ? 1 : 0;
+        this.pos.x = i === 0 ? b.minX - R : i === 1 ? b.maxX + R : this.pos.x;
+        this.pos.z = i === 2 ? b.minZ - R : i === 3 ? b.maxZ + R : this.pos.z;
+        this.bounce(dx, dz);
+        continue;
+      }
+      const d = Math.sqrt(d2);
+      const nx = dx / d;
+      const nz = dz / d;
+      this.pos.x = cx + nx * R;
+      this.pos.z = cz + nz * R;
+      this.bounce(nx, nz);
+    }
+  }
+
+  private bounce(nx: number, nz: number) {
+    const vn = this.vel.x * nx + this.vel.y * nz;
+    // scrape: speed along the wall while touching it (sparks + grind sound, scaled by this)
+    const tx = this.vel.x - vn * nx;
+    const tz = this.vel.y - vn * nz;
+    const ts = Math.sqrt(tx * tx + tz * tz);
+    if (ts > this.scrape) {
+      this.scrape = ts;
+      this.scrapeX = this.pos.x - nx * KART_RADIUS;
+      this.scrapeZ = this.pos.z - nz * KART_RADIUS;
+    }
+    if (vn < 0) {
+      this.vel.x -= 1.35 * vn * nx;
+      this.vel.y -= 1.35 * vn * nz;
+      this.vel.multiplyScalar(0.8);
+      this.lastHit = Math.max(this.lastHit, -vn);
+      if (-vn > 3) this.bumpSquash(-vn);
+    }
+  }
+
+  applyVisuals() {
+    const m = this.mesh;
+    m.root.position.copy(this.pos);
+    m.root.position.y += this.hopY;
+    m.root.rotation.y = this.yaw + this.visYaw + this.wobY.x * 0.3;
+    m.body.rotation.set(this.pitch + this.wobP.x * 0.4, 0, -this.roll + this.wobR.x * 0.5);
+    m.body.position.y = 0.02 + Math.sin(this.visT * 50) * 0.004 * Math.min(1, this.speed / 5);
+    const sq = THREE.MathUtils.clamp(this.squash, -0.16, 0.16);
+    m.body.scale.set(1 - sq * 0.5, 1 + sq, 1 - sq * 0.5);
+    for (const p of m.steerPivots) p.rotation.y = -this.steerVis;
+    for (const w of m.wheels) w.rotation.x = this.wheelSpin;
+  }
+}

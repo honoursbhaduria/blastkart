@@ -1,0 +1,904 @@
+// Blastkart Arena multiplayer relay server (Node ESM + ws).
+// Protocol: see src/net/protocol.ts (keep in sync).
+// Room kinds: free-for-all (matchmaking, or a private code room via hello.create {mode:'ffa'}; endless 180 s rounds)
+// and versus rooms (hello.create {mode:'team'|'flag'}: host + lobby with teams, up to 8v8, uneven sides allowed).
+// Only `create` makes a private room (the server picks the code); a code-only hello joins or gets 'room not found'.
+// Versus seats survive a drop for 15 s (reclaim with the welcome token, or same name + paint).
+// Versus bots: the host adds bot members (lobby addBot / fillBots / removeBot). They count as players (team caps,
+// scores) and are always ready; the HOST client drives them and relays their state (CState.b) and events (CEvent.as).
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+
+const PORT = Number(process.env.PORT) || 8787;
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+const MATCH_SECONDS = Number(process.env.MATCH_SECONDS) || 180;
+const RESULTS_SECONDS = Number(process.env.RESULTS_SECONDS) || 10;
+const CRATE_RESPAWN_MS = (Number(process.env.CRATE_RESPAWN_SECONDS) || 6) * 1000;
+const MAX_PLAYERS = 12; // free-for-all rooms
+const MAX_PLAYERS_VS = 16; // versus rooms: up to 8v8
+const MAX_TEAM = 8;
+const COUNTDOWN_MS = 3000; // lobby lights before a versus match
+const CLIENT_INTRO_MS = 4000; // clients run their own 3-2-1 after the lights: the clock starts after it
+const VS_MIN_SECONDS = Number(process.env.VS_MIN_SECONDS) || 720;
+const VS_MAX_SECONDS = 1800;
+const LOBBY_PER_SEC = 8;
+const CAP_COOLDOWN_MS = 4000;
+const SEAT_GRACE_MS = Number(process.env.SEAT_GRACE_MS) || 15000; // a dropped versus player keeps id/team/host/score this long
+const MAX_ROOMS_PER_IP = 8; // private rooms alive per creating address
+const LOBBY_IDLE_MS = 30 * 60 * 1000; // a versus lobby with no action for this long is closed
+const READY_APPLY_MS = 250; // rate-dropped ready toggles settle to the last click at this pace
+const DEFAULT_TEAM_SIZE = 4; // versus: seats per side FILL WITH BOTS fills up to (more if a side already has more)
+const RATE_PER_BOT = 30; // extra messages/s the host may send per bot it drives (bot fire events)
+const BOT_NAMES = ['Vortex', 'Rook', 'Kestrel', 'Blitz', 'Nova', 'Havoc', 'Sable', 'Torque', 'Jinx', 'Ronin', 'Piston', 'Mako', 'Cinder', 'Wraith', 'Gauge', 'Ember'];
+const BOT_PAINTS = ['#e8471c', '#f2b705', '#1e88e5', '#2bb673', '#8e44ff', '#ff3d8b', '#e6e9ef', '#262a33', '#00bfa6', '#b3122e'];
+const BOT_HELMETS = ['#f5f6f8', '#111318', '#ffcc00', '#ff5a1f', '#2d7dff', '#43d17a', '#e0245e', '#9b59ff'];
+/** versus modes and their team score target (team = eliminations, flag = core captures) */
+const VS_MODES = { team: { target: 25 }, flag: { target: 3 } };
+const MAPS = ['proving', 'stadium', 'foundry', 'harbor', 'desert'];
+const MAX_CRATES = 64;
+const SNAP_MS = 50; // 20 Hz
+const HEARTBEAT_MS = 5000;
+const HEARTBEAT_MISSES = 4; // ~20 s without a pong drops the socket
+const MAX_MSG_BYTES = 4096;
+const RATE_PER_SEC = 80;
+const RATE_KICK_STRIKES = 5;
+const PROTOCOL_VERSION = 1;
+const ITEMS = new Set(['rocket', 'blaster', 'mine', 'pulse', 'shield', 'nitro', 'harpoon', 'slick', 'lance', 'mortar', 'ram']);
+
+const now = () => Date.now();
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const r2 = (v) => Math.round(v * 100) / 100;
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+/** @type {Map<string, Room>} */
+const rooms = new Map();
+
+/** Validates a host's room setup; null when `c` is not an object. */
+function sanitizeCfg(c) {
+  if (!c || typeof c !== 'object') return null;
+  if (c.mode === 'ffa') return { ffa: true }; // private free-for-all code room
+  const mode = Object.hasOwn(VS_MODES, c.mode) ? c.mode : 'team';
+  const map = MAPS.includes(c.map) ? c.map : MAPS[Math.floor(Math.random() * MAPS.length)]; // 'random' resolves here so every client agrees
+  const duration = isNum(c.duration) ? Math.round(clamp(c.duration, VS_MIN_SECONDS, VS_MAX_SECONDS)) : VS_MIN_SECONDS;
+  const size = Number.isInteger(c.size) ? clamp(c.size, 1, MAX_TEAM) : DEFAULT_TEAM_SIZE;
+  return { mode, map, duration, size };
+}
+
+class Room {
+  /** cfg: null = free-for-all loop; {mode, map, duration} = versus room (lobby -> countdown -> playing -> ended -> lobby) */
+  constructor(code, cfg = null) {
+    this.code = code;
+    /** @type {Map<number, Client>} */
+    this.players = new Map();
+    this.nextId = 1;
+    this.crates = new Map(); // index -> {by, respawnAt}
+    this.round = 0;
+    this.private = false;
+    this.versus = !!cfg;
+    this.teamScore = [0, 0];
+    /** creator address (per-IP room cap) */
+    this.ip = '';
+    /** versus: seats of dropped players, token -> {id, name, paint, team, kills, deaths, score, wasHost, expires} */
+    this.held = new Map();
+    /** versus: the current countdown was forced by the host (un-ready no longer aborts it) */
+    this.forced = false;
+    this.lastAction = now();
+    if (cfg) {
+      this.mode = cfg.mode;
+      this.map = cfg.map;
+      this.duration = cfg.duration;
+      this.size = cfg.size ?? DEFAULT_TEAM_SIZE;
+      this.hostId = 0;
+      this.phase = 'lobby';
+      this.phaseEnds = Infinity;
+    } else this.startMatch();
+  }
+  get max() {
+    return this.versus ? MAX_PLAYERS_VS : MAX_PLAYERS;
+  }
+  get full() {
+    return this.players.size >= this.max;
+  }
+  /** connected people (bots excluded) */
+  get humans() {
+    let n = 0;
+    for (const p of this.players.values()) if (!p.bot) n++;
+    return n;
+  }
+  get bots() {
+    let n = 0;
+    for (const p of this.players.values()) if (p.bot) n++;
+    return n;
+  }
+  /** a new player can get in: a free seat, or a bot to stand in for */
+  get joinable() {
+    return !this.full || this.bots > 0;
+  }
+  startMatch() {
+    this.round++;
+    this.phase = 'playing';
+    this.phaseEnds = now() + (this.versus ? this.duration * 1000 + CLIENT_INTRO_MS : MATCH_SECONDS * 1000);
+    this.crates.clear();
+    this.teamScore = [0, 0];
+    for (const p of this.players.values()) {
+      p.kills = p.deaths = p.score = 0;
+      p.lastDeath = 0;
+      p.lastCap = 0;
+      p.state = null;
+    }
+  }
+  matchInfo() {
+    const left = this.phaseEnds === Infinity ? 0 : Math.max(0, Math.ceil((this.phaseEnds - now()) / 1000));
+    return { phase: this.phase, timeLeft: left, round: this.round };
+  }
+  scores() {
+    return [...this.players.values()]
+      .map((p) => ({ id: p.id, name: p.name, kills: p.kills, deaths: p.deaths, score: p.score, ...(this.versus ? { team: p.team } : {}) }))
+      .sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
+  }
+  scoreMsg() {
+    return this.versus ? { t: 'score', scores: this.scores(), teams: this.teamScore.slice() } : { t: 'score', scores: this.scores() };
+  }
+  broadcast(msg, except) {
+    const data = JSON.stringify(msg);
+    for (const p of this.players.values()) if (p !== except) p.send(data);
+  }
+
+  // ---------------- versus rooms ----------------
+  teamCounts() {
+    const n = [0, 0];
+    for (const p of this.players.values()) if (p.team === 0 || p.team === 1) n[p.team]++;
+    return n;
+  }
+  roomInfo() {
+    return {
+      code: this.code,
+      mode: this.mode,
+      map: this.map,
+      duration: this.duration,
+      hostId: this.hostId,
+      phase: this.phase,
+      timeLeft: this.matchInfo().timeLeft,
+      teams: this.teamScore.slice(),
+      maxTeam: MAX_TEAM,
+      size: this.size,
+      players: [...this.players.values()].map((p) => p.info()),
+    };
+  }
+  broadcastRoom() {
+    this.broadcast({ t: 'room', room: this.roomInfo() });
+  }
+  /** a new player lands on the smaller side (ties: BLAZE); the first one in hosts */
+  vsJoin(c) {
+    const n = this.teamCounts();
+    c.team = n[0] <= n[1] ? 0 : 1;
+    if (n[c.team] >= MAX_TEAM) c.team = 1 - c.team;
+    c.ready = false;
+    if (!this.hostId || !this.players.has(this.hostId)) this.hostId = c.id;
+  }
+  vsLeave(c) {
+    if (this.hostId === c.id) {
+      const next = [...this.players.values()].filter((p) => !p.bot).map((p) => p.id).sort((a, b) => a - b)[0];
+      this.hostId = next ?? 0;
+    }
+    const n = this.teamCounts();
+    if (this.phase === 'countdown' && (!n[0] || !n[1])) this.toLobby(false);
+    else if (this.phase === 'playing' && (!n[0] || !n[1])) this.endVs('forfeit'); // one side walked out: the other side wins
+  }
+  canStart() {
+    const n = this.teamCounts();
+    return n[0] >= 1 && n[1] >= 1;
+  }
+  maybeAutoStart() {
+    if (this.phase !== 'lobby' || !this.canStart()) return;
+    for (const p of this.players.values()) if (!p.ready) return;
+    this.startCountdown();
+  }
+  startCountdown(forced = false) {
+    this.phase = 'countdown';
+    this.forced = forced;
+    this.phaseEnds = now() + COUNTDOWN_MS;
+    this.broadcastRoom();
+  }
+  /** back to the lobby (after results, or an aborted countdown) */
+  toLobby(resetReady = true) {
+    this.phase = 'lobby';
+    this.phaseEnds = Infinity;
+    this.forced = false;
+    this.lastAction = now();
+    for (const p of this.players.values()) {
+      p.state = null; // no lobby snapshots of last match's karts
+      if (resetReady) p.ready = !!p.bot; // bots stay ready
+    }
+    this.broadcast({ t: 'match', match: this.matchInfo() });
+    this.broadcastRoom();
+  }
+  /** reason: 'target' (score reached), 'time', 'forfeit' (a side emptied). winner 0 | 1, -1 = draw */
+  endVs(reason = 'time') {
+    if (this.phase !== 'playing') return;
+    this.phase = 'ended';
+    this.phaseEnds = now() + RESULTS_SECONDS * 1000;
+    const [a, b] = this.teamScore;
+    let winner = a > b ? 0 : b > a ? 1 : -1;
+    if (reason === 'forfeit') {
+      const n = this.teamCounts();
+      winner = n[0] && !n[1] ? 0 : n[1] && !n[0] ? 1 : winner;
+    }
+    this.held.clear(); // seats only carry over within a match / lobby
+    this.broadcast({ t: 'match', match: this.matchInfo(), results: this.scores(), teams: this.teamScore.slice(), winner, reason });
+    this.broadcastRoom();
+  }
+  checkTarget() {
+    const target = VS_MODES[this.mode]?.target ?? Infinity;
+    if (this.teamScore[0] >= target || this.teamScore[1] >= target) this.endVs('target');
+  }
+  /** ready flag change (lobby action or a settled rate-dropped toggle) */
+  applyReady(p, ready) {
+    if (p.ready === ready || (this.phase !== 'lobby' && this.phase !== 'countdown')) return;
+    p.ready = ready;
+    // a host-forced start ignores un-readies (no countdown griefing); an all-ready start aborts on one
+    if (!ready && this.phase === 'countdown' && !this.forced) return this.toLobby(false);
+    this.broadcastRoom();
+    this.maybeAutoStart();
+  }
+  /** a dropped player's seat, kept SEAT_GRACE_MS for a reconnect */
+  hold(c) {
+    if (!this.versus || c.kicked || (this.phase !== 'lobby' && this.phase !== 'countdown' && this.phase !== 'playing')) return;
+    this.held.set(c.token, {
+      id: c.id, name: c.name, paint: c.look?.paint, team: c.team, kills: c.kills, deaths: c.deaths, score: c.score,
+      wasHost: this.hostId === c.id, expires: now() + SEAT_GRACE_MS,
+    });
+  }
+  /** reclaim a held seat by token, else by same name + paint */
+  claim(c, token) {
+    let key = typeof token === 'string' && this.held.has(token) ? token : null;
+    if (!key) for (const [k, h] of this.held) if (h.name === c.name && h.paint === c.look.paint) key = k;
+    if (!key) return false;
+    const h = this.held.get(key);
+    this.held.delete(key);
+    if (this.players.has(h.id)) return false;
+    c.id = h.id;
+    c.token = key;
+    c.kills = h.kills;
+    c.deaths = h.deaths;
+    c.score = h.score;
+    c.ready = false;
+    c.team = this.teamCounts()[h.team] < MAX_TEAM ? h.team : 1 - h.team;
+    if (h.wasHost || !this.humans) this.hostId = c.id;
+    return true;
+  }
+  /** host / self team change; false when that side is full */
+  setTeam(p, team) {
+    if (p.team === team) return true;
+    if (this.teamCounts()[team] >= MAX_TEAM) return false;
+    p.team = team;
+    p.ready = !!p.bot; // bots stay ready
+    return true;
+  }
+
+  // ---------------- versus bots ----------------
+  /** seats per side the room fills to: the host's size, or more if a side already has more */
+  target() {
+    const n = this.teamCounts();
+    return clamp(Math.max(this.size, n[0], n[1]), 1, MAX_TEAM);
+  }
+  /** a bot member on `team` (default: the smaller side); null when that side / the room is full */
+  addBot(team) {
+    const n = this.teamCounts();
+    if (team !== 0 && team !== 1) team = n[0] <= n[1] ? 0 : 1;
+    if (n[team] >= MAX_TEAM || this.full) return null;
+    const used = new Set([...this.players.values()].map((p) => p.name));
+    const free = BOT_NAMES.filter((x) => !used.has(x));
+    const name = free.length ? free[Math.floor(Math.random() * free.length)] : `Bot ${this.nextId}`;
+    const paints = BOT_PAINTS.filter((x) => ![...this.players.values()].some((p) => p.look?.paint === x));
+    const b = new BotMember(this.nextId++, name, {
+      body: Math.floor(Math.random() * 6),
+      paint: (paints.length ? paints : BOT_PAINTS)[Math.floor(Math.random() * (paints.length || BOT_PAINTS.length))],
+      helmet: BOT_HELMETS[Math.floor(Math.random() * BOT_HELMETS.length)],
+      number: 10 + Math.floor(Math.random() * 89),
+    });
+    b.room = this;
+    b.team = team;
+    this.players.set(b.id, b);
+    return b;
+  }
+  /** fill both sides up to target(), alternating so the sides stay balanced; returns how many were added */
+  fillBots() {
+    const goal = this.target();
+    let added = 0;
+    for (;;) {
+      const n = this.teamCounts();
+      if (n[0] >= goal && n[1] >= goal) break;
+      const t = n[0] >= goal ? 1 : n[1] >= goal ? 0 : n[0] <= n[1] ? 0 : 1;
+      if (!this.addBot(t)) break;
+      added++;
+    }
+    return added;
+  }
+  removeBot(id) {
+    const b = this.players.get(id);
+    if (!b?.bot) return false;
+    this.players.delete(id);
+    b.room = null;
+    this.broadcast({ t: 'leave', id });
+    return true;
+  }
+  /**
+   * A human is joining: when the room is full (16), or both sides are already at the room's size, a bot on the
+   * smaller side (even sides: the one with more bots, so people spread out) gives up its seat.
+   */
+  makeRoomFor() {
+    if (!this.bots) return;
+    const n = this.teamCounts();
+    const goal = this.target();
+    if (!this.full && !(n[0] >= goal && n[1] >= goal)) return;
+    const nb = [0, 0];
+    for (const p of this.players.values()) if (p.bot) nb[p.team]++;
+    const order = n[0] < n[1] || (n[0] === n[1] && nb[0] >= nb[1]) ? [0, 1] : [1, 0];
+    for (const t of order) {
+      const b = [...this.players.values()].filter((p) => p.bot && p.team === t).sort((a, c) => c.id - a.id)[0];
+      if (b) return void this.removeBot(b.id);
+    }
+  }
+
+  tick() {
+    const t = now();
+    // match phases
+    if (t >= this.phaseEnds) {
+      if (this.versus) {
+        if (this.phase === 'countdown') {
+          if (this.canStart()) {
+            this.startMatch();
+            this.broadcast({ t: 'match', match: this.matchInfo() });
+            this.broadcastRoom();
+            this.broadcast(this.scoreMsg());
+          } else this.toLobby(false);
+        } else if (this.phase === 'playing') this.endVs('time');
+        else if (this.phase === 'ended') this.toLobby(true);
+      } else if (this.phase === 'playing') {
+        this.phase = 'results';
+        this.phaseEnds = t + RESULTS_SECONDS * 1000;
+        this.broadcast({ t: 'match', match: this.matchInfo(), results: this.scores() });
+      } else {
+        this.startMatch();
+        this.broadcast({ t: 'match', match: this.matchInfo() });
+        this.broadcast({ t: 'score', scores: this.scores() });
+      }
+    }
+    if (this.versus) {
+      for (const [k, h] of this.held) if (t >= h.expires) this.held.delete(k);
+      for (const p of this.players.values()) {
+        if (p.pendingReady !== undefined && t - p.readyAt >= READY_APPLY_MS) {
+          const v = p.pendingReady;
+          p.pendingReady = undefined;
+          p.readyAt = t;
+          this.applyReady(p, v);
+        }
+      }
+      if (this.phase === 'lobby' && t - this.lastAction > LOBBY_IDLE_MS) {
+        for (const p of this.players.values()) {
+          if (p.bot) continue;
+          p.kicked = true; // no seat hold
+          p.send({ t: 'error', msg: 'room idle' });
+          p.ws.close(4007, 'idle');
+        }
+        this.held.clear();
+      }
+    }
+    // crate respawns
+    for (const [i, c] of this.crates) {
+      if (t >= c.respawnAt) {
+        this.crates.delete(i);
+        this.broadcast({ t: 'crate', index: i, taken: false });
+      }
+    }
+    // snapshot
+    const k = [];
+    for (const p of this.players.values()) if (p.state) k.push({ id: p.id, t: p.stateT, s: p.state });
+    if (k.length) this.broadcast({ t: 'snap', st: t, k });
+  }
+}
+
+class Client {
+  constructor(ws) {
+    this.ws = ws;
+    this.id = 0;
+    this.name = '';
+    this.look = null;
+    this.room = null;
+    this.state = null;
+    this.stateT = 0;
+    this.alive = true;
+    this.kills = 0;
+    this.deaths = 0;
+    this.score = 0;
+    this.lastDeath = 0;
+    this.lastCap = 0;
+    /** versus: 0 = BLAZE, 1 = ION (-1 in free-for-all) */
+    this.team = -1;
+    this.ready = false;
+    /** versus: set by the client's last rate-dropped ready click; settled by Room.tick */
+    this.pendingReady = undefined;
+    this.readyAt = 0;
+    this.kicked = false;
+    this.ip = '';
+    /** reconnect token (sent in welcome) */
+    this.token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    this.rateWindow = now();
+    this.rateCount = 0;
+    this.lobbyCount = 0;
+    this.strikes = 0;
+  }
+  send(data) {
+    if (this.ws.readyState === 1 && this.ws.bufferedAmount < 1 << 20) this.ws.send(typeof data === 'string' ? data : JSON.stringify(data));
+  }
+  info() {
+    return this.room?.versus ? { id: this.id, name: this.name, look: this.look, team: this.team, ready: this.ready } : { id: this.id, name: this.name, look: this.look };
+  }
+}
+
+/** A versus bot seat: a room member without a socket. The host client drives it (CState.b / CEvent.as). */
+class BotMember {
+  constructor(id, name, look) {
+    this.bot = true;
+    this.id = id;
+    this.name = name;
+    this.look = look;
+    this.room = null;
+    this.state = null;
+    this.stateT = 0;
+    this.kills = 0;
+    this.deaths = 0;
+    this.score = 0;
+    this.lastDeath = 0;
+    this.lastCap = 0;
+    this.team = 0;
+    this.ready = true;
+    this.pendingReady = undefined;
+    this.readyAt = 0;
+  }
+  send() {}
+  info() {
+    return { id: this.id, name: this.name, look: this.look, team: this.team, ready: true, bot: true };
+  }
+}
+
+function randomCode() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s;
+  do {
+    s = '';
+    for (let i = 0; i < 5; i++) s += A[Math.floor(Math.random() * A.length)];
+  } while (rooms.has(s));
+  return s;
+}
+
+/**
+ * create (+ optional code): open a private room with a server-picked code; if `code` names an existing versus room
+ * and the create is versus, join it (rematch / host coming back). code only: join, never create ('notfound').
+ * Neither: free-for-all matchmaking. Returns a Room or 'notfound' | 'full' | 'busy'.
+ */
+function findRoom(code, create, ip = '') {
+  const cfg = sanitizeCfg(create);
+  const c = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (cfg) {
+    const ex = c ? rooms.get(c) : null;
+    // same kind of room under that code: join it (rematch / host coming back); a different kind: new code
+    if (ex && (ex.versus ? !cfg.ffa : cfg.ffa && ex.private)) return ex.joinable ? ex : 'full';
+    let mine = 0;
+    for (const r of rooms.values()) if (r.private && r.ip === ip) mine++;
+    if (ip && mine >= MAX_ROOMS_PER_IP) return 'busy';
+    const r = new Room(randomCode(), cfg.ffa ? null : cfg);
+    r.private = true; // code rooms are excluded from auto-matchmaking
+    r.ip = ip;
+    rooms.set(r.code, r);
+    return r;
+  }
+  if (code) {
+    const r = c ? rooms.get(c) : null;
+    if (!r) return 'notfound';
+    return r.joinable ? r : 'full';
+  }
+  for (const r of rooms.values()) if (!r.full && !r.private) return r;
+  const r = new Room(randomCode());
+  rooms.set(r.code, r);
+  return r;
+}
+
+function sanitizeLook(l) {
+  if (!l || typeof l !== 'object') return null;
+  const body = Number.isInteger(l.body) ? clamp(l.body, 0, 5) : 0; // 6 chassis (BODIES)
+  const paint = typeof l.paint === 'string' && HEX.test(l.paint) ? l.paint : '#e8402a';
+  const helmet = typeof l.helmet === 'string' && HEX.test(l.helmet) ? l.helmet : '#f2f2f2';
+  const number = Number.isInteger(l.number) ? clamp(l.number, 0, 99) : 7;
+  const out = { body, paint, helmet, number };
+  // cosmetics: short catalogue ids or #rrggbb only (the client ignores unknown ids)
+  for (const k of LOOK_IDS) if (typeof l[k] === 'string' && (ID_RE.test(l[k]) || HEX.test(l[k]))) out[k] = l[k];
+  return out;
+}
+const LOOK_IDS = ['accent', 'livery', 'finish', 'wheel', 'rimColor', 'trail', 'helmetDesign', 'driverSuit', 'visor', 'helmetShell', 'wing', 'nose', 'exhaust'];
+const ID_RE = /^[a-z0-9_-]{1,24}$/;
+
+function sanitizeState(s) {
+  if (!s || typeof s !== 'object') return null;
+  for (const k of ['x', 'y', 'z', 'yaw', 'vx', 'vz', 'hp']) if (!isNum(s[k])) return null;
+  return {
+    x: r2(clamp(s.x, -1000, 1000)),
+    y: r2(clamp(s.y, -50, 100)),
+    z: r2(clamp(s.z, -1000, 1000)),
+    yaw: Math.round(s.yaw * 1000) / 1000,
+    vx: r2(clamp(s.vx, -200, 200)),
+    vz: r2(clamp(s.vz, -200, 200)),
+    hp: Math.round(clamp(s.hp, 0, 1000)),
+    alive: !!s.alive,
+    st: isNum(s.st) ? r2(clamp(s.st, -1, 1)) : 0,
+    f: Number.isInteger(s.f) ? s.f & 0xff : 0,
+    item: ITEMS.has(s.item) ? s.item : null,
+  };
+}
+
+const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(isNum);
+
+/** c: the acting member (a bot when the host speaks for it); sender: the socket it came from (not echoed back) */
+function handleEvent(c, e, sender = c) {
+  const room = c.room;
+  if (!e || typeof e !== 'object') return;
+  switch (e.type) {
+    case 'fire': {
+      if (!ITEMS.has(e.weapon) || !vec3(e.origin) || !vec3(e.dir)) return;
+      const out = { type: 'fire', weapon: e.weapon, origin: e.origin.map(r2), dir: e.dir.map((n) => Math.round(n * 1000) / 1000) };
+      if (Number.isInteger(e.targetId) && room.players.has(e.targetId)) out.targetId = e.targetId;
+      room.broadcast({ t: 'ev', from: c.id, e: out }, sender);
+      return;
+    }
+    case 'hit': {
+      if (room.phase !== 'playing') return;
+      if (!Number.isInteger(e.victimId) || !room.players.has(e.victimId) || e.victimId === c.id) return;
+      if (!isNum(e.dmg)) return;
+      if (room.versus && room.players.get(e.victimId).team === c.team) return; // no friendly fire
+      const out = { type: 'hit', attackerId: c.id, victimId: e.victimId, dmg: clamp(Math.round(e.dmg), 0, 100) };
+      if (ITEMS.has(e.weapon)) out.weapon = e.weapon;
+      room.broadcast({ t: 'ev', from: c.id, e: out });
+      return;
+    }
+    case 'kill': {
+      // only the victim may report its own death (no double counting / spoofing)
+      if (room.phase !== 'playing' || e.victimId !== c.id) return;
+      const t = now();
+      if (t - c.lastDeath < 1000) return;
+      c.lastDeath = t;
+      c.deaths++;
+      let killer = Number.isInteger(e.killerId) && e.killerId !== c.id ? room.players.get(e.killerId) : null;
+      const friendly = !!killer && room.versus && killer.team === c.team;
+      if (friendly) killer = null; // teammates can't score off each other (and no self-penalty either)
+      if (killer) {
+        killer.kills++;
+        killer.score += 100;
+        if (room.versus && room.mode === 'team') room.teamScore[killer.team]++;
+      } else if (!friendly) {
+        c.score = Math.max(0, c.score - 50);
+        // Team Battle: an environmental / self elimination scores for the other side
+        if (room.versus && room.mode === 'team' && (c.team === 0 || c.team === 1)) room.teamScore[1 - c.team]++;
+      }
+      const weapon = ITEMS.has(e.weapon) || e.weapon === 'wall' ? e.weapon : 'wall';
+      room.broadcast({ t: 'ev', from: c.id, e: { type: 'kill', killerId: killer ? killer.id : -1, victimId: c.id, weapon } });
+      room.broadcast(room.scoreMsg());
+      if (room.versus) room.checkTarget();
+      return;
+    }
+    case 'cap': {
+      // Capture the Core: the carrier's own client reports its capture (rate limited, versus flag rooms only)
+      if (!room.versus || room.mode !== 'flag' || room.phase !== 'playing' || (c.team !== 0 && c.team !== 1)) return;
+      const t = now();
+      if (t - c.lastCap < CAP_COOLDOWN_MS) return;
+      c.lastCap = t;
+      room.teamScore[c.team]++;
+      c.score += 300;
+      room.broadcast({ t: 'ev', from: c.id, e: { type: 'cap', team: c.team } }, sender);
+      room.broadcast(room.scoreMsg());
+      room.checkTarget();
+      return;
+    }
+    case 'pickup': {
+      const i = e.crateIndex;
+      if (!Number.isInteger(i) || i < 0 || i >= MAX_CRATES) return;
+      const taken = room.crates.get(i);
+      if (taken || room.phase !== 'playing') {
+        c.send({ t: 'crate', index: i, taken: true, by: taken ? taken.by : -1, denied: true });
+        return;
+      }
+      room.crates.set(i, { by: c.id, respawnAt: now() + CRATE_RESPAWN_MS });
+      room.broadcast({ t: 'crate', index: i, taken: true, by: c.id });
+      return;
+    }
+  }
+}
+
+function onMessage(c, raw, isBinary) {
+  if (isBinary || raw.length > MAX_MSG_BYTES) return;
+  // rate limit (fixed 1s window)
+  const t = now();
+  if (t - c.rateWindow >= 1000) {
+    if (c.rateCount > RATE_PER_SEC + (c.room?.versus && c.room.hostId === c.id ? c.room.bots * RATE_PER_BOT : 0)) c.strikes++;
+    else c.strikes = Math.max(0, c.strikes - 1);
+    c.rateWindow = t;
+    c.rateCount = 0;
+    c.lobbyCount = 0;
+    if (c.strikes >= RATE_KICK_STRIKES) return c.ws.close(4008, 'rate limit');
+  }
+  const lim = RATE_PER_SEC + (c.room?.versus && c.room.hostId === c.id ? c.room.bots * RATE_PER_BOT : 0);
+  if (++c.rateCount > lim) return;
+  let m;
+  try {
+    m = JSON.parse(raw.toString());
+  } catch {
+    return;
+  }
+  if (!m || typeof m !== 'object') return;
+
+  if (!c.room) {
+    if (m.t !== 'hello') return;
+    if (m.v !== PROTOCOL_VERSION) {
+      c.send({ t: 'error', msg: 'protocol version mismatch' });
+      return c.ws.close(4000, 'version');
+    }
+    const look = sanitizeLook(m.look);
+    if (!look) return c.ws.close(4001, 'bad hello');
+    const room = findRoom(typeof m.room === 'string' ? m.room : '', m.create, c.ip);
+    if (typeof room === 'string') {
+      const [msg, code] = room === 'notfound' ? ['room not found', 4004] : room === 'busy' ? ['server busy', 4006] : ['room full', 4002];
+      c.send({ t: 'error', msg });
+      return c.ws.close(code, msg);
+    }
+    c.name = (typeof m.name === 'string' ? m.name : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16) || 'Racer';
+    c.look = look;
+    c.room = room;
+    if (room.versus) room.makeRoomFor(); // full of bots: one steps aside
+    if (!(room.versus && room.claim(c, m.token))) {
+      c.id = room.nextId++;
+      if (room.versus) room.vsJoin(c);
+    }
+    room.lastAction = now();
+    room.players.set(c.id, c);
+    c.send({
+      t: 'welcome',
+      id: c.id,
+      room: room.code,
+      players: [...room.players.values()].map((p) => p.info()),
+      match: room.matchInfo(),
+      scores: room.scores(),
+      taken: [...room.crates.keys()],
+      st: now(),
+      ...(room.versus ? { versus: room.roomInfo(), teams: room.teamScore.slice(), token: c.token } : {}),
+    });
+    room.broadcast({ t: 'join', p: c.info() }, c);
+    room.broadcast(room.scoreMsg());
+    if (room.versus) room.broadcastRoom();
+    log(`+ ${c.name}#${c.id} -> ${room.code} (${room.players.size})`);
+    return;
+  }
+
+  switch (m.t) {
+    case 'state': {
+      const s = sanitizeState(m.s);
+      if (s) {
+        c.state = s;
+        c.stateT = now();
+      }
+      // the host also carries the states of the bots it drives
+      if (Array.isArray(m.b) && c.room.versus && c.room.hostId === c.id) {
+        for (const e of m.b.slice(0, MAX_PLAYERS_VS)) {
+          const b = e && Number.isInteger(e.id) ? c.room.players.get(e.id) : null;
+          const bs = b?.bot ? sanitizeState(e.s) : null;
+          if (bs) {
+            b.state = bs;
+            b.stateT = now();
+          }
+        }
+      }
+      return;
+    }
+    case 'ev': {
+      // `as`: the host speaking for one of its bots
+      if (m.as !== undefined) {
+        const b = Number.isInteger(m.as) && c.room.versus && c.room.hostId === c.id ? c.room.players.get(m.as) : null;
+        return b?.bot ? handleEvent(b, m.e, c) : undefined;
+      }
+      return handleEvent(c, m.e);
+    }
+    case 'ping':
+      if (isNum(m.c)) c.send({ t: 'pong', c: m.c, st: now() });
+      return;
+    case 'lobby':
+      return handleLobby(c, m);
+  }
+}
+
+/** versus room lobby actions: ready / team (switch self) / move (host) / start (host) */
+function handleLobby(c, m) {
+  const room = c.room;
+  if (!room.versus) return;
+  const open = room.phase === 'lobby' || room.phase === 'countdown';
+  if (!open) return;
+  if (++c.lobbyCount > LOBBY_PER_SEC) {
+    // over the limit: remember the last ready click so the server still settles on it
+    if (m.a === 'ready' && typeof m.ready === 'boolean') c.pendingReady = m.ready;
+    return;
+  }
+  room.lastAction = now();
+  const host = room.hostId === c.id;
+  switch (m.a) {
+    case 'ready': {
+      if (typeof m.ready !== 'boolean') return;
+      c.pendingReady = undefined;
+      c.readyAt = now();
+      room.applyReady(c, m.ready);
+      return;
+    }
+    case 'team': {
+      if (m.team !== 0 && m.team !== 1) return;
+      if (!room.setTeam(c, m.team)) return c.send({ t: 'error', msg: 'team full' });
+      if (room.phase === 'countdown') return room.toLobby(false);
+      room.broadcastRoom();
+      return;
+    }
+    case 'move': {
+      if (!host || (m.team !== 0 && m.team !== 1) || !Number.isInteger(m.id)) return;
+      const p = room.players.get(m.id);
+      if (!p || !room.setTeam(p, m.team)) return;
+      if (room.phase === 'countdown') return room.toLobby(false);
+      room.broadcastRoom();
+      return;
+    }
+    case 'addBot':
+    case 'fillBots': {
+      if (!host) return;
+      const n = m.a === 'addBot' ? (room.addBot(m.team === 0 || m.team === 1 ? m.team : undefined) ? 1 : 0) : room.fillBots();
+      if (!n) return c.send({ t: 'notice', msg: m.a === 'addBot' && (m.team === 0 || m.team === 1) && !room.full ? 'That side is full' : 'No open seats' });
+      if (room.phase === 'countdown' && !room.forced) return room.toLobby(false);
+      room.broadcastRoom();
+      room.broadcast(room.scoreMsg());
+      room.maybeAutoStart();
+      return;
+    }
+    case 'removeBot': {
+      if (!host || !Number.isInteger(m.id) || !room.removeBot(m.id)) return;
+      if (room.phase === 'countdown' && !room.canStart()) return room.toLobby(false);
+      room.broadcastRoom();
+      room.broadcast(room.scoreMsg());
+      return;
+    }
+    case 'kick': {
+      if (!host || !Number.isInteger(m.id) || m.id === c.id) return;
+      const p = room.players.get(m.id);
+      if (!p) return;
+      if (p.bot) {
+        room.removeBot(p.id);
+        if (room.phase === 'countdown' && !room.canStart()) return room.toLobby(false);
+        room.broadcastRoom();
+        room.broadcast(room.scoreMsg());
+        return;
+      }
+      p.kicked = true; // no seat hold for a kicked player
+      p.send({ t: 'error', msg: 'kicked' });
+      p.ws.close(4005, 'kicked');
+      return;
+    }
+    case 'start': {
+      if (!host || room.phase !== 'lobby') return;
+      if (!room.canStart()) return c.send({ t: 'notice', msg: 'Both teams need a pilot' });
+      room.startCountdown(true);
+      return;
+    }
+  }
+}
+
+function onClose(c, code = 0) {
+  const room = c.room;
+  if (!room) return;
+  c.room = null;
+  room.players.delete(c.id);
+  log(`- ${c.name}#${c.id} <- ${room.code} (${room.players.size}) close ${code}`);
+  if (room.versus) {
+    room.hold(c);
+    room.vsLeave(c);
+  }
+  if (room.humans === 0 && room.held.size === 0) {
+    rooms.delete(room.code);
+    log(`room ${room.code} closed`);
+    return;
+  }
+  if (room.humans === 0) return; // only bots left but a seat is held: the tick deletes it when the grace runs out
+  room.broadcast({ t: 'leave', id: c.id });
+  room.broadcast(room.scoreMsg());
+  if (room.versus) room.broadcastRoom();
+}
+
+function log(s) {
+  if (!process.env.QUIET) console.log(`[net] ${s}`);
+}
+
+// ---------- HTTP (optional static hosting of dist/) + WS ----------
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url || '/', 'http://x');
+  if (url.pathname === '/health') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    // rooms = rooms with someone connected; held = empty rooms only kept for a dropped player's 15 s reconnect seat
+    const live = [...rooms.values()].filter((r) => r.humans > 0).length;
+    return res.end(JSON.stringify({ ok: true, rooms: live, held: rooms.size - live, players: [...rooms.values()].reduce((a, r) => a + r.humans, 0), bots: [...rooms.values()].reduce((a, r) => a + r.bots, 0) }));
+  }
+  let p = path.normalize(path.join(root, decodeURIComponent(url.pathname)));
+  if (!p.startsWith(root)) return res.writeHead(403).end();
+  if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');
+  if (!fs.existsSync(p)) {
+    res.writeHead(404);
+    return res.end('not found (build with `npm run build` to serve the client here)');
+  }
+  res.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream' });
+  fs.createReadStream(p).pipe(res);
+});
+
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MSG_BYTES * 4 });
+wss.on('connection', (ws, req) => {
+  const c = new Client(ws);
+  const addr = req.socket.remoteAddress || '';
+  // trust X-Forwarded-For only from a local reverse proxy (dev proxy / nginx on the same host)
+  // TRUST_PROXY=1 on hosts behind a load balancer (Render/Fly/Railway): every socket comes from the proxy
+  const local = TRUST_PROXY || addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+  c.ip = (local && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : addr) || '';
+  ws.isAlive = true;
+  ws.on('pong', () => (ws.isAlive = true));
+  ws.on('message', (raw, isBinary) => onMessage(c, raw, isBinary));
+  ws.on('close', (code) => onClose(c, code));
+  ws.on('error', () => {});
+  // must say hello within 5s
+  setTimeout(() => {
+    if (!c.room && ws.readyState === 1) ws.close(4003, 'no hello');
+  }, 5000);
+});
+
+const heartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    // a tab busy building a match (shader compile, big map) stops reading its socket for a few seconds:
+    // allow HEARTBEAT_MISSES silent intervals before dropping it
+    if (!ws.isAlive) {
+      ws.missed = (ws.missed || 0) + 1;
+      if (ws.missed >= HEARTBEAT_MISSES) {
+        log('heartbeat: no pong, dropping a socket');
+        ws.terminate();
+        continue;
+      }
+      log(`heartbeat: missed pong (${ws.missed})`);
+    } else ws.missed = 0;
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, HEARTBEAT_MS);
+
+const ticker = setInterval(() => {
+  for (const r of rooms.values()) {
+    r.tick();
+    if (r.versus && r.humans === 0 && r.held.size === 0) {
+      rooms.delete(r.code);
+      log(`room ${r.code} closed`);
+    }
+  }
+}, SNAP_MS);
+
+server.listen(PORT, () => log(`Blastkart server listening on :${PORT} (ws path /ws)`));
+
+const shutdown = () => {
+  clearInterval(heartbeat);
+  clearInterval(ticker);
+  wss.close();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 500).unref();
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

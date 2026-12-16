@@ -1,0 +1,108 @@
+/* Victory title over the winner's camera move (src/game/victory.ts). Solid plates, no gradients, no glow. */
+.bk-vic {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  font-family: var(--font-display, 'Saira Extra Condensed', sans-serif);
+  color: var(--text, #f2efe8);
+}
+.bk-vic-band {
+  position: absolute;
+  left: 0;
+  bottom: 13vh;
+  display: grid;
+  grid-template-columns: auto;
+  justify-items: start;
+  padding: 14px 64px 18px 7vw;
+  background: rgba(13, 15, 19, 0.9);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 38px) 100%, 0 100%);
+  animation: bk-vic-in 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
+}
+.bk-vic-k {
+  font-family: var(--font-label, 'Barlow Condensed', sans-serif);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--blaze, #ff5a14);
+  animation: bk-vic-fade 0.3s 0.18s both;
+}
+.bk-vic-h {
+  margin: -6px 0 0;
+  font-style: italic;
+  font-weight: 900;
+  font-size: clamp(72px, 12vw, 168px);
+  line-height: 0.92;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  text-shadow: 5px 5px 0 #000;
+  animation: bk-vic-slam 0.5s 0.06s cubic-bezier(0.2, 1.2, 0.3, 1) both;
+}
+.bk-vic-bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 6px;
+  background: var(--blaze, #ff5a14);
+  transform-origin: left center;
+  animation: bk-vic-wipe 0.45s 0.3s cubic-bezier(0.3, 0.9, 0.3, 1) both;
+}
+.bk-vic-n {
+  margin-top: 8px;
+  font-family: var(--font-label, 'Barlow Condensed', sans-serif);
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-dim, #9a9890);
+  animation: bk-vic-fade 0.3s 0.5s both;
+}
+.bk-vic-skip {
+  position: absolute;
+  right: 28px;
+  bottom: 24px;
+  padding: 7px 12px;
+  background: rgba(13, 15, 19, 0.86);
+  font-family: var(--font-label, 'Barlow Condensed', sans-serif);
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim, #9a9890);
+  animation: bk-vic-fade 0.4s 0.9s both;
+}
+/* the band waits off-screen until the animation's main beat (skip hint shows right away) */
+.bk-vic.wait .bk-vic-band { visibility: hidden; animation: none; }
+.bk-vic.wait .bk-vic-band * { animation: none; }
+/* non-winner banner: same plate, quieter (grey bar, smaller title) */
+.bk-vic.lose .bk-vic-h { font-size: clamp(56px, 8vw, 112px); color: var(--text-dim, #9a9890); }
+.bk-vic.lose .bk-vic-bar { background: #3d4757; }
+.bk-vic.lose .bk-vic-k { color: var(--text-dim, #9a9890); }
+@keyframes bk-vic-in {
+  from { transform: translateX(-104%); }
+  to { transform: none; }
+}
+@keyframes bk-vic-slam {
+  from { opacity: 0; transform: translateX(-60px) skewX(-8deg) scale(1.25); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes bk-vic-wipe {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes bk-vic-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.bk-vic.rm .bk-vic-band,
+.bk-vic.rm .bk-vic-h,
+.bk-vic.rm .bk-vic-bar,
+.bk-vic.rm .bk-vic-k,
+.bk-vic.rm .bk-vic-n,
+.bk-vic.rm .bk-vic-skip {
+  animation: bk-vic-fade 0.25s both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bk-vic-band, .bk-vic-h, .bk-vic-bar, .bk-vic-k, .bk-vic-n, .bk-vic-skip { animation: bk-vic-fade 0.25s both; }
+}

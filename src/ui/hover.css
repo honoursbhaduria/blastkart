@@ -1,0 +1,63 @@
+/* Shared hover language for every interactive surface (landing + all other screens).
+   .bk-hov       : lift 2px + scale 1.015 (160ms ease-out), border snaps to --hl (bone), a 2px bone bar
+                   wipes in along the bottom edge left-to-right (180ms), inner 1px top highlight, icon nudges 2px.
+                   Orange is NOT a hover colour: it is reserved for the primary CTA and selected (--sel).
+                   Press = scale 0.98 / 80ms. focus-visible = same as hover + 2px outline.
+   .bk-hov-grid  : on a container; while one .bk-hov child is hovered, its siblings dim to 0.75.
+   The bar is drawn with ::after, so don't put .bk-hov on an element that already uses its ::after.
+   Reduced motion: no transforms (colour/border/bar still change). */
+.bk-hov {
+  position: relative;
+  transition:
+    transform var(--t-fast, 160ms) var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    border-color var(--t-snap, 80ms) linear,
+    opacity var(--t-fast, 160ms) var(--ease-out, ease-out),
+    color var(--t-fast, 160ms) var(--ease-out, ease-out),
+    background-color var(--t-fast, 160ms) var(--ease-out, ease-out);
+}
+.bk-hov::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--hl, #f2efe8);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 180ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
+  pointer-events: none;
+  z-index: 2;
+}
+.bk-hov > svg,
+.bk-hov .bk-ic { transition: transform var(--t-fast, 160ms) var(--ease-out, ease-out); }
+
+.bk-hov:hover:not(:disabled):not([aria-disabled='true']),
+.bk-hov:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--hl, rgba(120, 132, 150, 0.32));
+  box-shadow: inset 0 1px 0 var(--hl-soft, rgba(255, 255, 255, 0.05)), 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+.bk-hov:hover:not(:disabled)::after,
+.bk-hov:focus-visible::after { transform: scaleX(1); }
+.bk-hov:hover:not(:disabled) > svg,
+.bk-hov:hover:not(:disabled) .bk-ic,
+.bk-hov:focus-visible > svg { transform: translateX(2px); }
+.bk-hov:focus-visible { outline: 2px solid rgba(120, 132, 150, 0.5); outline-offset: 2px; }
+.bk-hov:active:not(:disabled) { transform: scale(0.98); transition-duration: var(--t-snap, 80ms); }
+
+.bk-hov-grid:has(> .bk-hov:hover) > .bk-hov:not(:hover),
+.bk-hov-grid:has(> * > .bk-hov:hover) > * > .bk-hov:not(:hover) { opacity: 0.75; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bk-hov, .bk-hov::after, .bk-hov > svg { transition-duration: 1ms !important; }
+  .bk-hov:hover, .bk-hov:focus-visible, .bk-hov:active,
+  .bk-hov:hover > svg, .bk-hov:focus-visible > svg { transform: none !important; }
+  .bk-hov:hover::after, .bk-hov:focus-visible::after { transform: scaleX(1) !important; }
+}
+
+/* user: no white bar on hover (kept the hook so nothing that sets ::after breaks) */
+.bk-hov::after { display: none; }
+/* lighten the surface on hover, but never repaint selected / primary (blaze) controls */
+.bk-hov:not(.on):not(.primary):not(.sel):not(.active):not([aria-pressed='true']):not([aria-selected='true']):hover:not(:disabled) { background-color: var(--bg-3, #1c222c); }

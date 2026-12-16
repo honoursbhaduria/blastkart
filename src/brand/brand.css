@@ -1,0 +1,173 @@
+/*
+ * Blastkart Arena brand tokens: the single source of truth. Every src/ui/*.css aliases these.
+ *
+ * THEME RULES
+ * - Dark graphite base, ONE hero accent (--blaze). State colours (--volt / --ion / --danger) carry meaning only;
+ *   --gold is for 1st place and rewards.
+ * - Solid fills only. No gradients anywhere. Hard-stop repeating patterns (segment masks) are allowed because
+ *   they draw solid segments and never blend colours.
+ * - Every element is separated by a solid 1.5-2px border with a brighter top edge. Selected = --blaze border.
+ * - Radii 6-14px: rounded but sporty. No pills.
+ * - Motion over decoration: 80-280ms, ease-out. Reduced motion drops transforms.
+ */
+@import '../ui/theme.css';
+@import '../ui/hover.css';
+
+:root {
+  /* ---------------------------------------------------------------- type */
+  --font-display: 'Saira Extra Condensed', 'Barlow Condensed', sans-serif;
+  --font-text: 'Barlow', system-ui, sans-serif;
+  --font-label: 'Barlow Condensed', 'Barlow', sans-serif;
+  /* scale (px at 1080p): hero 96+, h1 48, h2 28, h3 20, body 15, label 12 */
+  --fs-hero: 96px;
+  --fs-h1: 48px;
+  --fs-h2: 28px;
+  --fs-h3: 20px;
+  --fs-body: 15px;
+  --fs-small: 13px;
+  --fs-label: 12px;
+  --ls-label: 0.14em;
+
+  /* ---------------------------------------------------------------- ink base (slightly blue-black) */
+  --ink-900: #080a0e;
+  --ink-800: #0d1118;
+  --ink-700: #141a24;
+  --ink-600: #1c2430;
+  --ink-500: #2a3442;
+
+  /* surfaces, darkest to lightest. All solid. */
+  --bg-0: #0b0d11; /* page / scrim base */
+  --bg-1: #12151b; /* panels, modals */
+  --bg-2: #181c23; /* cards, rows, buttons */
+  --bg-3: #1f242d; /* raised / hover / selected fill */
+  --bg-well: #0e1116; /* inputs, tracks, insets */
+  --bg-blaze: #2a1a12; /* selected-card fill (blaze-tinted graphite) */
+  --scrim: rgba(5, 6, 9, 0.78);
+  --hud-plate: rgba(14, 17, 23, 0.88); /* HUD plates over 3D: solid, slight transparency, no blur */
+
+  /* borders */
+  --bd: #2c3440;
+  --bd-top: #3d4757; /* brighter top edge */
+  --bd-hot: #4a5566; /* hover */
+  /* interaction states: hover is neutral bone, orange is reserved for the primary CTA and selected/equipped */
+  --hl: rgba(120, 132, 150, 0.32); /* hover / focus highlight (border + 2px bottom bar) */
+  --hl-soft: rgba(255, 255, 255, 0.05); /* inner top highlight on hover */
+  --sel: var(--blaze); /* selected / equipped accent: 2px left + bottom edge, not a full border */
+  --sel-bg: #1f1915; /* selected fill: graphite with a faint warm cast */
+  --bd-w: 1.5px;
+  --bd-w-strong: 2px;
+  --line: rgba(242, 239, 232, 0.09); /* hairline dividers inside a card */
+  --line-hi: rgba(242, 239, 232, 0.16);
+
+  /* type colours: warm off-white, never pure #fff */
+  --text: #f2efe8;
+  --text-dim: #9a9890;
+  --text-mute: #6c6b66;
+  --text-on-blaze: #1a0c04;
+
+  /* the ONE hero accent: brand, primary action, the player, selection */
+  --blaze: #ff5a14;
+  --blaze-hot: #ffae00;
+  --blaze-deep: #d93a00;
+  --blaze-edge: #ff8a3d; /* border of a filled blaze button */
+  --blaze-edge-top: #ffc27a;
+
+  /* state only */
+  --volt: #36e08a; /* ready / positive / healthy */
+  --ion: #3cc4f0; /* shield / online */
+  --danger: #ff2d48; /* damage / low HP / eliminations */
+  --gold: #ffc83d; /* 1st place and rewards only */
+
+  /* rarity */
+  --r-common: #7d8796;
+  --r-rare: #36b4ec;
+  --r-epic: #ff6a1a;
+  --r-legendary: #ffc83d;
+
+  /* ---------------------------------------------------------------- shape */
+  --slant: -12deg;
+  --r-xs: 6px; /* kbd, tiny tags, swatches */
+  --r-sm: 8px; /* chips, inputs, small buttons */
+  --r-md: 10px; /* buttons, rows */
+  --r-lg: 12px; /* cards, panels */
+  --r-xl: 14px; /* modals, hero buttons */
+  --r-chip: var(--r-sm);
+  --r-card: var(--r-lg);
+  --r-hero: var(--r-xl);
+  --r: var(--r-card);
+
+  /* 8px grid */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+
+  /* shadows: solid, used only for lift (never glow) */
+  --sh-1: 0 2px 0 rgba(0, 0, 0, 0.35), 0 8px 18px -8px rgba(0, 0, 0, 0.6);
+  --sh-2: 0 4px 0 rgba(0, 0, 0, 0.3), 0 18px 34px -12px rgba(0, 0, 0, 0.75);
+  --sh-modal: 0 24px 64px rgba(0, 0, 0, 0.6);
+  --shadow: var(--sh-1);
+
+  /* ---------------------------------------------------------------- motion */
+  --t-snap: 80ms; /* press */
+  --t-fast: 160ms; /* hover */
+  --t-med: 220ms; /* state change, panel swap */
+  --t-slow: 280ms; /* screen / modal in */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+  --ease: var(--ease-out);
+
+  /* ---------------------------------------------------------------- z-index scale */
+  --z-hud: 10;
+  --z-menu: 20;
+  --z-overlay: 100; /* pause, results, deathcam */
+  --z-modal: 1000; /* popups, collection, shop */
+  --z-toast: 1100;
+  --z-tooltip: 1200;
+  --z-boot: 3000;
+
+  /* ---------------------------------------------------------------- legacy aliases (solid now; kept so old selectors resolve) */
+  --grad-blaze: var(--blaze);
+  --plate: rgba(18, 21, 27, 0.96);
+  --plate-petrol: var(--bg-3);
+  --chip: var(--bg-2);
+  --carbon: none;
+}
+
+/* Display type: heavy condensed, slanted like livery lettering */
+.bk-display {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  line-height: 0.9;
+}
+
+/* Plate: legacy card primitive, now = .bk-card */
+.bk-plate {
+  position: relative;
+  background: var(--bg-1);
+  border-radius: var(--r-card);
+  border: var(--bd-w) solid var(--bd);
+  border-top-color: var(--bd-top);
+}
+
+/* Skewed tag strip used for small card headers */
+.bk-tagstrip {
+  display: inline-block;
+  font: 700 11px/1 var(--font-label);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  padding: 4px 10px 4px 8px;
+  transform: skewX(var(--slant));
+  background: var(--ink-500);
+  color: var(--text);
+}
+.bk-tagstrip > * { display: inline-block; transform: skewX(12deg); }
+
+.bk-logo { display: inline-block; line-height: 0; }
+.bk-logo svg { overflow: visible; }

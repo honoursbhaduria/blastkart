@@ -1,0 +1,26 @@
+/* Pit-garage backdrop for the landing kart preview (src/ui/garageScene.ts).
+   When the garage is on, the preview canvas goes full-bleed behind the landing UI and the CSS showroom
+   backdrop (.ld-bg) is hidden: the 3D garage replaces it. */
+.bk-preview.gx-full {
+  left: 0 !important;
+  right: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  width: auto !important;
+  max-width: none !important;
+  height: auto !important;
+  transform: none !important;
+  z-index: 0 !important;
+}
+.bk-preview.gx-full canvas { width: 100% !important; height: 100% !important; display: block; }
+/* edge falloff so the side columns of UI always sit on near-black */
+.bk-preview.gx-full::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(4, 5, 8, 0.82) 0%, rgba(4, 5, 8, 0.35) 18%, transparent 32%, transparent 68%, rgba(4, 5, 8, 0.35) 82%, rgba(4, 5, 8, 0.82) 100%),
+    linear-gradient(180deg, rgba(4, 5, 8, 0.55) 0%, transparent 22%, transparent 78%, rgba(4, 5, 8, 0.6) 100%);
+}
+.bk-menu.gx-garage-on .ld-bg { display: none; }

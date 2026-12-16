@@ -1,0 +1,555 @@
+import { openTeamLobby } from './ui/lobby';
+import { bootDone, bootProgress, bootTrack } from './ui/boot';
+import { showMatchIntro } from './ui/intro';
+import { botsForTeamSize, teamOf, TEAMS, VERSUS_MODES } from './game/modes';
+import './brand/fonts';
+import './style.css';
+import { createRenderer } from './game/render';
+import { Match } from './game/match';
+import { showResultBanner } from './game/victory';
+import { MAPS, getMap } from './game/maps';
+import { BODIES } from './game/cosmetics';
+import { GameAudio, SFX_NAMES } from './audio/audio';
+import { showMainMenu, type MainMenuHandle, type PlayMode } from './ui/menu';
+import { showResults } from './ui/results';
+import { showPause } from './ui/pause';
+import { rank } from './ui/hud';
+import { addCoins, addXp, CHALLENGE_POOL, equippedVictory, getProfile, recordMatch, WEEKLY_POOL } from './ui/profile';
+import { toastChallenges } from './ui/challengeToast';
+import { loadSettings, lookFromSettings, saveSettings, type Settings } from './settings';
+import { NetClient, RemoteKartSync, type RoomConfig, type VersusModeId } from './net/client';
+import type { Controls } from './input';
+
+let settings = sanitizeSettings(loadSettings());
+const host = document.getElementById('game')!;
+const ui = document.getElementById('ui')!;
+
+const look = createRenderer(host, settings.quality);
+const audio = new GameAudio();
+audio.setVolumes(settings.master, settings.music, settings.sfx);
+audio.setQuality(settings.quality);
+
+// browsers need a user gesture before audio can start
+const unlock = () => {
+  audio.unlock();
+  audio.setVolumes(settings.master, settings.music, settings.sfx);
+  if (!match) audio.musicMode('menu');
+  window.removeEventListener('pointerdown', unlock);
+  window.removeEventListener('keydown', unlock);
+};
+window.addEventListener('pointerdown', unlock);
+window.addEventListener('keydown', unlock);
+// menu UI one-shots (shop unlock reveal etc.) dispatch 'bka:sfx' with an SfxName
+window.addEventListener('bka:sfx', (e) => {
+  const name = (e as CustomEvent).detail;
+  if (SFX_NAMES.includes(name)) audio.play(name);
+});
+
+let match: Match | null = null;
+let menu: MainMenuHandle | null = null;
+let closeOverlay: (() => void) | null = null;
+let net: NetClient | null = null;
+let lastMode: PlayMode = 'solo';
+let lastRoom: string | undefined;
+/** versus room setup the host created (so "Race again" re-opens / rejoins the same room) */
+let lastCreate: RoomConfig | undefined;
+/** bumped by every start()/openMenu(): a start() that resumes after an await checks it so double clicks / quit-while-loading never spawn a second match */
+let startSeq = 0;
+/** matches already rewarded (finish() must never pay out twice) */
+const finished = new WeakSet<Match>();
+
+function pickMap(s: Settings) {
+  return s.map === 'random' || !MAPS.some((m) => m.id === s.map) ? MAPS[Math.floor(Math.random() * MAPS.length)] : getMap(s.map);
+}
+
+function openMenu() {
+  startSeq++;
+  teardown();
+  audio.musicMode('menu');
+  menu = showMainMenu({
+    settings,
+    onPlay: (mode, s) => start(mode, s),
+    // the server picks the room code (unambiguous alphabet, collision-checked). Team Battle / Capture the Core
+    // selected: a versus room (host lobby, up to 8v8); anything else: a private free-for-all code room.
+    // Both return start()'s promise: null once in, or the error line shown ("Room not found", ...).
+    onCreateRoom: (s) =>
+      start('online', s, '', {
+        mode: VERSUS_MODES.some((vm) => vm.id === s.mode) ? (s.mode as VersusModeId) : 'ffa',
+        map: s.map,
+        duration: s.duration,
+      }),
+    onJoinRoom: (code, s) => start('online', s, code.trim().toUpperCase(), undefined, { join: true }),
+  });
+}
+
+/** keepNet: back to a versus room lobby on the same connection (rematch) */
+function teardown(keepNet = false) {
+  closeOverlay?.();
+  closeOverlay = null;
+  menu?.destroy();
+  menu = null;
+  if (keepNet) match?.o.online?.sync.dispose();
+  match?.dispose();
+  match = null;
+  if (!keepNet) {
+    net?.disconnect();
+    net = null;
+  }
+  // a quit from the pause menu leaves the context suspended and the engine loop at its last pitch
+  audio.stopEngine();
+  audio.resume();
+}
+
+/** Player-facing line for a failed room connect. */
+function roomError(msg: string, rematch: boolean) {
+  switch (msg) {
+    case 'room not found':
+      return rematch ? 'Room closed' : 'Room not found';
+    case 'room full':
+      return 'Room is full';
+    case 'server busy':
+      return 'Too many rooms open. Try later';
+    case 'connect timeout':
+      return 'No answer from server';
+    case 'protocol version mismatch':
+      return 'Update the game (reload)';
+    default:
+      return 'Server offline';
+  }
+}
+
+/**
+ * Resolves null once the match (or lobby) is up, or the error line shown for a failed explicit Create / Join
+ * (those go back to the menu; only quick online Play falls back to a solo match).
+ * opts.reuse: stay on this connection (versus rematch: back to the room lobby).
+ */
+async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomConfig, opts: { join?: boolean; reuse?: NetClient; rematch?: boolean } = {}): Promise<string | null> {
+  const seq = ++startSeq;
+  s = sanitizeSettings(s);
+  settings = s;
+  saveSettings(s);
+  audio.setVolumes(s.master, s.music, s.sfx);
+  look.setQuality(s.quality);
+  lastMode = mode;
+  lastRoom = room;
+  lastCreate = create;
+  const reuse = mode === 'online' && opts.reuse?.connected ? opts.reuse : null;
+  // connecting from the menu: keep it (and its Create / Join popup spinner) up until the server answers,
+  // so a refused code shows inline in the popup instead of bouncing through a reload of the menu
+  const fromMenu = mode === 'online' && !reuse && !!menu;
+  if (!fromMenu) teardown(!!reuse);
+
+  let online: { net: NetClient; sync: RemoteKartSync; versus?: boolean } | undefined;
+  if (reuse) {
+    net = reuse;
+    online = { net: reuse, sync: new RemoteKartSync(reuse), versus: !!reuse.room };
+  } else if (mode === 'online') {
+    const n = new NetClient();
+    const sync = new RemoteKartSync(n);
+    const explicit = room !== undefined || !!create;
+    if (!explicit) toastGlobal('Connecting…');
+    try {
+      const look = lookFromSettings(s); // equipped body merged with its own saved look
+      const res = await n.connect(s.name || 'Pilot', look, room || undefined, { create, join: opts.join });
+      if (seq !== startSeq) {
+        n.disconnect();
+        sync.dispose();
+        return null;
+      }
+      if (fromMenu) teardown();
+      net = n;
+      online = { net: n, sync, versus: !!n.room };
+      if (res.roomCode && explicit) lastRoom = res.roomCode; // "Race again" returns to the same room
+      if (res.roomCode && !n.room && explicit) toastGlobal(`ROOM ${res.roomCode}`);
+    } catch (e) {
+      n.disconnect();
+      sync.dispose();
+      if (seq !== startSeq) return null;
+      if (explicit) {
+        // explicit Create / Join: say what went wrong (never a surprise solo match). From the menu the popup
+        // shows the returned line inline; elsewhere (rematch from results) toast it and go to the menu.
+        const line = roomError((e as Error).message, !!opts.rematch);
+        if (!fromMenu || !menu) {
+          toastGlobal(line);
+          openMenu();
+        }
+        return line;
+      }
+      if (fromMenu) teardown();
+      toastGlobal('Server offline. Starting a solo match instead.');
+      mode = 'solo';
+    }
+  }
+  // versus room: wait in the room lobby until the server starts the match (late joiners go straight in)
+  if (online?.versus) {
+    const go = await onlineLobby(online.net, s);
+    if (seq !== startSeq) return null;
+    if (!go) {
+      openMenu();
+      return null;
+    }
+  }
+  const vsRoom = online?.versus ? online.net.room : null;
+  const mapDef = vsRoom ? getMap(vsRoom.map) : online ? getMap('proving') : pickMap(s);
+  const intro = showMatchIntro({ mode: vsRoom ? vsRoom.mode : online ? 'ffa' : s.mode, map: mapDef.id });
+  intro.setProgress(0.2);
+  let roster: { team: 0 | 1; name: string; color: string; number?: number }[] | undefined;
+  if (mode === 'solo' && VERSUS_MODES.some((vm) => vm.id === s.mode)) {
+    const ss = s;
+    let lineup: ReturnType<ReturnType<typeof openTeamLobby>['roster']> = [];
+    const go = await new Promise<boolean>((res) => {
+      const lobby = openTeamLobby(document.body, {
+        teamSize: ss.teamSize,
+        playerName: ss.name || 'Pilot',
+        playerLook: { paint: ss.paint, number: ss.number, helmet: ss.helmet, look: lookFromSettings(ss) },
+        sfx: (n) => audio.play(n),
+        duration: ss.duration,
+        mapId: mapDef.id,
+        modeId: ss.mode,
+        onTeamSize: (n) => {
+          ss.teamSize = n;
+          saveSettings(ss);
+        },
+        onReady: () => {
+          lineup = lobby.roster();
+          lobby.close();
+          res(true);
+        },
+        onLeave: () => {
+          lobby.close();
+          res(false);
+        },
+      });
+    });
+    if (seq !== startSeq) return null;
+    if (!go) {
+      intro.cancel();
+      openMenu();
+      return null;
+    }
+    roster = lineup;
+  }
+  // canvas-drawn signage/liveries need the brand fonts ready before textures are painted
+  await Promise.all([
+    document.fonts.load('italic 900 100px "Saira Extra Condensed"'),
+    document.fonts.load('700 40px "Barlow Condensed"'),
+  ]).catch(() => undefined);
+  if (seq !== startSeq) return null; // superseded (double click / Race again spam / quit while loading)
+
+  intro.setProgress(0.6);
+  let ms: Settings = s;
+  if (s.mode === 'hotbomb') ms = { ...ms, duration: Math.max(ms.duration, 420) };
+  if (VERSUS_MODES.some((vm) => vm.id === s.mode) && !online) ms = { ...ms, bots: botsForTeamSize(s.teamSize) };
+  if (vsRoom) ms = { ...ms, mode: vsRoom.mode, duration: vsRoom.duration, map: vsRoom.map };
+  match = new Match({
+    look,
+    audio,
+    settings: ms,
+    map: mapDef,
+    ui,
+    online,
+    roster: online ? undefined : roster,
+    onEnd: (m) => finish(m),
+  });
+  intro.setProgress(1);
+  // reveal once the first frame of the match has been drawn
+  requestAnimationFrame(() => requestAnimationFrame(() => void intro.done()));
+  return null;
+}
+
+/** "BLAZE wins 25–18" / "Draw 12–12" / "ION wins (forfeit)" for a finished versus room match */
+function versusResultLine(n: NetClient) {
+  const r = n.result;
+  if (!r) return '';
+  const names = ['BLAZE', 'ION'];
+  const sc = `${r.teams[0]}–${r.teams[1]}`;
+  if (r.winner !== 0 && r.winner !== 1) return `Draw ${sc}`;
+  return r.reason === 'forfeit' ? `${names[r.winner]} wins (forfeit)` : `${names[r.winner]} wins ${sc}`;
+}
+
+function finish(m: Match) {
+  if (finished.has(m)) return;
+  finished.add(m);
+  // versus room: stay connected; the server returns the room to its lobby and "Race again" goes back there
+  const ranked = m.runner ? m.runner.rank(m.karts) : rank(m.karts);
+  const pos = ranked.indexOf(m.player);
+  const p = m.player;
+  let boost = 1;
+  try {
+    boost = Number(getProfile().xpBoost);
+  } catch {
+    /* corrupt profile: no boost */
+  }
+  const xp = Math.round((40 + p.kills * 25 + Math.max(0, 4 - pos) * 15) * (Number.isFinite(boost) && boost > 0 ? boost : 1));
+  const coins = 10 + p.kills * 5 + (pos === 0 ? 50 : pos > 0 && pos < 3 ? 20 : 0);
+  // a broken profile must never cost the player their results screen (soft-lock on 'ended')
+  try {
+    addXp(xp);
+    addCoins(coins);
+    const rec = recordMatch({ mode: m.runner.mode.id, position: pos, kills: p.kills, map: m.o.map.id, xp, coins });
+    if (rec.completed.length) toastChallenges(m, rec.completed.map((id) => CHALLENGE_POOL.find((d) => d.id === id) ?? WEEKLY_POOL.find((d) => d.id === id)!).filter(Boolean));
+  } catch (e) {
+    console.error('reward bookkeeping failed', e);
+  }
+  const vsNet = m.o.online?.versus ? m.o.online.net : null;
+  const vsLine = vsNet ? versusResultLine(vsNet) : '';
+  const subtitle = `${vsLine ? `${vsLine} · ` : ''}${m.runner.mode.name} · ${m.o.map.name}`;
+  // winner's victory animation (equipped cosmetic) plays before the results; local visuals only
+  let won = false;
+  try {
+    won = m.localWin();
+  } catch {
+    /* never block the results */
+  }
+  const team = teamOf(p);
+  const teamMode = Array.isArray((m.runner.mode as { teamScore?: unknown }).teamScore) && team >= 0;
+  setTimeout(async () => {
+    if (match !== m) return;
+    // online matches can end underneath an open pause menu
+    closeOverlay?.();
+    closeOverlay = null;
+    audio.resume();
+    m.hud.destroy();
+    m.clearOverlays();
+    if (won) {
+      try {
+        await m.playVictory(equippedVictory(), teamMode ? `Team ${TEAMS[team]?.name ?? ''} wins` : 'First place');
+      } catch (e) {
+        console.error('victory animation failed', e);
+      }
+      if (match !== m) return;
+    } else {
+      // non-winners get a short placement / defeat plate instead (wins stay distinct)
+      const tm = m.runner.mode as { teamScore?: number[]; netWinner?: number };
+      const w = teamMode && tm.teamScore ? tm.netWinner ?? (tm.teamScore[0] > tm.teamScore[1] ? 0 : tm.teamScore[1] > tm.teamScore[0] ? 1 : -1) : null;
+      const n = pos + 1;
+      const [title, kicker] =
+        w === null
+          ? [n > 0 ? `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'} place` : 'Match over', 'Match over']
+          : w < 0
+            ? ['Draw', 'No winner']
+            : ['Defeat', `Team ${TEAMS[w]?.name ?? ''} wins`];
+      try {
+        await showResultBanner(ui, title, kicker);
+      } catch {
+        /* never block the results */
+      }
+      if (match !== m) return;
+    }
+    closeOverlay = showResults(
+      m.karts,
+      p.id,
+      // versus room: back to the same room's lobby on this connection (a dropped one rejoins by code)
+      () => (vsNet?.connected ? start('online', settings, lastRoom, lastCreate, { reuse: vsNet, rematch: true }) : start(lastMode, settings, lastRoom, lastCreate, { rematch: !!vsNet })),
+      () => openMenu(),
+      ui,
+      { ranked, xp, coins, subtitle },
+    );
+  }, won ? 700 : 1000);
+}
+
+/** Clamp values that may come from a corrupt / hand-edited localStorage entry. */
+function sanitizeSettings(s: Settings): Settings {
+  const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+  return {
+    ...s,
+    bots: Math.round(num(s.bots, 7, 0, 11)),
+    duration: num(s.duration, 720, 720, 1800), // 12–30 min
+    body: Math.round(num(s.body, 0, 0, BODIES.length - 1)),
+    difficulty: Math.round(num(s.difficulty, 1, 0, 2)) as Settings['difficulty'],
+    teamSize: Math.round(num(s.teamSize, 4, 1, 8)),
+    master: num(s.master, 0.8, 0, 1),
+    music: num(s.music, 0.5, 0, 1),
+    sfx: num(s.sfx, 0.9, 0, 1),
+    name: typeof s.name === 'string' ? s.name.slice(0, 24) : 'Pilot',
+    mode: typeof s.mode === 'string' ? s.mode : 'ffa',
+    map: typeof s.map === 'string' ? s.map : 'random',
+    quality: s.quality === 'low' || s.quality === 'medium' || s.quality === 'high' ? s.quality : 'high',
+  };
+}
+
+/**
+ * Versus room lobby: live roster from the server ('room' messages), ready / switch side / host start + kick.
+ * A dropped socket retries 3x (the server keeps the seat 15 s; the token in sessionStorage reclaims it).
+ * Resolves true when the server starts the match ('playing'), false on leave / kick / lost connection / teardown.
+ */
+function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
+  if (!n.room || n.match?.phase === 'playing') return Promise.resolve(true); // late joiner: straight in
+  return new Promise<boolean>((res) => {
+    let done = false;
+    let reconnecting = false;
+    let kicked = '';
+    let hostId = n.room!.hostId;
+    const code = n.roomCode;
+    const offs: (() => void)[] = [];
+    const end = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      offs.forEach((f) => f());
+      lobby.close();
+      if (closeOverlay === abort) closeOverlay = null;
+      res(ok);
+    };
+    const abort = () => end(false);
+    const lobby = openTeamLobby(document.body, {
+      teamSize: 1,
+      playerName: s.name || 'Pilot',
+      playerLook: { paint: s.paint, number: s.number, helmet: s.helmet, look: lookFromSettings(s) },
+      sfx: (n) => audio.play(n),
+      duration: n.room!.duration,
+      mapId: n.room!.map,
+      modeId: n.room!.mode,
+      onReady: () => undefined, // the server starts the match
+      onLeave: abort,
+      online: {
+        code,
+        setReady: (r) => n.setReady(r),
+        switchTeam: (t) => n.setTeam(t),
+        movePlayer: (id, t) => n.movePlayer(id, t),
+        start: () => n.startRoom(),
+        kick: (id) => n.kick(id),
+        addBot: (t) => n.addBot(t),
+        fillBots: () => n.fillBots(),
+        removeBot: (id) => n.removeBot(id),
+      },
+    });
+    lobby.setRoom(n.room!, n.id);
+    const reconnect = async () => {
+      reconnecting = true;
+      for (let i = 0; i < 3 && !done; i++) {
+        toastGlobal('Reconnecting…');
+        await new Promise((r) => setTimeout(r, 1500 + i * 1500));
+        if (done) return;
+        try {
+          await n.connect(s.name || 'Pilot', lookFromSettings(s), code, { join: true, timeoutMs: 5000 });
+          reconnecting = false;
+          if (done) return;
+          if (n.match?.phase === 'playing') return end(true);
+          if (n.room) lobby.setRoom(n.room, n.id);
+          hostId = n.room?.hostId ?? hostId;
+          return;
+        } catch (e) {
+          if ((e as Error).message === 'room not found') break;
+        }
+      }
+      reconnecting = false;
+      if (done) return;
+      toastGlobal('Connection lost');
+      end(false);
+    };
+    offs.push(
+      n.on('room', (m) => {
+        lobby.setRoom(m.room, n.id);
+        if (m.room.hostId !== hostId && m.room.hostId === n.id) toastGlobal('You are host');
+        hostId = m.room.hostId;
+      }),
+      n.on('match', (m) => m.match.phase === 'playing' && end(true)),
+      n.on('notice', (m) => toastGlobal(m.msg)),
+      n.on('error', (m) => {
+        if (m.msg === 'kicked' || m.msg === 'room idle') kicked = m.msg;
+        else toastGlobal(m.msg === 'team full' ? 'That side is full (8 max)' : m.msg);
+      }),
+      n.on('close', (m) => {
+        if (reconnecting || done) return;
+        if (kicked || m.code === 4005 || m.code === 4007) {
+          toastGlobal(kicked === 'room idle' || m.code === 4007 ? 'Room closed (idle)' : 'Removed by host');
+          return end(false);
+        }
+        void reconnect();
+      }),
+    );
+    closeOverlay = abort; // teardown() / openMenu() closes the lobby
+  });
+}
+
+function toastGlobal(text: string) {
+  const t = document.createElement('div');
+  t.className = 'bk-global-toast';
+  t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3200);
+}
+
+// pause
+function pauseGame() {
+  if (!match || match.phase === 'ended' || closeOverlay) return;
+  // online matches keep running underneath the pause menu
+  if (!net) {
+    match.paused = true;
+    audio.suspend();
+  }
+  const m = match;
+  closeOverlay = showPause(
+    () => resumeGame(),
+    () => openMenu(),
+    net ? undefined : () => match === m && start(lastMode, settings, lastRoom, lastCreate),
+  );
+}
+
+function resumeGame() {
+  closeOverlay?.();
+  closeOverlay = null;
+  if (match) match.paused = false;
+  audio.resume();
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape' || e.repeat || !match || match.phase === 'ended') return;
+  if (closeOverlay) resumeGame();
+  else pauseGame();
+});
+
+// leaving the tab / window mid-match pauses a solo match (online keeps running; frame() clamps dt)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !net) pauseGame();
+});
+window.addEventListener('blur', () => {
+  if (!net) pauseGame();
+});
+
+window.addEventListener('resize', () => {
+  look.resize(window.innerWidth, window.innerHeight);
+  match?.chase.resize(window.innerWidth / window.innerHeight);
+});
+
+// test hooks for automated screenshots
+(window as any).__game = {
+  look,
+  get match() {
+    return match;
+  },
+  start: (mode: PlayMode = 'solo', patch: Partial<Settings> = {}) => start(mode, { ...settings, ...patch }),
+  /** online room: host with `create` (versus setup), join with just the code */
+  room: (code: string, create?: RoomConfig, patch: Partial<Settings> = {}) => start('online', { ...settings, ...patch }, code, create),
+  get net() {
+    return net;
+  },
+  setControls: (c: Controls | null) => match && (match.override = c),
+  /** plays victory animation `id` (default: equipped) on the current match; resolves when it ends */
+  victory: (id?: string) => match?.playVictory(id ?? equippedVictory()),
+};
+
+let last = performance.now();
+function frame(now: number) {
+  // schedule first: one exception in a frame must not kill the loop for the rest of the session
+  requestAnimationFrame(frame);
+  const dt = Math.min(Math.max(0, (now - last) / 1000), 1 / 20);
+  last = now;
+  if (match) {
+    match.update(dt);
+    look.render(dt);
+  }
+}
+requestAnimationFrame(frame);
+
+openMenu();
+// boot splash: count the brand fonts, then lights out once the menu has had a frame to paint
+bootProgress(1, 3);
+void Promise.all([
+  bootTrack(document.fonts.load('italic 900 100px "Saira Extra Condensed"').catch(() => undefined)),
+  bootTrack(document.fonts.load('700 40px "Barlow Condensed"').catch(() => undefined)),
+]).finally(() => {
+  bootProgress(3, 3);
+  requestAnimationFrame(() => requestAnimationFrame(() => void bootDone()));
+});
+setTimeout(() => void bootDone(), 6000); // never let the splash trap the player

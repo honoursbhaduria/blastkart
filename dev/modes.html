@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Blastkart Arena - game modes test</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
+      #game, #game canvas { position: fixed; inset: 0; display: block; }
+      #ui { position: fixed; inset: 0; pointer-events: none; }
+      #stats { position: fixed; left: 10px; bottom: 196px; color: #e8edf2; font: 11px/1.35 monospace; background: rgba(0,0,0,.6); padding: 6px 8px; border-radius: 6px; white-space: pre; z-index: 9; max-width: 46vw; }
+      body.shot #stats { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="game"></div>
+    <div id="ui"></div>
+    <div id="stats">simulating...</div>
+    <script type="module" src="./modes.ts"></script>
+  </body>
+</html>
