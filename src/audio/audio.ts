@@ -6,20 +6,24 @@ import * as THREE from 'three';
 import type { Quality } from '../settings';
 
 export type SfxName =
+  | 'load_whoosh' | 'results_stinger' | 'count_tick' | 'level_up'
   | 'rocket_launch' | 'blaster' | 'mine_drop' | 'mine_beep' | 'pulse' | 'shield_up' | 'shield_hit'
   | 'nitro' | 'explosion' | 'hit' | 'pickup' | 'wall_hit' | 'kill_confirm' | 'eliminated' | 'respawn'
   | 'countdown_beep' | 'countdown_go' | 'ui_click' | 'ui_hover' | 'match_end' | 'win_stinger'
   | 'harpoon' | 'reel_hit' | 'slick_drop' | 'ignite' | 'lance_charge' | 'lance' | 'mortar' | 'ram_on' | 'ram_hit' | 'lock_on' | 'incoming' | 'item_roll' | 'item_slot' | 'mount_click'
   | 'drift_tier' | 'boost_kick' | 'ko_slam' | 'heartbeat' | 'crate_break'
-  | 'carom' | 'carom_bounce' | 'drone_launch' | 'drone_down' | 'emp_charge' | 'emp' | 'magnet' | 'steal';
+  | 'carom' | 'carom_bounce' | 'drone_launch' | 'drone_down' | 'emp_charge' | 'emp' | 'magnet' | 'steal'
+  | 'wreck' | 'ko_medal';
 
 export const SFX_NAMES: SfxName[] = [
+  'load_whoosh', 'results_stinger', 'count_tick', 'level_up',
   'rocket_launch', 'blaster', 'mine_drop', 'mine_beep', 'pulse', 'shield_up', 'shield_hit', 'nitro',
   'explosion', 'hit', 'pickup', 'wall_hit', 'kill_confirm', 'eliminated', 'respawn', 'countdown_beep',
   'countdown_go', 'ui_click', 'ui_hover', 'match_end', 'win_stinger',
   'harpoon', 'reel_hit', 'slick_drop', 'ignite', 'lance_charge', 'lance', 'mortar', 'ram_on', 'ram_hit', 'lock_on', 'incoming', 'item_roll', 'item_slot', 'mount_click',
   'drift_tier', 'boost_kick', 'ko_slam', 'heartbeat', 'crate_break',
   'carom', 'carom_bounce', 'drone_launch', 'drone_down', 'emp_charge', 'emp', 'magnet', 'steal',
+  'wreck', 'ko_medal',
 ];
 
 export type MusicMode = 'menu' | 'game' | 'off';
@@ -142,6 +146,10 @@ export class GameAudio {
   /** intensity for the one-shot being built (play(name, pos, amt)) */
   private amt = 1;
   private masterVol!: GainNode;
+  /** world muffle (death): lowpass on the whole mix, wide open (20 kHz) normally */
+  private muffleLp: BiquadFilterNode | null = null;
+  /** after the muffle filter: sounds routed here stay clear while the world is muffled (death ring) */
+  private post: AudioNode | null = null;
   private verbIn!: GainNode;
   private noiseBuf!: AudioBuffer;
   private pulseWave!: PeriodicWave;
@@ -235,7 +243,12 @@ export class GameAudio {
     clip.curve = this.softClipCurve();
     clip.oversample = '2x';
     this.masterVol = c.createGain();
-    this.mix.connect(glue).connect(limiter).connect(clip).connect(this.masterVol).connect(c.destination);
+    this.muffleLp = c.createBiquadFilter();
+    this.muffleLp.type = 'lowpass';
+    this.muffleLp.frequency.value = 20000;
+    this.muffleLp.Q.value = 0.7;
+    this.post = glue;
+    this.mix.connect(this.muffleLp).connect(glue).connect(limiter).connect(clip).connect(this.masterVol).connect(c.destination);
 
     this.sfxBus = c.createGain();
     this.musicBus = c.createGain();
@@ -710,6 +723,32 @@ export class GameAudio {
         this.noise(v, { type: 'bandpass', f: 900, f2: 200, sweep: 0.5, q: 0.9, dur: 0.6, g: 0.35 });
         return v;
       }
+      case 'wreck': {
+        // the player's own kart going up, heard from inside it: deep thump, crunch, a short metal groan
+        const v = this.voice(undefined, 0.95, 0.4, 0.0);
+        const d = this.shaper(v.out, 3, v);
+        this.tone(v, { type: 'sine', f: 70, f2: 24, sweep: 0.9, dur: 1.1, g: 0.9 });
+        this.tone(v, { type: 'triangle', f: 140, f2: 40, sweep: 0.5, dur: 0.5, g: 0.35, dest: d });
+        this.noise(v, { type: 'lowpass', f: 1800, f2: 120, sweep: 1.2, q: 0.7, dur: 1.5, g: 0.7 });
+        this.noise(v, { type: 'bandpass', f: 1300, f2: 500, sweep: 0.3, q: 2.5, at: 0.05, dur: 0.35, g: 0.35 }); // crunch
+        this.tone(v, { type: 'sawtooth', f: 180, f2: 120, at: 0.18, a: 0.05, dur: 0.7, g: 0.05 }); // groan
+        // ears ringing: a thin tone that skips the muffle filter
+        if (this.post) {
+          this.tone(v, { type: 'sine', f: 3150, at: 0.05, a: 0.08, hold: 0.5, dur: 1.6, g: 0.035, dest: this.post });
+          this.tone(v, { type: 'sine', f: 3190, at: 0.05, a: 0.08, hold: 0.5, dur: 1.6, g: 0.02, dest: this.post });
+        }
+        return v;
+      }
+      case 'ko_medal': {
+        // KO medal stamp: tight punch + two bright plucks (pitch rises with the streak via amt)
+        const v = this.voice(undefined, 0.8, 0.25, 0.0);
+        const up = Math.min(4, Math.max(0, this.amt - 1));
+        this.tone(v, { type: 'sine', f: 140, f2: 50, dur: 0.16, g: 0.6 });
+        this.noise(v, { type: 'highpass', f: 3500, dur: 0.04, g: 0.35 });
+        this.tone(v, { type: 'square', f: midi(76 + up * 2), dur: 0.09, g: 0.06 });
+        this.tone(v, { type: 'triangle', f: midi(83 + up * 2), at: 0.07, dur: 0.3, g: 0.16 });
+        return v;
+      }
       case 'heartbeat': {
         // lub-dub, muffled
         const v = this.voice(pos, 0.9, 0.05, 0.0);
@@ -1001,6 +1040,55 @@ export class GameAudio {
         this.noise(v, { type: 'highpass', f: 5200, at: 0.36, dur: 1.5, g: 0.16 });
         return v;
       }
+      // ---- match flow: loading reveal, results screen
+      case 'load_whoosh': {
+        // loading screen dissolving into the flyover: a filtered air rush rising, a low swell under it
+        const v = this.voice(undefined, 0.8, 0.3, 0.02);
+        this.noise(v, { type: 'bandpass', f: 380, f2: 3200, sweep: 0.55, q: 0.9, a: 0.28, dur: 0.75, g: 0.5 });
+        this.noise(v, { type: 'highpass', f: 4200, at: 0.22, a: 0.12, dur: 0.45, g: 0.12 });
+        this.tone(v, { type: 'sine', f: 70, f2: 120, sweep: 0.5, a: 0.25, dur: 0.7, g: 0.28 });
+        return v;
+      }
+      case 'results_stinger': {
+        // results screen opening. amt >= 1: bright major lift (podium / win); below: a firm minor resolve
+        const win = this.amt >= 1;
+        const v = this.voice(undefined, 0.6, 0.4, 0.0);
+        const lp = this.ctx!.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(700, v.t);
+        lp.frequency.linearRampToValueAtTime(win ? 3800 : 2200, v.t + 0.08);
+        lp.frequency.exponentialRampToValueAtTime(900, v.t + 1.4);
+        lp.connect(v.out);
+        v.extra.push(lp);
+        const chord = win ? [60, 64, 67, 72] : [57, 60, 64, 69];
+        for (const m of chord) {
+          this.tone(v, { type: 'sawtooth', f: midi(m), a: 0.01, hold: 0.25, dur: 1.2, g: 0.05, dest: lp, detune: 6 });
+          this.tone(v, { type: 'sawtooth', f: midi(m), a: 0.01, hold: 0.25, dur: 1.2, g: 0.04, dest: lp, detune: -6 });
+        }
+        this.tone(v, { type: 'sine', f: midi(chord[0] - 24), dur: 0.9, g: 0.34 });
+        this.noise(v, { type: 'lowpass', f: 700, dur: 0.14, g: 0.3 }); // body hit
+        if (win) this.noise(v, { type: 'highpass', f: 5600, at: 0.02, dur: 1.0, g: 0.1 });
+        return v;
+      }
+      case 'count_tick': {
+        // reward count-up: a short dry click with a faint pitched tail
+        const v = this.voice(undefined, 1.1, 0.0, 0.08);
+        this.tone(v, { type: 'triangle', f: 2400, f2: 1800, dur: 0.035, g: 0.16 });
+        this.noise(v, { type: 'bandpass', f: 5200, q: 3, dur: 0.015, g: 0.14 });
+        return v;
+      }
+      case 'level_up': {
+        // level-up: quick rising four-note chime over a bell-like fifth
+        const v = this.voice(undefined, 0.8, 0.5, 0.0);
+        [72, 76, 79, 84].forEach((m, i) => {
+          this.tone(v, { type: 'triangle', f: midi(m), at: i * 0.07, dur: 0.5, g: 0.09 });
+          this.tone(v, { type: 'sine', f: midi(m + 12), at: i * 0.07, dur: 0.35, g: 0.05 });
+        });
+        this.tone(v, { type: 'sine', f: midi(84), at: 0.3, hold: 0.2, dur: 1.2, g: 0.08, vib: [5, 12] });
+        this.tone(v, { type: 'sine', f: midi(91), at: 0.3, dur: 1.0, g: 0.05 });
+        this.noise(v, { type: 'highpass', f: 7000, at: 0.28, dur: 0.6, g: 0.06 });
+        return v;
+      }
       case 'match_end': {
         const v = this.voice(undefined, 0.65, 0.35, 0.0);
         // brassy stabs: C - Bb - F/C ... landing on C major
@@ -1044,12 +1132,12 @@ export class GameAudio {
 
     const pre = c.createGain();
     const drive = c.createWaveShaper();
-    drive.curve = this.driveCurve(2.2);
+    drive.curve = this.driveCurve(1.35); // softer saturation (was 2.2: harsh at high rpm)
     drive.oversample = '2x';
     const body = c.createBiquadFilter(); // exhaust resonance
     body.type = 'peaking';
     body.Q.value = 2;
-    body.gain.value = 7;
+    body.gain.value = 4;
     const lp = c.createBiquadFilter();
     lp.type = 'lowpass';
     lp.Q.value = 1.2;
@@ -1074,8 +1162,8 @@ export class GameAudio {
       return o;
     };
     addOsc('sawtooth', 1, 0.32);
-    addOsc('pulse', 1, 0.35, 9);
-    addOsc('sawtooth', 2, 0.12, -7);
+    addOsc('pulse', 1, 0.22, 9);
+    addOsc('sawtooth', 2, 0.05, -7);
     addOsc('sine', 0.5, 0.35);
 
     // combustion noise chopped at firing rate
@@ -1086,7 +1174,7 @@ export class GameAudio {
     noiseBp.type = 'bandpass';
     noiseBp.Q.value = 1.1;
     const nAmp = c.createGain();
-    nAmp.gain.value = 0.25;
+    nAmp.gain.value = 0.16;
     const am = c.createOscillator();
     am.type = 'square';
     const amDepth = c.createGain();
@@ -1201,20 +1289,20 @@ export class GameAudio {
     if (e.gear === 0) target = Math.max(target, 0.18 + thr * 0.45 * (1 - s / GEARS[0])); // clutch slip on launch
     if (boosting) target = Math.min(1.08, target + 0.08);
     if (!active) target = 0.18;
-    const rate = target > e.rpm ? 5 : e.gear !== prevGear ? 30 : 3.5;
+    const rate = target > e.rpm ? 3.2 : e.gear !== prevGear ? 18 : 3; // gentler rev-up
     e.rpm += (target - e.rpm) * Math.min(1, dt * rate);
     const rpm = e.rpm;
 
-    const f0 = 36 + rpm * 190;
+    const f0 = 34 + rpm * 150; // lower ceiling: no screaming top end
     for (const fp of e.f0Params) fp.p.setTargetAtTime(f0 * fp.mul, t, 0.025);
     e.noiseBp.frequency.setTargetAtTime(f0 * 6, t, 0.05);
     e.body.frequency.setTargetAtTime(220 + rpm * 500, t, 0.05);
 
     const cut = e.shiftT > 0 ? 0.35 : 1;
     const load = thr * cut;
-    e.lp.frequency.setTargetAtTime(380 + rpm * 1600 + load * 2600, t, 0.04);
-    const g = active ? (0.08 + 0.07 * load + 0.05 * rpm) * (e.shiftT > 0 ? 0.6 : 1) : 0;
-    e.gain.gain.setTargetAtTime(g, t, active ? 0.03 : 0.25);
+    e.lp.frequency.setTargetAtTime(340 + rpm * 1000 + load * 1300, t, 0.06);
+    const g = active ? (0.06 + 0.04 * load + 0.03 * rpm) * (e.shiftT > 0 ? 0.75 : 1) : 0;
+    e.gain.gain.setTargetAtTime(g, t, active ? 0.08 : 0.25);
 
     // tyre squeal
     // squeal layers: base hiss + tonal partials, pitched up and thickened per mini-turbo tier
@@ -1230,13 +1318,38 @@ export class GameAudio {
     e.whoosh.gain.setTargetAtTime(b * 0.32, t, b ? 0.05 : 0.25);
     e.whooshBp.frequency.setTargetAtTime(700 + rpm * 1800, t, 0.1);
     e.whine.frequency.setTargetAtTime(2200 + rpm * 2000, t, 0.08);
-    e.whineG.gain.setTargetAtTime(b * 0.03, t, 0.1);
+    e.whineG.gain.setTargetAtTime(b * 0.012, t, 0.1);
 
     e.wind.gain.setTargetAtTime(active ? 0.15 * clamp01(s / 35) ** 1.5 : 0, t, 0.2);
 
     // backfire pops when lifting at high rpm
-    if (active && e.prevThrottle > 0.6 && thr < 0.1 && rpm > 0.55) this.pops();
+    if (active && e.prevThrottle > 0.6 && thr < 0.1 && rpm > 0.7 && Math.random() < 0.4) this.pops();
     e.prevThrottle = thr;
+  }
+
+  /**
+   * Muffle the whole world (death): the mix is low-passed down to ~`hz` almost instantly, held, then opens
+   * back up over `seconds`. Sounds sent to the post bus (the death ring) stay clear.
+   */
+  muffle(seconds = 1.6, hz = 420) {
+    if (!this.ctx || !this.muffleLp) return;
+    const t = this.ctx.currentTime;
+    const f = this.muffleLp.frequency;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(Math.max(hz, Math.min(20000, f.value)), t);
+    f.exponentialRampToValueAtTime(hz, t + 0.04);
+    f.setValueAtTime(hz, t + seconds * 0.45);
+    f.exponentialRampToValueAtTime(20000, t + seconds);
+  }
+
+  /** Open the muffle immediately (respawn / skip). */
+  unmuffle(seconds = 0.25) {
+    if (!this.ctx || !this.muffleLp) return;
+    const t = this.ctx.currentTime;
+    const f = this.muffleLp.frequency;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(Math.max(40, f.value), t);
+    f.exponentialRampToValueAtTime(20000, t + Math.max(0.02, seconds));
   }
 
   /** Duck the music for a big moment: depth 0..1 (0.5 = -6 dB), back over `seconds`. */

@@ -859,12 +859,11 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
     side.innerHTML = `<div class="bk-label"><span>Controls</span><b>Keyboard</b></div>
       <div class="bk-controls">
         <span class="bk-key">W A S D</span><span>Drive</span>
-        <span class="bk-key">SHIFT</span><span data-tip="Hold to drift, release for a boost. Auto: steer hard at speed to drift">Drift</span>
+        <span class="bk-key">SHIFT</span><span data-tip="Hold SHIFT while turning to drift, release for a boost">Drift</span>
         <span class="bk-key">SPACE</span><span>Fire</span>
         <span class="bk-key">M</span><span>Map</span>
         <span class="bk-key">ESC</span><span>Pause</span>
       </div>`;
-    seg<Settings['driftMode']>('Drift', [['auto', 'Auto'], ['manual', 'Manual']], () => s.driftMode, (v) => (s.driftMode = v), side);
     content.appendChild(side);
   }
 

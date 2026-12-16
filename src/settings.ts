@@ -129,7 +129,7 @@ const DEFAULTS: Settings = {
   maxFps: 0,
   particles: 'high',
   showFps: false,
-  driftMode: 'auto',
+  driftMode: 'manual',
 };
 
 export function loadSettings(): Settings {
@@ -150,6 +150,9 @@ export function loadSettings(): Settings {
         applyGfxTier(s, 'medium');
       }
       (s as unknown as Record<string, unknown>).defaultsV2 = true;
+      // user feedback: auto-drift felt wrong — drift is Shift-only again (one-time switch for existing saves)
+      if (saved && !saved.driftV3) s.driftMode = 'manual';
+      (s as unknown as Record<string, unknown>).driftV3 = true;
       return sanitizeSettings(s);
     }
   } catch {
@@ -209,7 +212,7 @@ export function sanitizeSettings(s: Settings): Settings {
     });
   if (typeof s.victory !== 'string' || !VICTORIES.some((v) => v.id === s.victory)) s.victory = DEFAULT_VICTORY;
   sanitizeGfx(s);
-  if (s.driftMode !== 'auto' && s.driftMode !== 'manual') s.driftMode = 'auto';
+  if (s.driftMode !== 'auto' && s.driftMode !== 'manual') s.driftMode = 'manual';
   if (typeof s.rimColor !== 'string' || (s.rimColor && !/^#[0-9a-f]{6}$/i.test(s.rimColor) && !RIM_COLORS.some((c) => c.id === s.rimColor))) s.rimColor = '';
   return s;
 }
