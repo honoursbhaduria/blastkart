@@ -116,22 +116,23 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   const dark = new THREE.MeshStandardMaterial({ color: 0x1d1f22, metalness: 0.5, roughness: 0.6 });
   const cabinWhite = new THREE.MeshStandardMaterial({ color: 0xd4d6d2, roughness: 0.6, metalness: 0.2 });
   const cabinBlue = new THREE.MeshStandardMaterial({ color: 0x2f5f8c, roughness: 0.6, metalness: 0.2 });
-  const glassLit = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.85, 0.6).multiplyScalar(1.4) });
-  const sodium = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.62, 0.25).multiplyScalar(4) });
-  const strip = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 0.95, 1).multiplyScalar(3.4) });
-  const white = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1, 1).multiplyScalar(2.2) });
-  blinkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.1, 0.05).multiplyScalar(4) });
+  const glassLit = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.85, 0.6).multiplyScalar(1.0) });
+  // glare pass: lamp heads stay just over the bloom threshold (luminance 1.3); pools, paint, windows stay under it
+  const sodium = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.62, 0.25).multiplyScalar(2.4) });
+  const strip = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 0.95, 1).multiplyScalar(2.1) });
+  const white = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1, 1).multiplyScalar(1.5) });
+  blinkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.1, 0.05).multiplyScalar(2.6) });
   const barrier = new THREE.MeshStandardMaterial({ map: concrete.map, normalMap: concrete.normalMap, color: 0xd8d4cc, roughness: 0.8 });
   const noise = pbr('rusty_metal_02', { aniso, metalness: 0.4, color: 0x5a6a5c, roughness: 0.75 });
   const rebar = new THREE.MeshStandardMaterial({ color: 0x6a3a24, metalness: 0.6, roughness: 0.7 });
-  const pool = new THREE.MeshBasicMaterial({ map: poolTex(), color: new THREE.Color(1, 0.55, 0.2).multiplyScalar(0.42), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4 });
+  const pool = new THREE.MeshBasicMaterial({ map: poolTex(), color: new THREE.Color(1, 0.55, 0.2).multiplyScalar(0.2), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4 });
   const glow = [teamGlow(0, 3), teamGlow(1, 3)];
   // light wash on the retaining faces under each wall-pack (additive, double-sided)
-  const wash = new THREE.MeshBasicMaterial({ map: poolTex(), color: new THREE.Color(1, 0.6, 0.25).multiplyScalar(0.3), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const wash = new THREE.MeshBasicMaterial({ map: poolTex(), color: new THREE.Color(1, 0.6, 0.25).multiplyScalar(0.16), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
   const cloth = [teamCloth(0), teamCloth(1)];
   const teamPaint = [new THREE.MeshStandardMaterial({ color: 0xc8501a, roughness: 0.55, metalness: 0.3 }), new THREE.MeshStandardMaterial({ color: 0x1c78a8, roughness: 0.55, metalness: 0.3 })];
   const paint = new THREE.MeshStandardMaterial({ color: 0xe6e2d6, roughness: 0.8 });
-  const paintY = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.7, 0.15).multiplyScalar(1.2) }); // reflective road paint, reads at night
+  const paintY = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.7, 0.15).multiplyScalar(0.75) }); // reflective road paint, reads at night
   const arrowPaint = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 0.95, 0.9).multiplyScalar(0.9), polygonOffset: true, polygonOffsetFactor: -2 });
 
   // ---- ground: bare asphalt base course + dirt in the compounds + the world beyond
@@ -398,14 +399,14 @@ function build(renderer: THREE.WebGLRenderer): Arena {
       B.box(dark, wx, 10, wz, 1.4, 0.3, 0.6);
       B.box(sodium, wx, 9.82, wz, 1.1, 0.06, 0.4);
       F.solid(wx - 0.3, wx + 0.3, wz - 0.3, wz + 0.3);
-      const pg = new THREE.PlaneGeometry(20, 20).rotateX(-Math.PI / 2).translate(wx, 0.03, wz);
+      const pg = new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2).translate(wx, 0.03, wz);
       B.add(pg, pool, undefined, { receive: false });
       pg.dispose();
     }
     // team light pool on the base apron (additive, no real light)
     {
       const [fx, fz] = P(BASE, BASE);
-      const tp = new THREE.MeshBasicMaterial({ map: pool.map, color: new THREE.Color(k === 0 ? '#ff7a2a' : '#2ad0ff').multiplyScalar(0.22), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4 });
+      const tp = new THREE.MeshBasicMaterial({ map: pool.map, color: new THREE.Color(k === 0 ? '#ff7a2a' : '#2ad0ff').multiplyScalar(0.12), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4 });
       const pg = new THREE.PlaneGeometry(52, 52).rotateX(-Math.PI / 2).translate(fx, 0.035, fz);
       B.add(pg, tp, undefined, { receive: false });
       pg.dispose();
@@ -427,7 +428,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
   {
     trafficTex = trafficTexture();
     trafficTex.repeat.set(6, 1);
-    const tm = new THREE.MeshBasicMaterial({ map: trafficTex, color: new THREE.Color(2.4, 2.4, 2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    const tm = new THREE.MeshBasicMaterial({ map: trafficTex, color: new THREE.Color(1.5, 1.5, 1.5), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
     for (const [z, y] of [[150, 10], [-170, 14]] as const) {
       B.box(concrete, 0, y - 0.8, z, 1400, 1.6, 22, { uv: 4 });
       for (const e of [-1, 1]) B.box(barrier, 0, y + 0.5, z + e * 10.6, 1400, 1.0, 0.5, { uv: 1.6 });
@@ -478,7 +479,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     const dome = new THREE.Mesh(new THREE.SphereGeometry(50, 16, 8), new THREE.MeshBasicMaterial({ color: 0x0b0e18, side: THREE.BackSide }));
     s.add(dome);
     for (let i = 0; i < 6; i++) {
-      const l = new THREE.Mesh(new THREE.BoxGeometry(6, 1, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.6, 0.25).multiplyScalar(5) }));
+      const l = new THREE.Mesh(new THREE.BoxGeometry(6, 1, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.6, 0.25).multiplyScalar(2.2) }));
       const a = (i / 6) * Math.PI * 2;
       l.position.set(Math.cos(a) * 30, 18, Math.sin(a) * 30);
       s.add(l);
@@ -488,7 +489,7 @@ function build(renderer: THREE.WebGLRenderer): Arena {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
     if (m && m.isMeshStandardMaterial && !m.envMap) {
       m.envMap = env;
-      m.envMapIntensity = 0.5;
+      m.envMapIntensity = 0.3; // glare pass: 0.5 mirrored the sodium boxes across the whole asphalt
     }
   });
   return arena;
@@ -505,14 +506,16 @@ export const JUNCTION: MapDef = {
     background: '#05060b',
     fog: { color: '#0d0f16', near: 120, far: 520 },
     sun: { color: '#b8c8ff', intensity: 1.5, dir: [-0.35, 1, 0.55] },
-    hemi: { sky: '#56648f', ground: '#3a2c20', intensity: 1.35 },
-    exposure: 1.2,
+    hemi: { sky: '#56648f', ground: '#3a2c20', intensity: 1.15 },
+    exposure: 1.05,
     envIntensity: 0.6,
+    // only lamp heads (2.4) cross the threshold; light pools, lane paint and windows stay below it
+    bloom: { strength: 0.2, threshold: 1.3, radius: 0.3 }, // luminance: sodium head ~1.6 blooms, pools / paint / windows < 1
   },
   pickups: [[0, -22], [0, 22], ...PICK_HALF, ...PICK_HALF.map(([x, z]) => [-x, -z] as [number, number])],
   build,
   update(_dt, time) {
-    if (blinkMat) blinkMat.color.setRGB(1, 0.1, 0.05).multiplyScalar(Math.sin(time * 3) > 0.3 ? 4 : 0.2);
+    if (blinkMat) blinkMat.color.setRGB(1, 0.1, 0.05).multiplyScalar(Math.sin(time * 3) > 0.3 ? 2.6 : 0.2);
     if (trafficTex) trafficTex.offset.x = (time * 0.012) % 1;
   },
 };
