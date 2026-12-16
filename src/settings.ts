@@ -65,6 +65,8 @@ export interface Settings {
   maxFps: number;
   particles: 'low' | 'high';
   showFps: boolean;
+  /** drifting: 'auto' = hard steer + throttle at speed drifts by itself (Shift still works), 'manual' = Shift only */
+  driftMode: 'auto' | 'manual';
 }
 
 /** Fields that belong to a kart (saved per body). Pilot gear (helmet colour/design, suit, visor, shell, number, name) stays global. */
@@ -127,6 +129,7 @@ const DEFAULTS: Settings = {
   maxFps: 0,
   particles: 'high',
   showFps: false,
+  driftMode: 'auto',
 };
 
 export function loadSettings(): Settings {
@@ -206,6 +209,7 @@ export function sanitizeSettings(s: Settings): Settings {
     });
   if (typeof s.victory !== 'string' || !VICTORIES.some((v) => v.id === s.victory)) s.victory = DEFAULT_VICTORY;
   sanitizeGfx(s);
+  if (s.driftMode !== 'auto' && s.driftMode !== 'manual') s.driftMode = 'auto';
   if (typeof s.rimColor !== 'string' || (s.rimColor && !/^#[0-9a-f]{6}$/i.test(s.rimColor) && !RIM_COLORS.some((c) => c.id === s.rimColor))) s.rimColor = '';
   return s;
 }
@@ -213,8 +217,8 @@ export function sanitizeSettings(s: Settings): Settings {
 const oneOf = <T extends string>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
 function sanitizeGfx(s: Settings) {
   const rec = s as unknown as Record<string, unknown>;
-  s.gfxPreset = oneOf(s.gfxPreset, ['auto', 'low', 'medium', 'high', 'ultra', 'custom'] as const, 'auto');
-  s.gfxTier = oneOf(s.gfxTier, ['low', 'medium', 'high', 'ultra'] as const, 'high');
+  s.gfxPreset = oneOf(s.gfxPreset, ['auto', 'low', 'medium', 'high', 'ultra', 'custom'] as const, 'medium');
+  s.gfxTier = oneOf(s.gfxTier, ['low', 'medium', 'high', 'ultra'] as const, 'medium');
   s.shadows = oneOf(s.shadows, ['off', 'low', 'high'] as const, 'high');
   s.bloom = oneOf(s.bloom, ['off', 'low', 'normal'] as const, 'normal');
   s.lobby3d = oneOf(s.lobby3d, ['full', 'lite'] as const, 'full');
@@ -231,7 +235,7 @@ function sanitizeGfx(s: Settings) {
 /** Toggle values of each tier (glare, max FPS and the FPS readout are personal and never touched by a preset). */
 export const GFX_PRESETS: Record<GfxTier, Pick<Settings, 'shadows' | 'bloom' | 'resScale' | 'aa' | 'post' | 'lobby3d' | 'particles'>> = {
   low: { shadows: 'off', bloom: 'off', resScale: 75, aa: false, post: false, lobby3d: 'lite', particles: 'low' },
-  medium: { shadows: 'low', bloom: 'low', resScale: 90, aa: true, post: true, lobby3d: 'lite', particles: 'high' },
+  medium: { shadows: 'low', bloom: 'low', resScale: 100, aa: true, post: true, lobby3d: 'full', particles: 'high' },
   high: { shadows: 'high', bloom: 'normal', resScale: 100, aa: true, post: true, lobby3d: 'full', particles: 'high' },
   ultra: { shadows: 'high', bloom: 'normal', resScale: 100, aa: true, post: true, lobby3d: 'full', particles: 'high' },
 };

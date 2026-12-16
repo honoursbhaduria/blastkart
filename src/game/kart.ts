@@ -75,6 +75,11 @@ export const KART_TUNING = {
   driftTurn: 1.12, // drift yaw-rate multiplier (was 1.25)
   driftSteerBase: 0.8, // drift steering = driftDir * (base + range * steer*driftDir) (was 0.85 / 0.55)
   driftSteerRange: 0.45,
+  autoDriftSteer: 0.85, // auto-drift: |steer| needed to start (keyboard = 1, touch stick must be near full lock)
+  autoDriftSpeed: 0.55, // ...above this fraction of the body's top speed
+  autoDriftHold: 0.18, // ...held this long (s): small corrections and taps never drift
+  autoDriftKeep: 0.3, // steer into the drift at least this much to keep sliding
+  autoDriftExit: 0.15, // s of straightening / counter-steer / lifting before the drift ends (mini-turbo fires)
   chargeBase: 0.7,
   chargeInto: 0.5,
   tiers: [0.7, 1.45, 2.2] as const, // drift charge for blue / orange / purple
@@ -115,7 +120,7 @@ export const WALL = {
   pinTime: 0.4, // s throttling into a wall at < pinSpeed before the kart frees itself
   pinSpeed: 2.5,
   pinPush: 1.5, // m/s shove off the wall when the escape starts
-  pinTurn: 2.6, // rad/s nose swing toward the wall tangent while escaping
+  pinTurn: 3, // rad/s nose swing toward the wall tangent while escaping
 };
 function addN(cn: number[], nx: number, nz: number) {
   for (let i = 0; i < cn.length; i += 2) if (cn[i] * nx + cn[i + 1] * nz > 0.995) return;
@@ -165,6 +170,11 @@ export class Kart {
   private pinGap = 0;
   private wallLX = 0;
   private wallLZ = 0;
+  /** auto-drift: set per frame by the match from the Drift setting (player kart only; bots drift on their own) */
+  autoDrift = false;
+  /** the current drift was started by auto-drift (ends on straightening instead of on Shift release) */
+  driftAuto = false;
+  private autoT = 0;
   /** smoothed steering input (keyboard ramps in over ~120 ms, returns to centre faster) */
   steerIn = 0;
   // visual-only state
@@ -240,7 +250,8 @@ export class Kart {
     this.drifting = false;
     this.driftCharge = 0;
     this.driftTier = 0;
-    this.steerIn = this.wallT = this.wallNX = this.wallNZ = this.pinT = this.pinGap = 0;
+    this.steerIn = this.wallT = this.wallNX = this.wallNZ = this.pinT = this.pinGap = this.autoT = 0;
+    this.driftAuto = false;
     this.hopY = this.hopV = this.squash = this.squashV = this.visYaw = 0;
     this.wobR.x = this.wobR.v = this.wobP.x = this.wobP.v = this.wobY.x = this.wobY.v = 0;
     this.invulnTime = 2;
@@ -263,10 +274,16 @@ export class Kart {
     let fwd = this.vel.dot(f);
     let lat = this.vel.dot(r);
 
+    // auto-drift (setting, player only): hard steer + throttle at speed engages the same drift as Shift
+    let wantDrift = c.drift;
+    if (c.drift) this.driftAuto = false;
+    else if (this.autoDrift) wantDrift = this.autoDriftWant(dt, c, fwd, boxes, half);
+    else this.autoT = 0;
     // drift state: hold drift while steering at speed
-    if (c.drift && Math.abs(c.steer) > 0.1 && fwd > 6.5) {
+    if (wantDrift && Math.abs(c.steer) > 0.1 && fwd > 6.5) {
       if (!this.drifting) {
         this.drifting = true;
+        this.driftAuto = !c.drift;
         this.driftDir = Math.sign(c.steer);
         this.driftCharge = 0;
         this.driftTier = 0;
@@ -274,7 +291,7 @@ export class Kart {
         if (this.hopY <= 0.001) this.hopV = T.hopV;
         this.yawRate -= this.driftDir * T.driftKick;
       }
-    } else if (this.drifting && (!c.drift || fwd < 5)) {
+    } else if (this.drifting && (!wantDrift || fwd < 5)) {
       this.drifting = false;
       const tier = this.driftTier;
       if (tier > 0) {
@@ -425,6 +442,45 @@ export class Kart {
     this.squashV -= 1.6 * s;
   }
 
+  /**
+   * Auto-drift state machine. Entry: throttle + |steer| >= autoDriftSteer above autoDriftSpeed x top speed for
+   * autoDriftHold s, no fresh wall contact and clear road ahead. Exit (auto drifts only): steer released below
+   * autoDriftKeep (or counter-steered) / throttle lifted for autoDriftExit s, or any wall contact.
+   */
+  private autoDriftWant(dt: number, c: Controls, fwd: number, boxes: Box[], half: number) {
+    const T = KART_TUNING;
+    if (this.drifting) {
+      if (!this.driftAuto) return false; // a Shift drift whose key was let go: end it as before
+      if (this.wallNX || this.wallNZ) { this.autoT = 0; return false; }
+      const holding = c.throttle > 0 && c.steer * this.driftDir >= T.autoDriftKeep;
+      this.autoT = holding ? 0 : this.autoT + dt;
+      if (this.autoT >= T.autoDriftExit) { this.autoT = 0; return false; }
+      return true;
+    }
+    const top = this.spec.maxSpeed * SPEED_SCALE;
+    const hard = c.throttle > 0 && Math.abs(c.steer) >= T.autoDriftSteer && fwd >= T.autoDriftSpeed * top && this.wallT <= 0;
+    this.autoT = hard ? this.autoT + dt : 0;
+    if (this.autoT < T.autoDriftHold) return false;
+    // never slide into a wall: the road along the turn must be clear for ~1 s of travel
+    if (!this.roadClear(boxes, half, fwd, Math.sign(c.steer))) return false;
+    this.autoT = 0;
+    return true;
+  }
+
+  /** Probe points along a gentle arc into the turn (steerSign: +1 = right): all must be clear of colliders. */
+  private roadClear(boxes: Box[], half: number, speed: number, steerSign: number) {
+    const R = KART_RADIUS + 0.5;
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    for (let i = 1; i <= 4; i++) {
+      const d = (speed * 0.8 * i) / 4;
+      const side = -steerSign * 0.12 * d * (i / 4); // drift arcs into the turn; +steer turns toward -right
+      const x = this.pos.x + fx * d + fz * side, z = this.pos.z + fz * d - fx * side;
+      if (Math.abs(x) > half - R || Math.abs(z) > half - R) return false;
+      for (const b of boxes) if (x > b.minX - R && x < b.maxX + R && z > b.minZ - R && z < b.maxZ + R) return false;
+    }
+    return true;
+  }
+
   /** After a wall contact: turn the nose along the wall instead of grinding into it (not for square hits). */
   private alignToWall(dt: number) {
     const nx = this.wallNX, nz = this.wallNZ;
@@ -471,7 +527,7 @@ export class Kart {
     // turn toward the tangent: the driver's steer side if any, else the side the nose already leans to
     const rn = dirS * (fz * nx - fx * nz); // + : raising yaw turns the travel heading away from the wall
     let dir = rn >= 0 ? 1 : -1;
-    if (Math.abs(rn) < 0.35 && Math.abs(this.steerIn) > 0.2) dir = -Math.sign(this.steerIn) * dirS; // ~head-on: go the way the driver steers
+    if (Math.abs(rn) < 0.2 && Math.abs(this.steerIn) > 0.2) dir = -Math.sign(this.steerIn) * dirS; // ~head-on: go the way the driver steers
     this.yaw += dir * W.pinTurn * dt;
     this.yawRate = 0;
   }

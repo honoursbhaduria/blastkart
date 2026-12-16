@@ -71,3 +71,73 @@ and boost x1.3 untouched; the launch bonus fades to zero before terminal speed).
 Hot-path allocations removed: `Kart.update` (5 Vector2 per kart per substep -> 0), wall-bounce closure per collide call,
 camera spring axis array per call, `Match.update` fire Map + nearest-engine filter/map/sort chain (now reused buffers).
 Skids/scorch/shards/sparks are all pre-allocated pools.
+
+## Walls and handling pass (karts stuck on walls, steering too twitchy)
+
+Root cause of the sticking: the old `bounce()` multiplied the WHOLE velocity by 0.8 on every 120 Hz substep that
+touched a wall (plus 0.35 restitution), and nothing turned the nose off the wall. A 5 degree graze therefore re-hit
+the wall every few frames and bled from ~18 m/s to ~1 m/s in 0.3 s, then the kart sat there pinned.
+
+New response (`Kart.collide`, `WALL` table in src/game/kart.ts), the same for the player, bots and every map:
+- Circle (R 1.05, i.e. a fully rounded hitbox: the nose can't hook) vs AABB, 3 resolve passes so concave corners
+  settle instead of ping-ponging; one velocity response per distinct contact normal.
+- Normal component removed; tangential speed kept x `1 - 0.15 * sin(impact angle)`; bounce 0.3 only for hits
+  squarer than 30-54 deg and > 3 m/s (glancing hits never chatter).
+- Seams: a box corner that a neighbouring collider continues past uses the face normal (no snag on split walls).
+- Align: on hits up to 80 deg the nose is turned along the wall (4.5 rad/s, scaled by speed); yaw rate into the wall is damped.
+- Pivot assist: 0.35 s after a contact the driver keeps >= 60 % steering authority, but only for turning AWAY from the wall.
+- Auto-escape: throttle into a wall at < 2.5 m/s for 0.4 s -> 1.5 m/s shove off it and the nose swings toward the wall line
+  at 3 rad/s (nearest way; near head-on it follows the driver's steer) until the kart can drive off.
+- Scrape sparks / grind sound / camera kick / squash unchanged (`scrape`, `lastHit`).
+
+Measured with a headless harness (real `Kart` + `BotBrain` in node; 2000-3240 wall runs per map: 9 angles 5-90 deg,
+3 bodies, top/mid speed, driving straight / steering into the wall / steering away; corners; box-corner clips; 11 bots x 60 s).
+All 8 maps (proving, stadium, foundry, harbor, desert, sluice, tidebreak, junction) give the same numbers within +-0.02.
+
+| Metric | Before | After |
+|---|---|---|
+| Speed kept 0.3 s after a 5-15 deg graze | 5 % | 99 % |
+| Speed kept, 5-25 deg | 5 % | 96 % |
+| Speed kept, 35-60 deg | 3 % | 44 % |
+| Wall runs pinned (< 3 m/s in contact) > 1 s, per map | ~2880 / 3240 | 0 |
+| Steering away from the wall and still stuck | 720 / 720 | 0 |
+| Head-on, throttle held: distance in 2 s / longest pin | 0.4 m / 1.7 s | 8.6 m / 0.4 s |
+| Wall contact time, straight hits <= 45 deg | 2.0 s | 0.7-1.1 s |
+| Concave corner, steer out: failures / mean escape | 4 of 8 / 6 s+ | 0 / 1.6 s |
+| Clipping a box corner: speed kept | 74 % | 77-81 % |
+| Bots-only 60 s per map: wall pins / 3 s resets / bot unstick events | 0 / 0 / 0-5 | 0 / 0 / 0 |
+
+Steering (karts got 12 % slower, turn rates had not been scaled):
+
+| Parameter | Before | After |
+|---|---|---|
+| `turnScale` (all bodies) | 1 | 0.9 |
+| `steerHighCut` | 0.40 | 0.42 |
+| `steerResponse` / new `steerRelease` (unwinding) | 14 / 14 | 13 / 20 |
+| Keyboard steer smoothing | none | ramps in at 9 /s (~110 ms to full lock), back to centre / reversal at 18 /s |
+| Drift yaw multiplier / steer mapping / entry kick | 1.25 / 0.85+0.55s / 0.6 | 1.12 / 0.8+0.45s / 0.45 |
+
+| Measured (Sprint; other bodies keep the same ratios: Brute slowest, Sprint / Bounder sharpest) | Before | After |
+|---|---|---|
+| Yaw rate at 5 / 12 m/s / top speed (rad/s) | 2.23 / 1.86 / 1.50 | 1.99 / 1.65 / 1.31 |
+| Heading change from a 100 ms key tap at top speed | 9.5 deg | 5.0 deg |
+| Turn-in to 90 % yaw rate | 142 ms | 217 ms |
+| Settle after letting go | 233 ms | 183 ms |
+| Drift entry yaw snap | 92 rad/s^2 | 62 rad/s^2 |
+| Heading turned in a 1.6 s full drift | 240 deg | 166 deg |
+| Drift exit: slip / recovery | 14 deg / 225 ms | 14 deg / 175 ms |
+
+## Auto-drift (setting "Drift: Auto / Manual", default Auto)
+
+Shift-drifting while steering was hard on a keyboard. With Auto on, the player kart drifts by itself; Shift still
+works and takes over. Bots are unaffected. The logic lives in `Kart` (`autoDriftWant`), so touch controls get it too.
+
+| Rule | Value (`KART_TUNING`) |
+|---|---|
+| Starts when throttle + `abs(steer) >= autoDriftSteer` above `autoDriftSpeed` x top speed held for `autoDriftHold` | 0.85, 0.55 (about 10.4 m/s Sprint), 0.18 s |
+| Not if: a wall was touched in the last 0.35 s, or the arc ahead (~0.8 s of travel) hits a collider | - |
+| Ends (mini-turbo fires) after steering into the drift < `autoDriftKeep`, counter-steer or lifting for `autoDriftExit`; any wall contact ends it at once | 0.3, 0.15 s |
+
+Harness: hard steer at top speed drifts after 183 ms; a 1.2 s hold gives a blue boost and a 2.2 s hold gives purple.
+No drift from 150 ms taps, repeated 120 ms taps, 0.7 analog steer, no throttle, or with a wall 9 m ahead.
+Driving full-lock circles from 8 spawns on all 8 maps: 0 pins, and fewer than 0.15 s of drift time per map touching a wall.

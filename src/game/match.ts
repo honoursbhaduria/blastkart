@@ -8,11 +8,13 @@ import { Kart, type KartLook } from './kart';
 import { BODIES, RIM_COLORS } from './cosmetics';
 import { FX } from './fx';
 import { KartFeel } from './feel';
+import { WreckSystem } from './wreck';
 import { WeaponSystem } from './weapons';
 import { BotBrain, type BotWorld } from './bot';
 import type { MapDef } from './maps';
 import type { Arena } from './arena';
-import { ITEMS, type ItemId } from './items';
+import { ICONS, ITEMS, type ItemId } from './items';
+import { setTouchFireItem } from '../ui/touch';
 import type { GameAudio, SfxName } from '../audio/audio';
 import { Hud } from '../ui/hud';
 import { readControls, type Controls } from '../input';
@@ -103,6 +105,8 @@ export interface MatchOptions {
   online?: { net: NetClient; sync: RemoteKartSync; versus?: boolean };
   /** bot line-up from the team lobby (names, paint, numbers, sides) */
   roster?: { team: 0 | 1; name: string; color: string; number?: number }[];
+  /** arena already built by the caller (loading screen stages); built here when omitted */
+  arena?: Arena;
   onEnd(match: Match): void;
 }
 
@@ -137,6 +141,8 @@ export class Match {
   override: Controls | null = null;
   /** running victory animation (sim frozen while set; local visuals only) */
   victory: VictoryShow | null = null;
+  /** resolves once the sky HDR is applied (or at once for maps without one); the loading screen waits on it */
+  envReady: Promise<void> = Promise.resolve();
   /** UI hook: the player just knocked someone out (KO banner etc.); fires at the start of the KO slow-mo */
   onKO?: (victim: Kart, weapon: ItemId | 'wall', streak: number) => void;
 
@@ -165,9 +171,23 @@ export class Match {
   private botWorld: BotWorld;
   /** seconds the player has been pressing throttle without getting anywhere (wedged on geometry) */
   private stuckT = 0;
-  /** who killed the player (death cam follows them after deathHold seconds on the wreck) */
+  /** who killed the player (the kill cam follows them after a beat on the wreck) */
   private deathKiller: Kart | null = null;
-  private deathHold = 0;
+  /** burning husks + flying debris for every knock-out (local visuals) */
+  private wreck!: WreckSystem;
+  /** real seconds since the player's death (kill cam timeline); <0 while alive */
+  private deathT = -1;
+  /** the kill cam is showing the killer (camera orbit + slow world) */
+  private killCam = false;
+  /** last kart that took the player out (KO medal "Payback") */
+  private nemesis: Kart | null = null;
+  /** life streak per kart (kill feed tag); reset when that kart is knocked out */
+  private lifeKOs = new Map<Kart, number>();
+  /** elimination modes: kart picked with "next player" (overrides the mode's spectate target) */
+  private specPick: Kart | null = null;
+  private skipHeld = true;
+  private modeLineT = 0;
+  private modeLineTxt = '';
   private stuckFrom = new THREE.Vector3();
   /** online only: ping readout in the top-right corner */
   private pingHud: PingHud | null = null;
@@ -186,7 +206,7 @@ export class Match {
     // Glare / Bloom settings scale this inside render.ts.
     look.setBloom(env.bloom ?? (env.sun.intensity < 2 ? { ...DEFAULT_BLOOM, threshold: 1.6 } : DEFAULT_BLOOM));
     if (env.hdr) {
-      loadHdr(env.hdr).then((t) => {
+      this.envReady = loadHdr(env.hdr).then((t) => {
         this.scene.environment = t;
         this.scene.background = t;
         this.scene.environmentIntensity = env.envIntensity;
@@ -207,7 +227,8 @@ export class Match {
     this.scene.add(this.sun, this.sun.target);
     this.scene.add(new THREE.HemisphereLight(env.hemi.sky, env.hemi.ground, env.hemi.intensity));
 
-    this.arena = map.build(look.renderer);
+    // the loading screen may build the arena in its own task first (so the page can paint between stages)
+    this.arena = o.arena ?? map.build(look.renderer);
     this.scene.add(this.arena.group);
 
     this.chase = new ChaseCamera(window.innerWidth / window.innerHeight);
@@ -217,6 +238,7 @@ export class Match {
     // --- systems
     this.fx = new FX(this.scene);
     this.feel = new KartFeel(this.scene, this.fx);
+    this.wreck = new WreckSystem(this.scene, this.fx, this.feel);
     this.weapons = new WeaponSystem(this.scene, this.arena, this.fx, map.pickups);
 
     // --- karts
@@ -309,6 +331,8 @@ export class Match {
       }
     }
     this.hud.setMap(this.arena, this.weapons.pickups, this.runner, o.map.id);
+    this.hud.teamColorOf = this.runner.mode.teams > 0 ? (k) => this.runner.kartColor(k) : null;
+    this.hud.modeLine = () => this.deathModeLine();
     o.audio.musicMode('game');
     o.audio.updateListener(this.player.pos, this.player.yaw);
     this.chase.update(0, this.player);
@@ -389,6 +413,7 @@ export class Match {
       if (k !== P) return;
       H.roulette.skip();
       audio.play('item_slot');
+      this.hud.flashItem();
     };
     w.onLockOn = (a, v) => {
       if (a === P && v) audio.play('lock_on');
@@ -464,23 +489,17 @@ export class Match {
 
     w.onKill = (killer, victim, weapon) => {
       if (killer && killer !== victim && killer.alive) killer.mesh.driver?.celebrate();
-      this.hud.killFeed(killer?.name ?? null, victim.name, weapon, P.name);
+      const ks = killer && killer !== victim ? (this.lifeKOs.get(killer) ?? 0) + 1 : 0;
+      if (killer && killer !== victim) this.lifeKOs.set(killer, ks);
+      this.lifeKOs.delete(victim);
+      this.hud.killFeed(killer?.name ?? null, victim.name, weapon, P.name, { streak: ks, ally: this.allyColor(killer) });
+      this.wreckKart(victim, killer);
       // the room host reports the deaths of the bots it drives (the server scores them like players)
       if (this.o.online && this.isLocalNetBot(victim)) {
         this.o.online.net.sendEvent({ type: 'kill', killerId: killer && killer !== victim ? killer.id : -1, victimId: victim.id, weapon }, victim.id);
       }
       if (victim === P) {
-        audio.play('eliminated');
-        audio.duck(0.6, 1.4);
-        const killerId = killer && killer !== P ? killer.id : null;
-        this.hud.showDeath({ killerId, item: weapon, respawnIn: (this.runner?.canRespawn(P) ?? true) ? 3 : 0 });
-        // death cam: hold on the wreck, then follow whoever did it; mode chips hide behind the recap
-        this.deathKiller = killer && killer !== P ? killer : null;
-        this.deathHold = 0.8;
-        this.hudLayer.style.visibility = 'hidden';
-        this.chase.shake(0.8);
-        this.o.look.fx.damage = 1;
-        this.streak = 0;
+        this.playerDown(killer && killer !== P ? killer : null, weapon);
         if (this.o.online) {
           this.o.online.net.sendEvent({ type: 'kill', killerId: killer && killer !== P ? killer.id : -1, victimId: P.id, weapon });
         }
@@ -488,17 +507,15 @@ export class Match {
         // challenge tracker (src/ui/challengeToast.ts) toasts KO challenges the moment they complete
         window.dispatchEvent(new CustomEvent('bka:player-ko', { detail: { match: this, kills: P.kills, mode: this.runner?.mode.id ?? '' } }));
         audio.play('kill_confirm');
-        audio.play('ko_slam');
         audio.duck(0.55, 0.9);
         // kill confirm: short hit-stop, then a brief slow-mo so the wreck reads
         this.hitStop = Math.max(this.hitStop, 0.06);
         this.slowMo = KO_SLOWMO;
         this.chase.kick(victim.pos.x - P.pos.x, victim.pos.z - P.pos.z, 0.35);
-        this.chase.shake(0.3);
+        if (!calm()) this.chase.shake(0.3);
         this.streak++;
         this.streakTimer = 4;
-        const streakName = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'RAMPAGE', 'UNSTOPPABLE'][Math.min(5, this.streak)];
-        this.hud.toast(streakName ? `${streakName}!` : `ELIMINATED ${victim.name.toUpperCase()}`);
+        this.koMedal(victim, weapon);
         this.onKO?.(victim, weapon, this.streak);
       } else {
         audio.play('explosion', victim.pos);
@@ -506,12 +523,19 @@ export class Match {
     };
 
     w.onRespawn = (k) => {
+      this.wreck.dropIn(k, k === P);
       if (k === P) {
         audio.play('respawn');
+        audio.unmuffle(0.2);
         this.hud.hideRespawn();
         this.deathKiller = null;
+        this.deathT = -1;
+        this.killCam = false;
+        this.specPick = null;
         this.hudLayer.style.visibility = '';
-        this.chase.snap();
+        // camera swings back from wherever the kill cam left it (no hard cut)
+        this.chase.orbitRate = 0;
+        this.chase.glideNext(0.45);
       }
     };
   }
@@ -573,12 +597,18 @@ export class Match {
           this.weapons.useItem(k);
         } else if (e.type === 'kill') {
           const killer = this.kartById(e.killerId);
-          this.hud.killFeed(killer?.name ?? null, k.name, e.weapon, this.player.name);
+          const ks = killer && killer !== k ? (this.lifeKOs.get(killer) ?? 0) + 1 : 0;
+          if (killer && killer !== k) this.lifeKOs.set(killer, ks);
+          this.lifeKOs.delete(k);
+          this.hud.killFeed(killer?.name ?? null, k.name, e.weapon, this.player.name, { streak: ks, ally: this.allyColor(killer) });
           if (killer === this.player) {
             this.o.audio.play('kill_confirm');
-            this.hud.toast(`ELIMINATED ${k.name.toUpperCase()}`);
+            this.streak++;
+            this.streakTimer = 4;
+            this.koMedal(k, e.weapon);
           }
           this.fx.explosion(k.pos.clone(), 1.2);
+          this.wreckKart(k, killer);
         }
       }),
       net.on('score', (m) => {
@@ -658,6 +688,9 @@ export class Match {
     } else if (this.slowMo > 0) {
       this.slowMo -= rawDt;
       dt = rawDt * KO_TIME_SCALE;
+    } else if (this.killCam && !this.o.online) {
+      // kill cam: the world eases into slight slow motion while the camera finds the killer (solo only)
+      dt = rawDt * KILLCAM_TIME_SCALE;
     }
     this.time += dt;
     this.blasterSfxCd -= dt;
@@ -694,6 +727,8 @@ export class Match {
     const myControls = live && P.alive ? (this.override ?? readControls()) : NO_INPUT;
     const botControls = this.brains.map((b) => (live ? this.runner.botThink(b, dt, this.botWorld) : NO_INPUT));
 
+    // Drift setting (live: the pause menu can change it); bots keep their own drift logic
+    P.autoDrift = this.o.settings.driftMode !== 'manual';
     // physics substeps
     const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
     const h = dt / steps;
@@ -735,6 +770,7 @@ export class Match {
     } else audio.setScrape(0);
     this.feel.update(dt, this.karts, this.chase.camera.position);
     this.fx.update(dt);
+    this.wreck.update(dt);
     if (this.phase === 'playing') this.runner.update(dt);
     this.o.map.update?.(dt, this.time);
 
@@ -752,13 +788,8 @@ export class Match {
     }
 
     // camera, light, audio, post fx
-    let spec = !P.alive ? this.runner.spectateTarget : null;
-    if (!P.alive && !spec) {
-      this.deathHold -= dt;
-      if (this.deathHold <= 0 && this.deathKiller?.alive) spec = this.deathKiller;
-    }
-    this.chase.zoom += ((P.alive || spec ? 1 : 1.6) - this.chase.zoom) * Math.min(1, dt * 2);
-    this.chase.update(dt, spec && spec.alive ? spec : P);
+    const follow = this.deathCamera(rawDt);
+    this.chase.update(dt, follow);
     this.sun.position.set(P.pos.x + this.sunDir.x, this.sunDir.y, P.pos.z + this.sunDir.z);
     this.sun.target.position.set(P.pos.x, 0, P.pos.z);
     if (this.flyover) {
@@ -800,6 +831,8 @@ export class Match {
       const tgt = P.alive && P.item ? this.weapons.aimTarget(P) : null;
       H.reticle.update(cam, tgt ? tgt.pos : null, P.item ? ITEMS[P.item].color : '#ffffff', !!tgt, dt);
       H.charge.update(this.weapons.chargeOf(P), P.item === 'lance', ITEMS.lance.color);
+      // touch FIRE button wears the held weapon (no-op without the touch pad)
+      setTouchFireItem(P.alive ? P.item : null, P.item ? ICONS[P.item] : undefined, P.item ? ITEMS[P.item].color : undefined, P.item ? ITEMS[P.item].name : undefined);
       H.roulette.update(dt);
       H.threat.update(dt);
       H.marker.update(dt);
@@ -947,6 +980,168 @@ export class Match {
   }
 
   /** Point the screen-edge damage arc toward a world position. */
+  // ---------------------------------------------------------------- knock-outs
+  /** Turn a knocked-out kart into a tumbling, burning wreck (heavy version for the player / up close). */
+  private wreckKart(victim: Kart, killer: Kart | null) {
+    let dx = 0;
+    let dz = 0;
+    if (killer && killer !== victim) {
+      dx = victim.pos.x - killer.pos.x;
+      dz = victim.pos.z - killer.pos.z;
+    }
+    if (Math.abs(dx) + Math.abs(dz) < 1e-3) {
+      const a = Math.random() * Math.PI * 2;
+      dx = Math.cos(a);
+      dz = Math.sin(a);
+    }
+    const P = this.player;
+    const cam = this.chase.camera.position;
+    const heavy = victim === P || killer === P || Math.hypot(victim.pos.x - cam.x, victim.pos.z - cam.z) < 20;
+    this.wreck.start(victim, dx, dz, heavy);
+  }
+
+  /** The player was knocked out: impact, then the kill cam / respawn overlay. */
+  private playerDown(killer: Kart | null, weapon: ItemId | 'wall') {
+    const { audio } = this.o;
+    const P = this.player;
+    const still = calm();
+    audio.play('wreck');
+    audio.muffle(still ? 0.8 : 1.7);
+    audio.duck(0.7, 1.6);
+    const canRespawn = this.runner?.canRespawn(P) ?? true;
+    const mid = this.runner?.mode.id ?? '';
+    const cause = killer ? 'kill' : weapon === 'wall' ? (mid === 'royale' ? 'zone' : mid === 'hotbomb' ? 'bomb' : 'wall') : weapon in ITEMS ? 'self' : 'arena';
+    let place: { n: number; of: number } | undefined;
+    if (!canRespawn) {
+      const n = mid === 'royale' ? this.karts.filter((k) => k.alive).length + 1 : this.runner.rank(this.karts).indexOf(P) + 1;
+      place = { n: Math.max(1, n), of: this.karts.length };
+    }
+    this.hud.showDeath({
+      killerId: killer ? killer.id : null,
+      item: weapon,
+      respawnIn: canRespawn && Number.isFinite(P.respawnTimer) ? P.respawnTimer : 0,
+      cause,
+      place,
+      teamColor: this.runner.mode.teams > 0 ? this.runner.kartColor(P) : null,
+    });
+    this.deathKiller = killer;
+    this.nemesis = killer;
+    this.deathT = 0;
+    this.killCam = false;
+    this.skipHeld = true; // a held fire button must be released before it skips
+    this.specPick = null;
+    this.hudLayer.style.visibility = 'hidden';
+    this.hitStop = Math.max(this.hitStop, still ? 0 : 0.1);
+    if (!still) this.chase.shake(0.85);
+    this.o.look.fx.damage = 1;
+    this.streak = 0;
+  }
+
+  /** KO medal + sting for the player's knock-out of `victim`. */
+  private koMedal(victim: Kart, weapon: string) {
+    const payback = !!this.nemesis && victim === this.nemesis;
+    if (payback) this.nemesis = null;
+    this.hud.koMedal(Math.max(1, this.streak), victim, weapon, payback);
+    this.o.audio.play('ko_medal', undefined, Math.max(1, this.streak));
+  }
+
+  /** Team modes: the team colour when `killer` is on the player's side (kill feed highlight). */
+  private allyColor(killer: Kart | null) {
+    const P = this.player;
+    if (!killer || killer === P || !this.runner || this.runner.mode.teams <= 0 || this.runner.isEnemy(P, killer)) return null;
+    return this.runner.kartColor(killer);
+  }
+
+  /**
+   * Camera target while the player is down. Timeline (real seconds): wreck for KILLCAM_AT, then the kill
+   * cam eases to the killer and orbits them until KILLCAM_END (SPACE / fire skips), then back on the wreck
+   * until the drop-in. Elimination modes follow the mode's spectate target; SPACE / fire picks the next kart.
+   */
+  private deathCamera(rawDt: number): Kart {
+    const P = this.player;
+    const ch = this.chase;
+    const ease = Math.min(1, rawDt * 2.5);
+    if (P.alive) {
+      ch.zoom += (1 - ch.zoom) * ease;
+      return P;
+    }
+    if (this.deathT < 0) this.deathT = 0; // died without playerDown (e.g. a mode killed us silently)
+    this.deathT += rawDt;
+    const still = calm();
+    const canRespawn = this.runner.canRespawn(P);
+    // skip / next player: edge of SPACE or the touch fire button
+    const fire = readControls().fire;
+    const press = fire && !this.skipHeld;
+    this.skipHeld = fire;
+    const k = this.deathKiller;
+    if (press) {
+      if (!this.hud.killCamSkipped) this.endKillCam();
+      else if (!canRespawn) this.pickNextSpectate();
+    }
+    if (!this.hud.killCamSkipped) {
+      if (!this.killCam && this.deathT >= KILLCAM_AT && this.deathT < KILLCAM_END && k?.alive) {
+        this.killCam = true;
+        ch.glideNext(still ? 0.05 : 0.8);
+        ch.orbitRate = still ? 0 : 0.45;
+      } else if (this.killCam && (this.deathT >= KILLCAM_END || !k?.alive)) this.endKillCam();
+      else if (!this.killCam && this.deathT >= KILLCAM_END) this.hud.skipKillCam();
+    }
+    let target: Kart = P;
+    if (this.killCam && k) target = k;
+    else if (!canRespawn && this.deathT >= KILLCAM_AT) {
+      const sp = (this.specPick?.alive ? this.specPick : null) ?? this.runner.spectateTarget;
+      if (sp && sp.alive) target = sp;
+      this.hud.setSpectating(target === P ? null : target.name);
+    }
+    if (!this.killCam) ch.orbitRate = target === P && !still ? 0.28 : 0; // wiped out: drift slowly round the wreck
+    const z = this.killCam ? 1.2 : target === P ? 1.55 : 1;
+    ch.zoom += (z - ch.zoom) * ease;
+    return target;
+  }
+
+  private endKillCam() {
+    this.hud.skipKillCam();
+    if (!this.killCam) return;
+    this.killCam = false;
+    this.chase.orbitRate = 0;
+    this.chase.glideNext(calm() ? 0.05 : 0.6);
+  }
+
+  /** Elimination modes: cycle the spectate camera to the next kart still in. */
+  private pickNextSpectate() {
+    const alive = this.karts.filter((k) => k.alive && k !== this.player);
+    if (!alive.length) return;
+    const cur = (this.specPick?.alive ? this.specPick : null) ?? this.runner.spectateTarget;
+    const i = cur ? alive.indexOf(cur) : -1;
+    this.specPick = alive[(i + 1) % alive.length];
+    this.chase.glideNext(0.5);
+  }
+
+  /** Mode-aware line for the respawn panel; refreshed at most 4x a second. */
+  private deathModeLine() {
+    const now = performance.now();
+    if (now - this.modeLineT < 250) return this.modeLineTxt;
+    this.modeLineT = now;
+    const r = this.runner;
+    const P = this.player;
+    let t = '';
+    if (!r) return '';
+    if (r.mode.id === 'flag') {
+      const cores = (r.mode as { cores?: { team: number; state: string; carrier: Kart | null }[] }).cores ?? [];
+      const mine = cores.find((c) => c.team === teamOf(P));
+      const core = !mine ? '' : mine.state === 'home' ? 'Your core is safe' : mine.state === 'dropped' ? 'Your core is on the ground' : `${mine.carrier?.name ?? 'They'} has your core`;
+      t = [r.status(), core].filter(Boolean).join(' · ');
+    } else if (r.mode.teams > 0 || !r.canRespawn(P)) t = r.status();
+    else {
+      const rk = r.rank(this.karts);
+      t = `${ordinal(rk.indexOf(P) + 1)} of ${rk.length}`;
+      const st = r.status();
+      if (st) t += ` · ${st}`;
+    }
+    this.modeLineTxt = t;
+    return t;
+  }
+
   private setDamageDir(from: THREE.Vector3, amount: number) {
     const cam = this.chase.camera;
     _v.copy(from).applyMatrix4(cam.matrixWorldInverse);
@@ -1033,6 +1228,7 @@ export class Match {
     this.pingHud?.destroy();
     this.pingHud = null;
     this.runner?.dispose();
+    this.wreck?.dispose();
     this.flyover?.dispose();
     this.hudLayer?.remove();
     this.unsub.forEach((u) => u());
@@ -1071,6 +1267,17 @@ export class Match {
 const HIT_STOP_SCALE = 0.1;
 const KO_SLOWMO = 0.15;
 const KO_TIME_SCALE = 0.4;
+/** death timeline (real seconds): wreck beat, then the kill cam on the killer until KILLCAM_END */
+const KILLCAM_AT = 0.75;
+const KILLCAM_END = 2.35;
+const KILLCAM_TIME_SCALE = 0.7;
+const REDUCED_MQ = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const calm = () => !!REDUCED_MQ?.matches;
+const ordinal = (n: number) => {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+};
 /** Hit-stop length grows with damage: chip hits none, rocket ~70 ms, capped at 80 ms. */
 function hitStopFor(dmg: number) {
   return dmg < 12 ? 0 : Math.min(0.08, 0.012 + dmg * 0.001);
