@@ -18,12 +18,12 @@
    rail (body picker + stats) | kart on the turntable | tabbed customise panel, one bottom bar.
    Everything is sized with clamp() against the viewport so nothing scrolls from 1280x720 up. */
 .bk-menu.gx-on {
-  --gx-pad: clamp(12px, 1.5vw, 28px);
-  --gx-gap: clamp(8px, 1vh, 14px);
-  --gx-rail: clamp(232px, 17.5vw, 340px);
-  --gx-panel: clamp(372px, 27vw, 520px);
-  --gx-bar: clamp(64px, 8vh, 84px);
-  --gx-head: clamp(52px, 7.4vh, 80px);
+  --gx-pad: clamp(12px, calc(1.5 * var(--vw, 1vw)), 28px);
+  --gx-gap: clamp(8px, calc(1 * var(--vh, 1vh)), 14px);
+  --gx-rail: clamp(232px, calc(17.5 * var(--vw, 1vw)), 340px);
+  --gx-panel: clamp(372px, calc(27 * var(--vw, 1vw)), 520px);
+  --gx-bar: clamp(64px, calc(8 * var(--vh, 1vh)), 84px);
+  --gx-head: clamp(52px, calc(7.4 * var(--vh, 1vh)), 80px);
 }
 /* the kart lives in the centre column, between rail and panel, above the bar */
 .bk-menu.gx-on .bk-preview {
@@ -47,7 +47,7 @@
 .bk-gx .gx-head { grid-area: head; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .bk-gx .gx-head .bk-label { margin: 0; }
 .bk-gx .gx-head .bk-label i { font-style: normal; color: var(--text-mute); margin: 0 6px; }
-.bk-gx .gx-head h1 { margin: 0; font: 900 italic clamp(34px, 4.6vh, 54px)/0.85 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em; color: var(--text); }
+.bk-gx .gx-head h1 { margin: 0; font: 900 italic clamp(34px, calc(4.6 * var(--vh, 1vh)), 54px)/0.85 var(--font-display); text-transform: uppercase; letter-spacing: 0.01em; color: var(--text); }
 
 /* ---------- left rail: body strip + stats */
 .bk-gx .gx-rail { grid-area: rail; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--gx-gap); }
@@ -61,7 +61,7 @@
 .bk-gx .gx-body .shot { display: block; width: 100%; height: 100%; background: var(--bg-well, #0d1015); overflow: hidden; }
 .bk-gx .gx-body .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bk-gx .gx-body .shot .ph { display: block; width: 100%; height: 100%; background: var(--bg-1); }
-.bk-gx .gx-body .nm { padding: 0 28px 0 12px; text-align: left; font: 900 italic clamp(16px, 2.3vh, 24px)/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bk-gx .gx-body .nm { padding: 0 28px 0 12px; text-align: left; font: 900 italic clamp(16px, calc(2.3 * var(--vh, 1vh)), 24px)/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bk-gx .gx-body:hover { color: #fff; } /* rails/tabs: hover changes only the label colour */
 .bk-gx .gx-body.on { background: var(--bg-3); border-color: rgba(150, 162, 180, 0.28); color: var(--text); }
 
@@ -73,7 +73,7 @@
 }
 
 /* stats */
-.bk-gx .gx-stats { background: var(--bg-1); border: 1px solid var(--bd); border-radius: 4px; padding: clamp(8px, 1.2vh, 14px) 12px; display: grid; gap: clamp(5px, 0.8vh, 9px); }
+.bk-gx .gx-stats { background: var(--bg-1); border: 1px solid var(--bd); border-radius: 4px; padding: clamp(8px, calc(1.2 * var(--vh, 1vh)), 14px) 12px; display: grid; gap: clamp(5px, calc(0.8 * var(--vh, 1vh)), 9px); }
 .bk-gx .gx-stats .hd { font: 700 11px/1 var(--font-label); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bk-gx .gx-stats .row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 44px; align-items: center; gap: 8px; }
 .bk-gx .gx-stats .k { font: 700 12px/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim); }
@@ -168,13 +168,13 @@
 .bk-gx .gx-numtab { display: grid; gap: 12px; align-content: start; }
 .bk-gx .gx-field { display: grid; gap: 8px; }
 .bk-gx .gx-field > span { font: 700 12px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-mute); }
-.bk-gx .gx-step { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; height: clamp(72px, 10vh, 96px); gap: 6px; }
+.bk-gx .gx-step { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; height: clamp(72px, calc(10 * var(--vh, 1vh)), 96px); gap: 6px; }
 .bk-gx .gx-step button { cursor: pointer; background: var(--bg-2); border: 1px solid var(--bd); border-radius: 4px; color: var(--text); font: 800 30px/1 var(--font-label); transition: border-color 120ms, transform 120ms; }
 .bk-gx .gx-step button:hover { border-color: var(--hl); transform: translateY(-1px); }
 .bk-gx .gx-step button:active { transform: scale(0.96); }
 .bk-gx .gx-num {
   width: 100%; min-width: 0; text-align: center; background: var(--bg-well, #0d1015); border: 1px solid var(--bd); border-radius: 4px; color: var(--text);
-  font: 900 italic clamp(44px, 6.4vh, 64px)/1 var(--font-display); font-variant-numeric: tabular-nums; outline: none;
+  font: 900 italic clamp(44px, calc(6.4 * var(--vh, 1vh)), 64px)/1 var(--font-display); font-variant-numeric: tabular-nums; outline: none;
 }
 .bk-gx .gx-num:focus { border-color: var(--hl); }
 .bk-gx .gx-num.bad { border-color: var(--bad, #ff4d4d); }
@@ -207,15 +207,15 @@
 
 /* ---------- bottom bar */
 .bk-gx .gx-bar {
-  grid-area: bar; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: clamp(10px, 1.4vw, 24px);
+  grid-area: bar; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: clamp(10px, calc(1.4 * var(--vw, 1vw)), 24px);
   margin: 0 calc(-1 * var(--gx-pad)); padding: 0 var(--gx-pad); background: var(--bg-1); border-top: 1px solid var(--bd);
 }
 .bk-gx .gx-back { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 14px 0 8px; cursor: pointer; background: transparent; border: 1px solid transparent; border-radius: 4px; color: var(--text-dim); font: 800 15px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; transition: color 120ms, border-color 120ms; }
 .bk-gx .gx-back svg { width: 16px; height: 16px; transition: transform 120ms; }
 .bk-gx .gx-back:hover { color: var(--text); border-color: var(--hl); }
 .bk-gx .gx-back:hover svg { transform: translateX(-2px); }
-.bk-gx .gx-kart { display: flex; align-items: baseline; gap: 14px; min-width: 0; padding-left: clamp(0px, 2vw, 40px); }
-.bk-gx .gx-kart b { font: 900 italic clamp(28px, 3.8vh, 40px)/1 var(--font-display); text-transform: uppercase; color: var(--text); white-space: nowrap; }
+.bk-gx .gx-kart { display: flex; align-items: baseline; gap: 14px; min-width: 0; padding-left: clamp(0px, calc(2 * var(--vw, 1vw)), 40px); }
+.bk-gx .gx-kart b { font: 900 italic clamp(28px, calc(3.8 * var(--vh, 1vh)), 40px)/1 var(--font-display); text-transform: uppercase; color: var(--text); white-space: nowrap; }
 .bk-gx .gx-kart span { font: 600 13px/1.2 var(--font-label); letter-spacing: 0.04em; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bk-gx .gx-state { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .bk-gx .gx-state:empty { display: none; }
@@ -225,10 +225,10 @@
 .bk-gx .gx-state .pr { display: flex; align-items: center; gap: 5px; font: 900 italic 22px/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--text); }
 .bk-gx .gx-state .pr svg { width: 18px; height: 18px; }
 .bk-gx .gx-state small { font: 700 12px/1 var(--font-label); letter-spacing: 0.06em; color: var(--bad, #ff4d4d); }
-.bk-gx .gx-bar .bk-btn { height: 52px; min-height: 48px; padding: 0 clamp(16px, 1.6vw, 28px); border-radius: 4px; font-size: 16px; }
+.bk-gx .gx-bar .bk-btn { height: 52px; min-height: 48px; padding: 0 clamp(16px, calc(1.6 * var(--vw, 1vw)), 28px); border-radius: 4px; font-size: 16px; }
 .bk-gx .gx-sec em { font: 700 12px/1 var(--font-label); font-style: normal; letter-spacing: 0.06em; color: var(--text-mute); margin-left: 8px; font-variant-numeric: tabular-nums; }
 .bk-gx .gx-bar .bk-btn.gx-sec:hover:not(:disabled) { border-color: var(--hl); }
-.bk-gx .gx-go { min-width: clamp(140px, 11vw, 200px); justify-content: center; }
+.bk-gx .gx-go { min-width: clamp(140px, calc(11 * var(--vw, 1vw)), 200px); justify-content: center; }
 
 /* short screens: shrink paddings and type, keep every feature */
 @media (max-height: 800px) {

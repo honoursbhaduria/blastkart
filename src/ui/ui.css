@@ -43,7 +43,7 @@
 .bk-preview canvas { width: 100% !important; height: 100% !important; display: block; }
 
 /* ---------------------------------------------------------------- sub-pages (garage / settings) */
-.bk-page { position: absolute; left: 4.5vw; top: 0; bottom: 0; width: min(520px, 44vw); display: flex; flex-direction: column; padding: 40px 0 32px; z-index: 2; }
+.bk-page { position: absolute; left: calc(4.5 * var(--vw, 1vw)); top: 0; bottom: 0; width: min(520px, calc(44 * var(--vw, 1vw))); display: flex; flex-direction: column; padding: 40px 0 32px; z-index: 2; }
 .bk-page-head { display: flex; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
 .bk-back {
   pointer-events: auto; flex: none; width: 48px; height: 48px; display: grid; place-items: center;
@@ -135,14 +135,14 @@
 .bk-segrow { grid-template-columns: 96px 1fr; }
 .bk-section > .bk-seg { margin: 0; }
 
-.bk-garage-meta { position: absolute; right: 4vw; top: 40px; text-align: right; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-3); }
+.bk-garage-meta { position: absolute; right: calc(4 * var(--vw, 1vw)); top: 40px; text-align: right; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-3); }
 .bk-garage-meta .big { /* race number plate */
   display: grid; place-items: center; min-width: 120px; height: 96px; padding: 0 var(--sp-4); background: var(--text); color: var(--ink-900);
   font: italic 800 88px/1 var(--font-display); box-shadow: inset 0 -8px 0 var(--pc, var(--blaze)); border-radius: var(--r-lg);
   border: var(--bd-w-strong) solid #fff8ee;
 }
 .bk-garage-meta .big span { display: none; }
-.bk-settings-side { position: absolute; right: 4.5vw; top: calc(40px + 72px); width: min(380px, 34vw); z-index: 2; }
+.bk-settings-side { position: absolute; right: calc(4.5 * var(--vw, 1vw)); top: calc(40px + 72px); width: min(380px, calc(34 * var(--vw, 1vw))); z-index: 2; }
 .bk-controls { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-2) var(--sp-3); align-items: center; font: 600 14px/1.2 var(--font-text); color: var(--text-dim); }
 .bk-key {
   justify-self: start; font: 600 12px/1 var(--font-label); letter-spacing: 0.08em; height: 26px; padding: 0 8px; display: inline-grid; place-items: center;
@@ -151,7 +151,7 @@
 }
 
 /* ---------------------------------------------------------------- pause */
-.bk-pause { pointer-events: auto; display: flex; align-items: center; justify-content: flex-start; padding-left: 7vw; background: rgba(5, 6, 9, 0.72); z-index: var(--z-overlay); }
+.bk-pause { pointer-events: auto; display: flex; align-items: center; justify-content: flex-start; padding-left: calc(7 * var(--vw, 1vw)); background: rgba(5, 6, 9, 0.72); z-index: var(--z-overlay); }
 .bk-pause .box {
   position: relative; width: 440px; display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-6);
   background: var(--bg-1); border-radius: var(--r-xl);
@@ -170,8 +170,8 @@
 
 /* ---------------------------------------------------------------- results */
 .bk-results {
-  pointer-events: auto; display: grid; grid-template-columns: minmax(380px, 0.9fr) 1.3fr; grid-template-rows: auto 1fr auto; gap: var(--sp-4) 4vw;
-  padding: 32px 4.5vw 24px; overflow-y: auto; background: rgba(9, 11, 15, 0.96); z-index: var(--z-overlay);
+  pointer-events: auto; display: grid; grid-template-columns: minmax(380px, 0.9fr) 1.3fr; grid-template-rows: auto 1fr auto; gap: var(--sp-4) calc(4 * var(--vw, 1vw));
+  padding: 32px calc(4.5 * var(--vw, 1vw)) 24px; overflow-y: auto; background: rgba(9, 11, 15, 0.96); z-index: var(--z-overlay);
   --rs-spring: cubic-bezier(0.3, 1.25, 0.5, 1);
 }
 .bk-results .bk-glass { background: var(--bg-1); border-radius: var(--r-lg); }
@@ -248,7 +248,7 @@
 .bk-results .acts .bk-btn { min-width: 200px; height: 60px; font-size: 19px; border-radius: var(--r-xl); animation: rs-up var(--t-slow) var(--ease-out) 1000ms both; }
 .bk-results .acts .bk-btn.primary { min-width: 300px; animation-delay: 1060ms; }
 @media (max-height: 820px) {
-  .bk-results { gap: 12px 3vw; padding-top: 20px; }
+  .bk-results { gap: 12px calc(3 * var(--vw, 1vw)); padding-top: 20px; }
   .rs-place b { font-size: 156px; }
   .bk-pod.p1 .blk { height: 120px; } .bk-pod.p2 .blk { height: 86px; } .bk-pod.p3 .blk { height: 64px; }
   .bk-pod .blk { padding-top: 12px; }

@@ -15,7 +15,9 @@ export interface DamageRow {
 export type DeathCause = 'kill' | 'self' | 'wall' | 'zone' | 'bomb' | 'arena';
 
 export interface DeathInfo {
-  killer: { name: string; color: string; hp: number; number?: number } | null;
+  killer: { name: string; color: string; hp: number; number?: number; kos?: number; streak?: number } | null;
+  /** screen side the fatal shot came from: -1 left, 1 right, 0 unknown (cracks + card slide from there) */
+  side?: number;
   /** killing weapon: ItemId, 'wall', or null if unknown */
   item: string | null;
   cause: DeathCause;
@@ -62,6 +64,59 @@ const TIPS = [
   'Hold fire to aim-assist onto the kart under your brackets.',
 ];
 let tipIx = Math.floor(Math.random() * TIPS.length);
+
+/** Skull split into shards (clip polygons in % of the crest box); 0-1 stay, the rest chip off after the crack. */
+const SHARDS = [
+  { poly: '30% 0,50% 0,55% 28%,46% 48%,52% 100%,0 100%,0 38%,24% 30%', dx: 0, dy: 0, rot: 0 },
+  { poly: '55% 28%,70% 36%,100% 44%,100% 100%,52% 100%,46% 48%', dx: 0, dy: 0, rot: 0 },
+  { poly: '50% 0,72% 0,64% 22%,55% 28%', dx: 1.2, dy: -1.6, rot: 38 },
+  { poly: '72% 0,100% 0,100% 44%,70% 36%,64% 22%', dx: 2.4, dy: -0.6, rot: 64 },
+  { poly: '0 0,30% 0,24% 30%,0 38%', dx: -2.2, dy: -1.2, rot: -52 },
+];
+
+/** Struck-visor crack network from (ox, oy) in a 1000x1000 box: jagged radial branches + broken rings. */
+function crackNet(ox: number, oy: number) {
+  const out: string[] = [];
+  const n = 13;
+  const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+  const rays: [number, number][][] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rnd(-0.18, 0.18);
+    const pts: [number, number][] = [[ox, oy]];
+    let r = 0;
+    let aa = a;
+    while (r < 1400) {
+      r += rnd(70, 160);
+      aa += rnd(-0.14, 0.14);
+      pts.push([ox + Math.cos(aa) * r, oy + Math.sin(aa) * r * 0.8]);
+    }
+    rays.push(pts);
+    out.push(`<path class="c" style="--d:${Math.round(rnd(0, 40))}ms" d="M${pts.map((p) => p.map((v) => v.toFixed(0)).join(' ')).join(' L')}"/>`);
+  }
+  // rings: connect neighbouring rays at a few radii (the spider-web of a struck visor)
+  for (const ring of [1, 2, 4]) {
+    for (let i = 0; i < n; i++) {
+      if (Math.random() < 0.3) continue;
+      const a = rays[i][ring];
+      const b = rays[(i + 1) % n][ring];
+      if (!a || !b) continue;
+      out.push(`<path class="c r" style="--d:${40 + ring * 20}ms" d="M${a[0].toFixed(0)} ${a[1].toFixed(0)} L${b[0].toFixed(0)} ${b[1].toFixed(0)}"/>`);
+    }
+  }
+  return out.join('');
+}
+
+/** Solid smoke-like shapes bursting out from behind the skull. */
+function burst() {
+  const out: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * 360 + Math.random() * 20;
+    const d = 0.9 + Math.random() * 0.8;
+    const s = 0.6 + Math.random() * 0.8;
+    out.push(`<i style="--a:${a.toFixed(0)}deg;--d:${d.toFixed(2)};--s:${s.toFixed(2)}"></i>`);
+  }
+  return out.join('');
+}
 
 /** Respawn ring: 3 segments (one per second), drawn as SVG arcs. */
 const RING_R = 42;
@@ -111,16 +166,18 @@ export class DeathCam {
     const out = info.seconds <= 0;
     this.total = Math.max(0.1, info.seconds);
 
-    // --- banner: skull crest slams in, huge ELIMINATED / WRECKED, then the killer card
+    // --- takeover: cracked visor over the whole screen, shattering skull, stamped word, killer card
+    const side = Math.sign(info.side ?? 0);
     let card: string;
     if (info.cause === 'kill' && k) {
       const hp = Math.max(0, Math.round(k.hp));
+      const st = Math.min(5, Math.max(0, k.streak ?? 0));
       card = `
         <div class="dk-card" style="--kc:${k.color}">
-          <span class="by">By</span>
           ${k.number !== undefined ? `<span class="no">${String(k.number).padStart(2, '0')}</span>` : ''}
-          <b class="nm">${esc(k.name)}</b>
+          <div class="who"><span class="by">Wrecked by</span><b class="nm">${esc(k.name)}</b></div>
           <span class="wp" style="--ic:${itemColor(info.item)}"><i>${icon(info.item)}</i><em>${esc(itemName(info.item))}</em></span>
+          <span class="kos"><b>KO #${Math.max(1, k.kos ?? 1)}</b>${st ? `<span class="sks">${Array.from({ length: st }, () => skullGlyph()).join('')}</span>` : ''}</span>
           <span class="khp"><span class="lbl">HP</span><span class="bar"><i style="transform:scaleX(${(hp / 100).toFixed(3)})"></i></span><b>${hp}</b></span>
         </div>`;
     } else {
@@ -128,20 +185,24 @@ export class DeathCam {
       card = `
         <div class="dk-card env">
           <span class="wp" style="--ic:${itemColor(info.item)}"><i>${icon(info.item === 'wall' ? 'wall' : info.item)}</i></span>
-          <b class="nm">${esc(t)}</b><span class="sub">${esc(sub)}</span>
+          <div class="who"><span class="by">${esc(sub)}</span><b class="nm">${esc(t)}</b></div>
         </div>`;
     }
     const word = info.cause === 'kill' && k ? 'Eliminated' : 'Wrecked';
-    const cracks = [-160, -118, -62, -20, 24, 70, 124, 168]
-      .map((a, i) => `<line x1="0" y1="0" x2="${(Math.cos((a * Math.PI) / 180) * (i % 2 ? 46 : 38)).toFixed(1)}" y2="${(Math.sin((a * Math.PI) / 180) * (i % 2 ? 30 : 40)).toFixed(1)}"/>`)
-      .join('');
+    const letters = [...word.toUpperCase()].map((c, i) => `<i style="--l:${i}">${c}</i>`).join('');
+    const ox = side === 0 ? 50 : side < 0 ? 18 : 82;
     const banner = `
-      <div class="dk-crest">
-        <svg class="dk-cracks" viewBox="-50 -50 100 100" preserveAspectRatio="none" aria-hidden="true">${cracks}</svg>
-        ${skullSvg('dk-skull')}
-      </div>
-      <div class="dk-word"><b>${word}</b></div>
-      ${card}`;
+      <svg class="dk-shatter" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">${crackNet(ox * 10, 430)}</svg>
+      <div class="dk-stage" style="--from:${side || -1}">
+        <div class="dk-burst">${burst()}</div>
+        <div class="dk-crest">
+          ${SHARDS.map((c, i) => `<div class="sh s${i}${i >= 2 ? ' chip' : ''}" style="clip-path:polygon(${c.poly});--dx:${c.dx};--dy:${c.dy};--rot:${c.rot}deg">${skullSvg('dk-skull')}</div>`).join('')}
+          <svg class="dk-vcrack" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 9 L35.6 18 L32.8 23.5 L37.4 29.6 L34.6 36"/><path d="M35.6 18 L41 15.5"/><path d="M37.4 29.6 L43.5 31"/></svg>
+          <i class="eye l"></i><i class="eye r"></i>
+        </div>
+        <div class="dk-word"><b class="w0">${letters}</b><b class="g g1" aria-hidden="true">${word}</b><b class="g g2" aria-hidden="true">${word}</b></div>
+        ${card}
+      </div>`;
     const L = info.life;
     const stats = `
       <div class="dk-life">
@@ -191,8 +252,9 @@ export class DeathCam {
     }
 
     this.el.innerHTML = `
-      <div class="dk-flash"></div>
+      <div class="dk-tint"></div>
       <div class="dk-banner${info.cause === 'kill' && k ? '' : ' env'}${calm ? '' : ' slam'}">${banner}${stats}</div>
+      <div class="dk-flash"></div>
       ${panel}
       <div class="dk-skip"><kbd>Space</kbd><span>Skip</span></div>`;
     this.el.classList.toggle('calm', calm);
@@ -344,12 +406,15 @@ export const MEDALS: Record<string, string> = {
 
 export class KoMedal {
   readonly el: HTMLElement;
+  /** full-screen tier-colour slam frame */
+  private flash: HTMLElement;
   private timer = 0;
 
   constructor(parent: HTMLElement) {
     ensureSkullCss();
     this.el = el('div', 'bk-ko');
-    parent.appendChild(this.el);
+    this.flash = el('div', 'bk-ko-flash');
+    parent.append(this.flash, this.el);
   }
 
   /** streak: quick-succession tier (1 = single KO). medals: MEDALS ids earned with this KO. */
@@ -359,8 +424,14 @@ export class KoMedal {
     const skulls = Array.from({ length: n }, (_, i) => `<i style="--s:${i}">${skullGlyph()}</i>`).join('');
     const medals = (opts.medals ?? []).map((m, i) => `<span class="md" style="--s:${i}">${esc(MEDALS[m] ?? m)}</span>`).join('');
     this.el.style.setProperty('--tc', t.color);
+    this.el.style.setProperty('--k', String(1 + Math.min(4, streak - 1) * 0.14));
+    this.flash.style.setProperty('--tc', t.color);
+    this.flash.classList.remove('on');
+    void this.flash.offsetWidth;
+    if (!reducedMotion()) this.flash.classList.add('on');
     this.el.innerHTML = `
       <div class="plate tier${Math.min(5, streak)}">
+        <div class="rays">${Array.from({ length: 10 }, (_, i) => `<i style="--a:${i * 36}deg"></i>`).join('')}</div>
         <div class="skulls">${skulls}</div>
         <div class="t"><b>${esc(t.name)}${streak === 1 ? '!' : ''}</b></div>
         <div class="v" style="--vc:${victimColor}"><i>${icon(opts.item ?? null)}</i>${skullGlyph('x')}<span>${esc(victim)}</span></div>
@@ -372,11 +443,13 @@ export class KoMedal {
     window.clearTimeout(this.timer);
     const life = 1500 + Math.min(4, streak) * 250 + (opts.medals?.length ?? 0) * 200;
     this.el.style.setProperty('--life', `${life}ms`);
-    this.timer = window.setTimeout(() => this.el.classList.remove('on'), life);
+    // the stamp stays up while .on is set (class-driven, not a timed fade); __koHold keeps it for screenshots
+    if (!(window as { __koHold?: boolean }).__koHold) this.timer = window.setTimeout(() => this.el.classList.remove('on'), life);
   }
 
   destroy() {
     window.clearTimeout(this.timer);
     this.el.remove();
+    this.flash.remove();
   }
 }

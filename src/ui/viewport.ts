@@ -4,13 +4,16 @@
 //   *largest* viewport (toolbars hidden), so full-height layers use these instead of vh.
 // - --ui-scale: min(1, w / 1280, h / 720) — the UI is laid out for >= 1280x720; smaller windows and phones in
 //   landscape get the whole UI zoomed down proportionally instead of clipping. html.bk-scaled is set when < 1.
-//   --lw / --lh are the logical (pre-zoom) viewport size for full-screen layers inside the zoomed UI.
+//   --lw / --lh are the logical (pre-zoom) viewport size for full-screen layers inside the zoomed UI, --vw / --vh
+//   1% of it (menu CSS uses calc(N * var(--vw, 1vw)) instead of Nvw).
 // - html.bk-short (<= 760 high), html.bk-tiny (<= 520 high), html.bk-narrow (<= 1100 wide) for layout tweaks.
 // Recomputed live on resize / orientation change / visualViewport resize.
 
 export const DESIGN_W = 1280;
 export const DESIGN_H = 720;
+export const TOUCH_DESIGN_H = 640;
 const MIN_SCALE = 0.5;
+const coarse = typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || /[?&]touch=1\b/.test(location.search));
 
 let scale = 1;
 export const uiScale = () => scale;
@@ -25,7 +28,9 @@ function measure(): { w: number; h: number } {
 
 function apply() {
   const { w, h } = measure();
-  const s = Math.max(MIN_SCALE, Math.min(1, w / DESIGN_W, h / DESIGN_H));
+  // phones / tablets: lay out for 640 high (compact landing) so thumb targets stay ~10% bigger than at 720
+  const dh = coarse ? TOUCH_DESIGN_H : DESIGN_H;
+  const s = Math.max(MIN_SCALE, Math.min(1, w / DESIGN_W, h / dh));
   scale = Math.round(s * 1000) / 1000;
   const r = document.documentElement;
   const st = r.style;
@@ -35,10 +40,15 @@ function apply() {
   st.setProperty('--ui-unscale', String(Math.round((1 / scale) * 10000) / 10000));
   st.setProperty('--lw', `${(w / scale).toFixed(2)}px`);
   st.setProperty('--lh', `${(h / scale).toFixed(2)}px`);
+  // viewport units for the zoomed menu layers: inside a zoomed box the browser's vw/vh stay *physical* (so 22vw
+  // would shrink twice). UI CSS writes calc(N * var(--vw, 1vw)) to get N% of the logical viewport instead.
+  st.setProperty('--vw', `${(w / scale / 100).toFixed(3)}px`);
+  st.setProperty('--vh', `${(h / scale / 100).toFixed(3)}px`);
   r.classList.toggle('bk-scaled', scale < 1);
   r.classList.toggle('bk-short', h <= 760);
   r.classList.toggle('bk-tiny', h <= 520);
   r.classList.toggle('bk-narrow', w <= 1100);
+  r.classList.toggle('bk-compact', h / scale < 700); // logical height: only phones in landscape get here
 }
 
 let raf = 0;

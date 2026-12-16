@@ -421,20 +421,39 @@ function nextAchievement() {
 }
 
 // ------------------------------------------------------------------ in-match callouts
+/*
+ * One in-match callout system, three sizes:
+ *   big    - stamped centre-top banner with an icon block and a slam (GET READY, BACK IN, CORE CAPTURED, FINAL MINUTE,
+ *            KO streak stamps). One at a time.
+ *   normal - centre-top banner (UNSTUCK, ZONE CLOSING, YOU TAKE THE LEAD). Up to two under a big one.
+ *   minor  - small left-side feed line above the minimap (+ CAROM, X JOINED, X HAS THE BOMB). Up to four.
+ * The centre lane is a priority queue: nothing ever overlaps (flex column), a higher-priority callout bumps the
+ * lowest visible one, lower ones wait (and are dropped if they go stale). Team colour via `color`.
+ * Tone and size are guessed from the text when omitted, so `ctx.toast('CORE CAPTURED!')` just works.
+ */
 
 export type CalloutTone = 'neutral' | 'good' | 'reward' | 'warn' | 'bad';
+export type CalloutSize = 'big' | 'normal' | 'minor';
 export interface CalloutOpts {
   tone?: CalloutTone;
+  size?: CalloutSize;
+  /** 0..5; default big 3, bad/warn/reward 2, others 1. Higher bumps lower. */
+  priority?: number;
+  /** team / kart colour for the block + underline (overrides the tone colour) */
+  color?: string;
   icon?: string;
-  /** tiny label above the text ("Challenge complete") */
+  /** tiny label above the text ("Challenge complete", "Streak") */
   eyebrow?: string;
+  /** small tag after the text ("SHIELD 2s") */
+  sub?: string;
   /** right-hand value (e.g. coin amount); `valueIcon` sits before it */
   value?: string;
   valueIcon?: string;
-  /** defaults to the HUD's toast slot (centre-top), else a fixed layer */
+  /** centre lane host; defaults to the HUD's toast slot (centre-top), else a fixed layer */
   host?: HTMLElement;
-  /** ms, default 2200 */
+  /** ms on screen; default big 2400, normal 2000, minor 3200 */
   duration?: number;
+  /** existing SfxName, or null for silence; default per tone/size */
   sfx?: string | null;
 }
 
@@ -445,22 +464,39 @@ const TONE_ICON: Record<CalloutTone, string> = {
   warn: NOTIFY_ICONS.warn,
   bad: NOTIFY_ICONS.error,
 };
+/** subtle existing one-shots; minor feed lines are silent (the event itself usually has a sound) */
+const TONE_SFX: Record<CalloutTone, string | null> = {
+  neutral: null,
+  good: 'item_slot',
+  reward: 'pickup',
+  warn: 'count_tick',
+  bad: 'shield_hit',
+};
 
-/** best guess at a tone from the (upper-case) mode / match strings, so `ctx.toast(text)` needs no changes */
+/** best guess at a tone from the (upper-case) mode / match strings */
 export function calloutTone(text: string): CalloutTone {
   const t = text.toUpperCase();
-  if (/RETURN IT|BOUNTY ON YOU|GOT THE BOMB|TANKS FULL|STUCK\?|ZONE CLOSING|FINAL COLLAPSE|WALL SURGE|RECONNECT|PIT BAY MOVING|JAMMED/.test(t)) return 'warn';
+  if (/RETURN IT|BOUNTY ON YOU|GOT THE BOMB|TANKS FULL|STUCK\?|ZONE CLOSING|FINAL COLLAPSE|WALL SURGE|RECONNECT|PIT BAY MOVING|JAMMED|FINAL MINUTE|LEFT$|SECONDS/.test(t)) return 'warn';
   if (/LOST|ELIMINATED|STOLEN|SPILLED|DROPPED|BLEW UP|BOOM|WAS TAKEN|YANKED|PUSHED OFF|OUT —|NO LIVES|REMOVED|CLOSED/.test(t)) return 'bad';
-  if (/\+\d|WIN|CLAIMED|CAPTURED|BANKED|^STOLE |LAST KART|FULL TANK|CHALLENGE/.test(t)) return 'reward';
-  if (/^YOU |YOU HAVE|RETURNED|IS HOME|HANDOFF|HANDED|PASSED|UNSTUCK|^RESET|NEW PIT BAY|YOU ARE HOST/.test(t)) return 'good';
+  if (/\+\d|WIN|CLAIMED|CAPTURED|BANKED|^STOLE |LAST KART|FULL TANK|CHALLENGE|DOUBLE|TRIPLE|STREAK/.test(t)) return 'reward';
+  if (/^YOU |YOU HAVE|RETURNED|IS HOME|HANDOFF|HANDED|PASSED|UNSTUCK|^RESET|NEW PIT BAY|YOU ARE HOST|BACK IN|^GO/.test(t)) return 'good';
   return 'neutral';
 }
+/** best guess at a size: match-defining moments stamp big, other karts' business goes to the side feed */
+export function calloutSize(text: string): CalloutSize {
+  const t = text.toUpperCase();
+  if (/CAPTURED|WINS|^ROUND \d|^YOU WIN ROUND|LAST KART|FINAL COLLAPSE|GOT THE BOMB|^YOU HAVE THE CORE|HANDOFF — YOU|FINAL MINUTE|GET READY|BACK IN|ELIMINATED|^BOOM/.test(t)) return 'big';
+  if (/^\+ |JOINED|LEFT THE MATCH|HOST MIGRATED|HAS THE BOMB|BLEW UP| OUT — |OWNS THE SPOTLIGHT|HAS THE .* CORE|HANDED TO|NEW PIT BAY|PIT BAY MOVING|TAKES THE LEAD$|FULL TANK \+/.test(t) && !/^YOU/.test(t)) return 'minor';
+  return 'normal';
+}
 
+interface Live { el: HTMLElement; pri: number; big: boolean; key: string; n: number; timer: number; dur: number }
+interface Pending { text: string; o: CalloutOpts; pri: number; big: boolean; at: number }
 let calloutLayer: HTMLElement | null = null;
-const calloutRecent = new Map<string, { el: HTMLElement; n: number; timer: number }>();
+let lane: { host: HTMLElement; live: Live[]; queue: Pending[] } | null = null;
+const LANE_MAX = 2;
 
-/** Short, punchy centre-top banner for in-match events (KO streaks, unstuck, objective events). */
-export function callout(text: string, o: CalloutOpts = {}) {
+function laneHost(o: CalloutOpts) {
   let host = o.host ?? document.querySelector<HTMLElement>('.bk-hud .bk-toasts');
   if (!host || !host.isConnected) {
     if (!calloutLayer || !calloutLayer.isConnected) {
@@ -470,38 +506,152 @@ export function callout(text: string, o: CalloutOpts = {}) {
     }
     host = calloutLayer;
   }
+  if (!lane || lane.host !== host) lane = { host, live: [], queue: [] };
+  return lane;
+}
+
+function calloutEl(text: string, o: CalloutOpts, tone: CalloutTone, cls: string) {
+  const c = document.createElement('div');
+  c.className = `${cls} ${cls}-${tone}`;
+  c.setAttribute('role', 'status');
+  if (o.color) c.style.setProperty('--k', o.color);
+  c.innerHTML = `<span class="ntc-ic">${o.icon ?? TONE_ICON[tone]}</span><span class="ntc-tx">${o.eyebrow ? `<small>${esc(o.eyebrow)}</small>` : ''}<b>${esc(text)}</b></span>${
+    o.sub ? `<span class="ntc-sub">${esc(o.sub)}</span>` : ''
+  }${o.value ? `<span class="ntc-v">${o.valueIcon ?? ''}<b>${esc(o.value)}</b></span>` : ''}<em class="ntc-n"></em>`;
+  return c;
+}
+
+function bump(el: HTMLElement, n: number) {
+  el.querySelector('.ntc-n')!.textContent = `x${n}`;
+  el.classList.remove('bump');
+  void el.offsetWidth;
+  el.classList.add('bump');
+}
+
+function laneOut(L: NonNullable<typeof lane>, x: Live, fast = false) {
+  clearTimeout(x.timer);
+  L.live = L.live.filter((y) => y !== x);
+  x.el.classList.add('out');
+  if (fast) x.el.classList.add('fast');
+  setTimeout(() => {
+    x.el.remove();
+    laneDrain(L);
+  }, fast ? 120 : 240);
+  laneDepth(L);
+}
+function laneDepth(L: NonNullable<typeof lane>) {
+  // the big stamp sits on top (CSS order); normals under it, the newest one full size, older ones compressed
+  const normals = L.live.filter((x) => !x.big);
+  normals.forEach((x, i) => (x.el.dataset.d = String(normals.length - 1 - i)));
+  L.live.filter((x) => x.big).forEach((x) => (x.el.dataset.d = '0'));
+}
+function laneDrain(L: NonNullable<typeof lane>) {
+  const now = performance.now();
+  if (now < heldUntil) return;
+  // stale low-priority events are dropped instead of arriving late
+  L.queue = L.queue.filter((p) => p.pri >= 3 || now - p.at < 2500);
+  L.queue.sort((a, b) => b.pri - a.pri || a.at - b.at);
+  while (L.queue.length) {
+    const p = L.queue[0];
+    if (!laneFits(L, p)) break;
+    L.queue.shift();
+    laneShow(L, p);
+  }
+}
+function laneFits(L: NonNullable<typeof lane>, p: { big: boolean }) {
+  if (p.big) return !L.live.some((x) => x.big);
+  return L.live.filter((x) => !x.big).length < LANE_MAX;
+}
+function laneShow(L: NonNullable<typeof lane>, p: Pending) {
+  const tone = p.o.tone ?? calloutTone(p.text);
+  const dur = p.o.duration ?? (p.big ? 2400 : 2000);
+  const c = calloutEl(p.text, p.o, tone, 'ntc');
+  if (p.big) c.classList.add('big');
+  L.host.prepend(c);
+  const sfx = p.o.sfx === undefined ? (p.big ? (TONE_SFX[tone] ?? 'mount_click') : TONE_SFX[tone]) : p.o.sfx;
+  if (sfx) uiSfx(sfx);
+  const x: Live = { el: c, pri: p.pri, big: p.big, key: `${tone}|${p.text}`, n: 1, timer: 0, dur };
+  x.timer = window.setTimeout(() => laneOut(L, x), dur);
+  L.live.push(x);
+  laneDepth(L);
+}
+
+let heldUntil = 0;
+let holdTimer = 0;
+/**
+ * Clears the centre lane for `ms` (the KO medal owns that spot): visible callouts fade, new ones queue
+ * and arrive afterwards (stale low-priority ones are dropped). Minor feed lines are unaffected.
+ */
+export function holdCallouts(ms: number) {
+  const L = laneHost({});
+  heldUntil = Math.max(heldUntil, performance.now() + ms);
+  L.host.classList.add('ntc-held');
+  clearTimeout(holdTimer);
+  holdTimer = window.setTimeout(() => {
+    L.host.classList.remove('ntc-held');
+    laneDrain(L);
+  }, heldUntil - performance.now());
+}
+
+/** Centre-top banner (big / normal) or side-feed line (minor) for an in-match event. */
+export function callout(text: string, o: CalloutOpts = {}) {
+  const size = o.size ?? calloutSize(text);
+  if (size === 'minor') return void feedLine(text, o);
+  const L = laneHost(o);
   const tone = o.tone ?? calloutTone(text);
-  const dur = o.duration ?? 2200;
+  const big = size === 'big';
+  const pri = o.priority ?? (big ? 3 : tone === 'bad' || tone === 'warn' || tone === 'reward' ? 2 : 1);
+  // the same callout again while it is up: "x2" and a fresh timer
+  const key = `${tone}|${text}`;
+  const same = L.live.find((x) => x.key === key && !x.el.classList.contains('out'));
+  if (same) {
+    bump(same.el, ++same.n);
+    clearTimeout(same.timer);
+    same.timer = window.setTimeout(() => laneOut(L, same), same.dur);
+    return;
+  }
+  const p: Pending = { text, o, pri, big, at: performance.now() };
+  if (performance.now() < heldUntil) return void L.queue.push(p);
+  if (laneFits(L, p)) return laneShow(L, p);
+  // full: bump the lowest-priority visible one of the same class if this one matters more, else wait
+  const rival = L.live.filter((x) => x.big === big).sort((a, b) => a.pri - b.pri)[0];
+  if (rival && rival.pri < pri) {
+    laneOut(L, rival, true);
+    return laneShow(L, p);
+  }
+  L.queue.push(p);
+}
+
+let feed: HTMLElement | null = null;
+const feedRecent = new Map<string, { el: HTMLElement; n: number; timer: number }>();
+/** Minor event: a small slanted line in the left-side feed above the minimap (max 4, newest at the bottom). */
+export function feedLine(text: string, o: CalloutOpts = {}) {
+  const hud = document.querySelector<HTMLElement>('.bk-hud');
+  if (!feed || !feed.isConnected || (hud && feed.parentElement !== hud)) {
+    feed?.remove();
+    feed = document.createElement('div');
+    feed.className = hud ? 'ntf-feed' : 'ntf-feed ntf-fixed';
+    (hud ?? document.body).appendChild(feed);
+  }
+  const tone = o.tone ?? calloutTone(text);
+  const dur = o.duration ?? 3200;
   const key = `${tone}|${text}`;
   const out = (el: HTMLElement) => {
     el.classList.add('out');
     setTimeout(() => el.remove(), 260);
   };
-  const prev = calloutRecent.get(key);
+  const prev = feedRecent.get(key);
   if (prev && prev.el.isConnected && !prev.el.classList.contains('out')) {
-    prev.n++;
-    prev.el.querySelector('.ntc-n')!.textContent = `x${prev.n}`;
-    prev.el.classList.remove('bump');
-    void prev.el.offsetWidth;
-    prev.el.classList.add('bump');
+    bump(prev.el, ++prev.n);
     clearTimeout(prev.timer);
-    prev.timer = window.setTimeout(() => (out(prev.el), calloutRecent.delete(key)), dur);
+    prev.timer = window.setTimeout(() => (out(prev.el), feedRecent.delete(key)), dur);
     return;
   }
-  const c = document.createElement('div');
-  c.className = `ntc ntc-${tone}`;
-  c.setAttribute('role', 'status');
-  c.innerHTML = `<span class="ntc-ic">${o.icon ?? TONE_ICON[tone]}</span><span class="ntc-tx">${o.eyebrow ? `<small>${esc(o.eyebrow)}</small>` : ''}<b>${esc(text)}</b></span>${
-    o.value ? `<span class="ntc-v">${o.valueIcon ?? ''}<b>${esc(o.value)}</b></span>` : ''
-  }<em class="ntc-n"></em>`;
-  host.prepend(c);
-  const live = [...host.querySelectorAll<HTMLElement>('.ntc:not(.out)')];
-  live.slice(3).forEach(out);
-  live.forEach((x, i) => (x.dataset.d = String(i)));
-  const sfx = o.sfx === undefined ? (tone === 'warn' ? 'count_tick' : null) : o.sfx;
-  if (sfx) uiSfx(sfx);
-  const rec = { el: c, n: 1, timer: window.setTimeout(() => (out(c), calloutRecent.get(key)?.el === c && calloutRecent.delete(key)), dur) };
-  calloutRecent.set(key, rec);
+  const c = calloutEl(text, o, tone, 'ntf');
+  feed.appendChild(c);
+  [...feed.querySelectorAll<HTMLElement>('.ntf:not(.out)')].reverse().slice(4).forEach(out);
+  if (o.sfx) uiSfx(o.sfx);
+  feedRecent.set(key, { el: c, n: 1, timer: window.setTimeout(() => (out(c), feedRecent.get(key)?.el === c && feedRecent.delete(key)), dur) });
 }
 
 // ------------------------------------------------------------------ dev showcase: window.__notifyDemo(which?)
@@ -519,7 +669,7 @@ function notifyDemo(which: string = 'toasts') {
     { kind: 'error', title: 'Room not found', body: 'Check the code and try again' },
     { kind: 'error', eyebrow: 'Connection', title: 'Connection lost', body: 'Back to the garage', icon: NOTIFY_ICONS.signal },
   ];
-  const fire = (list: NotifyOpts[]) => list.forEach((t, i) => setTimeout(() => notify({ duration: 60000, important: true, ...t }), i * 180));
+  const fire = (list: NotifyOpts[]) => list.forEach((t) => notify({ duration: 60000, important: true, ...t }));
   switch (which) {
     case 'toasts':
       return fire(toasts.slice(0, 3));
@@ -535,12 +685,28 @@ function notifyDemo(which: string = 'toasts') {
       return achievement({ eyebrow: 'Level up', title: 'Level 5', body: 'Unlocked: Carbon Rims · +100 coins', icon: NOTIFY_ICONS.level, hold: 60000 });
     case 'callouts': {
       const list: [string, CalloutOpts?][] = [
-        ['DOUBLE KO', { tone: 'reward', eyebrow: 'Streak' }],
+        ['CORE CAPTURED!', { color: '#ff6a1a', eyebrow: 'Blaze scores' }],
         ['UNSTUCK'],
-        ['CORE CAPTURED!'],
+        ['FINAL MINUTE'],
+        ['ZONE CLOSING'],
+        ['+ CAROM', { icon: UI_ICONS.bolt }],
+        ['NITRO_JO JOINED'],
+        ['ION HAS THE BLAZE CORE', { color: '#19d3ff' }],
+        ['DRIFT.KING TAKES THE LEAD'],
       ];
-      return list.forEach(([t, c], i) => setTimeout(() => callout(t, { duration: 60000, ...c }), i * 220));
+      return list.forEach(([t, c]) => callout(t, { duration: 60000, ...c }));
     }
+    case 'clear':
+      document.querySelectorAll('.nt, .nt-ach-wrap, .ntc, .ntf').forEach((e) => e.remove());
+      if (lane) for (const x of lane.live) clearTimeout(x.timer);
+      lane = null;
+      feedRecent.clear();
+      recent.clear();
+      return;
+    case 'spawn':
+      return callout('GET READY', { size: 'big', tone: 'neutral', sub: 'FIRST TO 10 KOs', duration: 60000 });
+    case 'respawn':
+      return callout('BACK IN', { size: 'big', tone: 'good', sub: 'SHIELD 2s', duration: 60000 });
   }
 }
 (window as unknown as { __notifyDemo: typeof notifyDemo }).__notifyDemo = notifyDemo;

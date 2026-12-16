@@ -12,6 +12,9 @@ import { notify, achievement, pushInbox, removeInbox } from './notify';
 import { openPopup, type PopupHandle } from './popup';
 import { MODES } from '../game/modes';
 import { MAPS } from '../game/maps';
+import { BODIES } from '../game/cosmetics';
+import { staticThumb } from './thumbStatic';
+import { rankEmblem } from './landing';
 import {
   apiBase,
   checkName,
@@ -21,6 +24,7 @@ import {
   friendAction,
   getAccount,
   getFriends,
+  getPlayerCard,
   inviteFriend,
   loadFriends,
   queueInvite,
@@ -28,6 +32,7 @@ import {
   serverConfig,
   signOut,
   type FriendRow,
+  type PlayerCard,
   type SearchResult,
 } from '../net/account';
 import type { SFriend, SInvite } from '../net/client';
@@ -138,6 +143,21 @@ window.addEventListener('bka:social', (e) => {
     notify({ kind: 'social', eyebrow: 'New friend', icon: X.friends, title: `${m.from.name} is your friend now`, sub: m.from.gameId });
     removeInbox(`fr-${m.from.gameId}`);
   } else removeInbox(`fr-${m.from.gameId}`);
+});
+// friends coming online / going offline: short toasts, rate-limited (per friend every 10 min, at most 3 a minute)
+const seenPresence = new Map<string, number>();
+let presenceBurst: number[] = [];
+window.addEventListener('bka:presence', (e) => {
+  const d = (e as CustomEvent<{ gameId: string; name: string; from: string; to: string }>).detail;
+  const came = d.from === 'offline' && d.to !== 'offline';
+  const went = d.from !== 'offline' && d.to === 'offline';
+  if (!came && !went) return;
+  const now = Date.now();
+  presenceBurst = presenceBurst.filter((t) => now - t < 60000);
+  if (now - (seenPresence.get(d.gameId) ?? 0) < 600000 || presenceBurst.length >= 3) return;
+  seenPresence.set(d.gameId, now);
+  presenceBurst.push(now);
+  notify({ kind: 'social', eyebrow: came ? 'Friend online' : 'Friend offline', icon: X.friends, title: came ? `${d.name} is online` : `${d.name} went offline`, duration: 3500 });
 });
 // requests answered elsewhere drop their inbox row
 window.addEventListener('bka:friends', () => {
@@ -749,6 +769,145 @@ export function openAccountPopup(o: { onNamePicked?(name: string): void } = {}) 
   return p;
 }
 
+// ------------------------------------------------------------------ player profile card
+const fmtN = (n: number) => n.toLocaleString('en-US');
+const ago = (t: number) => {
+  const d = Math.floor((Date.now() - t) / 86400000);
+  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 31 ? `${d} days ago` : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+};
+const placeTxt = (n: number) => (n === 0 ? '1st' : n === 1 ? '2nd' : n === 2 ? '3rd' : `${n + 1}th`);
+const activity = (c: { status: string; mode?: string; room?: string }) =>
+  c.status === 'match' ? `In a match${c.mode ? ` · ${modeName(c.mode)}` : ''}` : c.status === 'lobby' ? (c.room ? `In lobby ${c.room}` : `In a lobby${c.mode ? ` · ${modeName(c.mode)}` : ''}`) : STATUS_LABEL[c.status] ?? 'Offline';
+
+let cardOpen: PopupHandle | null = null;
+/**
+ * A pilot's profile card: identity (name, game ID, rank, level), live activity with JOIN, their kart, career, last
+ * matches, badges, friends since / mutual friends, and the actions that fit the relation (invite / join / remove /
+ * add / accept). Opened from friends rows and search results.
+ */
+export function openPlayerCard(gameId: string, o: { onInvite?(f: FriendRow): void } = {}) {
+  cardOpen?.close();
+  const p = openPopup({
+    title: 'Pilot',
+    kicker: gameId,
+    icon: I.user,
+    size: 'md',
+    className: 'np-pop pc-pop',
+    body: '<div class="pcd"><div class="fr-state"><span class="fr-spin" aria-hidden="true"></span><b>Loading pilot…</b></div></div>',
+    actions: [{ label: 'Close' }],
+    onClose: () => (cardOpen = null),
+  });
+  cardOpen = p;
+  const box = p.q('.pcd');
+  let armed = false;
+  let busy = false;
+  const load = async () => {
+    const r = await getPlayerCard(gameId);
+    if (!p.el.isConnected) return;
+    if (!r.ok) {
+      box.innerHTML = `<div class="fr-state bad"><b>${esc(r.error === 'not_found' ? 'No pilot with that game ID' : errLine(r.error))}</b>${r.error === 'not_found' ? '' : '<button type="button" class="fr-btn" data-pc="retry">Retry</button>'}</div>`;
+      box.querySelector('[data-pc=retry]')?.addEventListener('click', () => void load());
+      return;
+    }
+    draw(r.card);
+  };
+  const draw = (c: PlayerCard) => {
+    const pr = c.profile;
+    const rank = pr?.rank || 'Rookie';
+    const st = pr?.stats;
+    const body = pr ? BODIES[pr.kart.body] ?? BODIES[0] : null;
+    const kartImg = body ? staticThumb(`body:${body.id}@kart`) : null;
+    const pct = pr ? Math.min(100, (pr.xp / Math.max(1, pr.xpNext)) * 100) : 0;
+    const winPct = st && st.matches ? `${Math.round((st.wins / st.matches) * 100)}%` : '—';
+    const friendRow: FriendRow = { gameId: c.gameId, name: c.name, status: c.status, room: c.room, mode: c.mode };
+    const canJoin = c.relation === 'friend' && !!c.room;
+    const acts =
+      c.relation === 'self'
+        ? '<span class="fr-tag">This is you</span>'
+        : c.relation === 'friend'
+          ? `${canJoin ? `<button type="button" class="ac-btn primary" data-pc="join">Join ${esc(c.room!)}</button>` : ''}${c.status !== 'offline' && !canJoin ? '<button type="button" class="ac-btn primary" data-pc="invite">Invite to room</button>' : ''}<button type="button" class="ac-btn ac-out${armed ? ' armed' : ''}" data-pc="remove">${armed ? 'Tap again to remove' : 'Remove friend'}</button>`
+          : c.relation === 'incoming'
+            ? '<button type="button" class="ac-btn primary" data-pc="accept">Accept request</button><button type="button" class="ac-btn" data-pc="decline">Decline</button>'
+            : c.relation === 'outgoing'
+              ? '<span class="fr-tag">Request sent</span><button type="button" class="ac-btn" data-pc="cancel">Cancel request</button>'
+              : '<button type="button" class="ac-btn primary" data-pc="add">Add friend</button>';
+    p.el.querySelector('.pp-head h3')!.textContent = c.name;
+    p.el.querySelector('.pp-kick')!.textContent = c.demo ? 'Demo pilot' : 'Pilot profile';
+    box.innerHTML = `
+      <div class="pcd-hero st-${c.status}" style="--pc:${esc(pr?.kart.paint ?? '#2a313b')}">
+        <span class="pcd-num" aria-hidden="true">${pr ? pr.kart.number : ''}</span>
+        ${kartImg ? `<img class="pcd-kart" src="${esc(kartImg)}" alt="" draggable="false">` : ''}
+        <div class="pcd-id">
+          <b class="pcd-name">${esc(c.name)}</b>
+          <span class="pcd-rank" data-rank="${esc(rank.toLowerCase())}">${rankEmblem(rank)}<span>${esc(rank)}</span>${pr ? `<em>LV ${pr.level}</em>` : ''}</span>
+          <span class="pcd-gid"><b>${esc(c.gameId)}</b><button type="button" class="fr-copy" data-pc="copy">Copy</button></span>
+        </div>
+      </div>
+      ${pr ? `<span class="ps-bar pcd-bar"><i style="--f:${pct / 100}"></i></span>` : ''}
+      <div class="pcd-live st-${c.status}"><i class="fr-dot"></i><b>${esc(c.relation === 'friend' || c.relation === 'self' ? activity(c) : STATUS_LABEL[c.status] ?? 'Offline')}</b>${
+        c.since ? `<small>Friends since ${esc(ago(c.since))}</small>` : ''
+      }${c.relation !== 'self' ? `<small>${c.mutual ? `${c.mutual} mutual friend${c.mutual > 1 ? 's' : ''}` : 'No mutual friends'}</small>` : ''}</div>
+      ${
+        pr
+          ? `<div class="pcd-grid">
+        <div class="pcd-stats">${[
+          ['Matches', st!.matches ? fmtN(st!.matches) : '—'],
+          ['Wins', st!.wins ? fmtN(st!.wins) : '—'],
+          ['Win %', winPct],
+          ['KOs', st!.kills ? fmtN(st!.kills) : '—'],
+        ]
+          .map(([k, v]) => `<div class="ps-tile"><b>${v}</b><small>${k}</small></div>`)
+          .join('')}</div>
+        <div class="pcd-recent"><span class="ps-k">Last matches</span>${
+          pr.recent.length
+            ? `<ol>${pr.recent
+                .map((m) => `<li><b class="ps-pl p${Math.min(m.position, 3)}">${placeTxt(m.position)}</b><span>${esc(modeName(m.mode))}<small>${esc(mapName(m.map) || m.map)}</small></span><em>${m.kills} KO</em></li>`)
+                .join('')}</ol>`
+            : '<p class="ps-muted">No matches yet</p>'
+        }</div>
+      </div>
+      ${pr.badges.length ? `<div class="pcd-badges"><span class="ps-k">Badges <b>${pr.badges.length}</b></span><span class="pcd-bl">${pr.badges.map((b) => `<em>${esc(b)}</em>`).join('')}</span></div>` : ''}`
+          : '<p class="pp-p pcd-none">This pilot has not shared a profile yet. Stats show up after their next race.</p>'
+      }
+      <div class="pcd-acts">${acts}</div>`;
+    bindCopy(box.querySelector('[data-pc=copy]')!, () => c.gameId);
+    box.querySelectorAll<HTMLButtonElement>('.pcd-acts [data-pc]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        const k = b.dataset.pc!;
+        if (busy) return;
+        if (k === 'join') return p.close(), joinRoom(c.room!);
+        if (k === 'invite') return p.close(), o.onInvite?.(friendRow);
+        if (k === 'remove' && !armed) {
+          armed = true;
+          draw(c);
+          setTimeout(() => {
+            if (armed && p.el.isConnected) {
+              armed = false;
+              draw(c);
+            }
+          }, 4000);
+          return;
+        }
+        const kind = k === 'add' ? 'request' : k === 'cancel' ? 'remove' : (k as 'accept' | 'decline' | 'remove');
+        busy = true;
+        b.disabled = true;
+        const r = await friendAction(kind, c.gameId);
+        busy = false;
+        armed = false;
+        if (!r.ok) {
+          b.disabled = false;
+          return void notify({ kind: 'warn', title: errLine(r.data.error), important: true });
+        }
+        if (k === 'remove') notify({ kind: 'info', icon: X.friends, title: `${c.name} removed from friends` });
+        if (k === 'add') notify({ kind: 'success', icon: X.friends, title: `Request sent to ${c.name}` });
+        void load();
+      }),
+    );
+  };
+  void load();
+  return p;
+}
+
 // ------------------------------------------------------------------ friends sheet
 export interface FriendsPanel {
   draw(): void;
@@ -785,13 +944,14 @@ export function mountFriends(host: HTMLElement, o: { onInvite(f: FriendRow): voi
   const row = (f: { gameId: string; name: string }, right: string, sub: string, status = '') =>
     `<li class="fr-row${status ? ` st-${status}` : ''}" data-gid="${esc(f.gameId)}">
       <i class="fr-dot" aria-hidden="true"></i>
-      <span class="fr-who"><b>${esc(f.name)}</b><small>${sub}</small></span>
+      <button type="button" class="fr-who" data-act="card" title="View profile"><b>${esc(f.name)}</b><small>${sub}</small></button>
       <span class="fr-acts">${right}</span>
     </li>`;
   const statusLine = (f: FriendRow) => {
-    const st = `<em class="fr-st">${STATUS_LABEL[f.status] ?? 'Offline'}</em>`;
-    if (f.room) return `${st} · ${esc(modeName(f.mode))} · Room ${esc(f.room)}`;
-    return `${st} · ${esc(f.gameId)}`;
+    const st = `<em class="fr-st">${esc(f.status === 'offline' || f.status === 'online' ? STATUS_LABEL[f.status] : activity(f))}</em>`;
+    const lv = f.level ? `LV ${f.level}${f.rank ? ` ${esc(f.rank)}` : ''}` : esc(f.gameId);
+    if (f.room) return `${st} · ${esc(modeName(f.mode))} · ${lv}`;
+    return `${st} · ${lv}`;
   };
   const removeBtn = (f: FriendRow) =>
     armed.has(f.gameId)
@@ -931,6 +1091,7 @@ export function mountFriends(host: HTMLElement, o: { onInvite(f: FriendRow): voi
     const gid = b.closest<HTMLElement>('[data-gid]')?.dataset.gid;
     if (!gid || busy.has(gid)) return;
     const f = getFriends().friends.find((x) => x.gameId === gid);
+    if (act === 'card') return void openPlayerCard(gid, { onInvite: o.onInvite });
     if (act === 'join' && f?.room) return joinRoom(f.room);
     if (act === 'invite' && f) return o.onInvite(f);
     if (act === 'keep') {
@@ -1127,24 +1288,37 @@ export function attachLobbyInvite(): () => void {
       size: 'sm',
       className: 'np-pop fr-invpop',
       root: document.body,
-      body: '<ul class="fr-list fr-inv"><li class="fr-note">Loading…</li></ul>',
+      body: '<p class="pp-p fr-invsum"></p><ul class="fr-list fr-inv"><li class="fr-note">Loading…</li></ul>',
       actions: [{ label: 'Done', primary: true }],
       onClose: () => (pop = null),
     });
     const p = pop;
     const draw = () => {
       if (!p.el.isConnected) return;
-      const list = getFriends().friends;
+      const code = host.closest('.tlb-code')?.querySelector('b')?.textContent?.trim() ?? '';
+      // here first, then online (invitable), then offline
+      const order = (f: FriendRow) => (code && f.room === code ? 0 : f.status === 'offline' ? 2 : 1);
+      const list = [...getFriends().friends].sort((a, b) => order(a) - order(b));
       const ul = p.q('.fr-inv');
+      const on = list.filter((f) => f.status !== 'offline').length;
+      p.q('.fr-invsum').textContent = list.length ? `${on} of ${list.length} friends online` : '';
       ul.innerHTML = list.length
         ? list
-            .map(
-              (f) => `<li class="fr-row st-${f.status}" data-gid="${esc(f.gameId)}"><i class="fr-dot"></i><span class="fr-who"><b>${esc(f.name)}</b><small>${STATUS_LABEL[f.status]}</small></span><span class="fr-acts">${
-                sent.has(f.gameId) ? '<span class="fr-tag">Sent</span>' : f.status === 'offline' ? '' : '<button type="button" class="fr-btn primary" data-act="inv">Invite</button>'
-              }</span></li>`,
-            )
+            .slice(0, 8)
+            .map((f) => {
+              const here = !!code && f.room === code;
+              const right = here
+                ? `<span class="fr-tag ok">${I.check}In this room</span>`
+                : sent.has(f.gameId)
+                  ? '<span class="fr-tag">Invite sent</span>'
+                  : f.status === 'offline'
+                    ? '<span class="fr-tag">Offline</span>'
+                    : '<button type="button" class="fr-btn primary" data-act="inv">Invite</button>';
+              const sub = here ? 'Joined' : f.status === 'offline' ? 'Offline' : esc(activity(f));
+              return `<li class="fr-row st-${f.status}" data-gid="${esc(f.gameId)}"><i class="fr-dot"></i><span class="fr-who"><b>${esc(f.name)}</b><small>${sub}</small></span><span class="fr-acts">${right}</span></li>`;
+            })
             .join('')
-        : '<li class="fr-note">No friends yet. Add pilots from FRIENDS in the menu</li>';
+        : '<li class="fr-note">No friends yet. Add pilots from FRIENDS in the menu, or share the room code</li>';
       ul.querySelectorAll<HTMLButtonElement>('[data-act=inv]').forEach((btn) =>
         btn.addEventListener('click', async () => {
           const gid = btn.closest<HTMLElement>('[data-gid]')!.dataset.gid!;

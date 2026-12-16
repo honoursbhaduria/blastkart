@@ -206,6 +206,53 @@
 @keyframes ntc-out { to { opacity: 0; transform: translateY(-0.6em) scale(0.96); } }
 @keyframes ntc-bump { 35% { transform: scale(1.1); } }
 
+/* big: the stamped banner (GET READY, BACK IN, CORE CAPTURED, FINAL MINUTE, KO streaks). Slams in: oversize -> undershoot -> rest */
+.ntc.big { order: -1; height: 4.8em; gap: 0.9em; padding-right: 2em; clip-path: polygon(1.2em 0, 100% 0, calc(100% - 1.2em) 100%, 0 100%); box-shadow: inset 0 -0.28em 0 var(--k); animation: ntc-slam 420ms cubic-bezier(0.2, 0.9, 0.3, 1) backwards; }
+.ntc.big .ntc-ic { width: 4.8em; clip-path: polygon(1.2em 0, 100% 0, calc(100% - 1.2em) 100%, 0 100%); }
+.ntc.big .ntc-ic svg { width: 2.3em; height: 2.3em; }
+.ntc.big .ntc-tx b { font-size: 3.1em; letter-spacing: 0.01em; }
+.ntc.big .ntc-tx small { font-size: 0.8em; }
+/* a solid slash stamped behind the big banner's left side */
+.ntc.big::after { content: ''; position: absolute; left: 4.2em; top: 0; bottom: 0; width: 0.5em; background: var(--k); opacity: 0.35; transform: skewX(-24deg); }
+.ntc-sub { align-self: center; padding: 0.3em 0.6em; background: rgba(242, 239, 232, 0.08); font: 800 0.9em/1 var(--font-label); letter-spacing: 0.14em; color: var(--k); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ntc.out.fast { animation-duration: 120ms; }
+/* the KO medal owns the centre spot for a moment: the lane fades out of its way */
+.ntc-held > .ntc { opacity: 0 !important; transition: opacity 120ms linear; }
+@keyframes ntc-slam {
+  0% { opacity: 0; transform: scale(1.9) rotate(-3deg); }
+  55% { opacity: 1; transform: scale(0.94) rotate(0.5deg); }
+  78% { transform: scale(1.03); }
+  100% { opacity: 1; transform: none; }
+}
+
+/* minor: left-side feed lines above the minimap (pickups, joins/leaves, other karts' objective moves) */
+.bk-hud .ntf-feed, .ntf-feed.ntf-fixed {
+  left: 1.2em; bottom: calc(1.2em + 13.5em + 1em); display: flex; flex-direction: column; align-items: flex-start; gap: 0.3em; pointer-events: none;
+}
+.ntf-feed.ntf-fixed { position: fixed; left: max(16px, env(safe-area-inset-left)); bottom: 32%; z-index: 2700; font-size: clamp(10.5px, 1.48vh, 19px); color: var(--text); }
+.ntf {
+  --k: #f2efe8;
+  display: flex; align-items: center; gap: 0.55em; height: 2.1em; padding: 0 1.1em 0 0; white-space: nowrap;
+  background: rgba(11, 14, 19, 0.9); clip-path: polygon(0 0, 100% 0, calc(100% - 0.6em) 100%, 0 100%);
+  box-shadow: inset 0 -0.14em 0 var(--k);
+  animation: ntf-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+}
+.ntf.out { animation: ntf-out 240ms var(--ease-in) forwards; }
+.ntf.bump { animation: ntc-bump 300ms var(--ease-out); }
+.ntf-good { --k: var(--volt); }
+.ntf-reward { --k: var(--gold); }
+.ntf-warn { --k: var(--blaze-hot); }
+.ntf-bad { --k: var(--danger); }
+.ntf .ntc-ic { width: 2.3em; background: #1c222c; color: var(--k); box-shadow: inset 0.22em 0 0 var(--k); clip-path: polygon(0 0, 100% 0, calc(100% - 0.6em) 100%, 0 100%); }
+.ntf-bad .ntc-ic { color: var(--k); }
+.ntf .ntc-ic svg { width: 1.15em; height: 1.15em; }
+.ntf .ntc-tx b { font: 800 1.05em/1 var(--font-label); letter-spacing: 0.08em; text-transform: uppercase; color: #f2efe8; }
+.ntf .ntc-tx small { display: none; }
+.ntf .ntc-sub { font-size: 0.75em; padding: 0.25em 0.45em; }
+.ntf .ntc-n { font-size: 1.1em; }
+@keyframes ntf-in { from { opacity: 0; transform: translateX(-1.6em); } }
+@keyframes ntf-out { to { opacity: 0; transform: translateX(-0.8em); } }
+
 /* ------------------------------------------------------------------ inbox (bell panel): same plates, smaller */
 .ld .ld-inbox .ib-row {
   border-radius: 0; border: 0; background: #12161d; min-height: 66px; padding: 0 10px 0 0; grid-template-columns: 50px minmax(0, 1fr) auto; align-items: stretch;
@@ -228,14 +275,14 @@
 .ld .ld-inbox .ib-tx b { font: 900 italic 19px/1.05 var(--font-display); letter-spacing: 0.01em; }
 .ld .ld-inbox .ib-r { justify-content: center; }
 .ld .ld-inbox .ib-claim { height: 40px; border: 0; border-radius: 0; clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%); font-weight: 800; padding: 0 16px; }
-.ld .ld-inbox .ib-dot { left: auto; right: 5px; top: 7px; margin: 0; width: 8px; height: 4px; border-radius: 0; }
+.ld .ld-inbox .ib-dot { left: 54px; right: auto; top: 0; margin: 0; width: 22px; height: 3px; border-radius: 0; }
 .ld .ld-inbox .ib-row:not(.unread) .ib-ic { opacity: 0.55; }
 
 /* ------------------------------------------------------------------ reduced motion: fades only */
 @media (prefers-reduced-motion: reduce) {
-  .nt, .ntc { animation: nt-fade 160ms linear backwards; transition: none; }
-  .nt.out, .ntc.out { animation: nt-fade-out 160ms linear forwards; }
-  .nt.bump, .ntc.bump { animation: none; }
+  .nt, .ntc, .ntc.big, .ntf { animation: nt-fade 160ms linear backwards; transition: none; }
+  .nt.out, .ntc.out, .ntf.out { animation: nt-fade-out 160ms linear forwards; }
+  .nt.bump, .ntc.bump, .ntf.bump { animation: none; }
   .nt[data-d], .ntc[data-d] { transform: none; }
   @keyframes nt-fade { from { opacity: 0; } }
   @keyframes nt-fade-out { to { opacity: 0; } }

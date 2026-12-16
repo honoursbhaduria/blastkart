@@ -239,7 +239,8 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
       grid3d = new LobbyGrid3D(el.querySelector('.tlb-bg') as HTMLElement, plates);
       el.classList.add('has3d');
       (window as unknown as { __lobby3d?: LobbyGrid3D }).__lobby3d = grid3d; // QA hook (draw calls)
-    } catch {
+    } catch (e) {
+      console.warn('lobby 3D grid unavailable, static backdrop', e);
       grid3d = null; // no WebGL: the static backdrop stays
     }
   }

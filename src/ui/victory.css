@@ -10,11 +10,11 @@
 .bk-vic-band {
   position: absolute;
   left: 0;
-  bottom: 13vh;
+  bottom: calc(13 * var(--vh, 1vh));
   display: grid;
   grid-template-columns: auto;
   justify-items: start;
-  padding: 14px 64px 18px 7vw;
+  padding: 14px 64px 18px calc(7 * var(--vw, 1vw));
   background: rgba(13, 15, 19, 0.9);
   clip-path: polygon(0 0, 100% 0, calc(100% - 38px) 100%, 0 100%);
   animation: bk-vic-in 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
@@ -32,7 +32,7 @@
   margin: -6px 0 0;
   font-style: italic;
   font-weight: 900;
-  font-size: clamp(72px, 12vw, 168px);
+  font-size: clamp(72px, calc(12 * var(--vw, 1vw)), 168px);
   line-height: 0.92;
   letter-spacing: 0.01em;
   text-transform: uppercase;
@@ -76,7 +76,7 @@
 .bk-vic.wait .bk-vic-band { visibility: hidden; animation: none; }
 .bk-vic.wait .bk-vic-band * { animation: none; }
 /* non-winner banner: same plate, quieter (grey bar, smaller title) */
-.bk-vic.lose .bk-vic-h { font-size: clamp(56px, 8vw, 112px); color: var(--text-dim, #9a9890); }
+.bk-vic.lose .bk-vic-h { font-size: clamp(56px, calc(8 * var(--vw, 1vw)), 112px); color: var(--text-dim, #9a9890); }
 .bk-vic.lose .bk-vic-bar { background: #3d4757; }
 .bk-vic.lose .bk-vic-k { color: var(--text-dim, #9a9890); }
 @keyframes bk-vic-in {

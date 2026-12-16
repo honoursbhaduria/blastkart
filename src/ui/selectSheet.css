@@ -1,6 +1,6 @@
 /* EVENT / ARENA select sheet. Solid fills only (no gradients); bone-white highlight, orange only as a small accent. */
 .ss {
-  --ch: clamp(300px, 40vh, 440px); --cw: calc(var(--ch) * 0.75); --cut: 28px; --ease-ss: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --ch: clamp(300px, calc(40 * var(--vh, 1vh)), 440px); --cw: calc(var(--ch) * 0.75); --cut: 28px; --ease-ss: cubic-bezier(0.22, 0.8, 0.24, 1);
   position: fixed; inset: 0; z-index: var(--z-modal, 1000);
   display: grid; grid-template-rows: auto 1fr auto; background: rgb(6 8 11 / 0.72);
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
@@ -16,9 +16,9 @@
 @keyframes ss-out { to { opacity: 0; } }
 
 /* header: step tabs + FFA / Versus */
-.ss-head { display: flex; align-items: center; justify-content: space-between; gap: 1.5em; padding: clamp(14px, 2.4vh, 28px) clamp(20px, 4vw, 72px) 0; }
+.ss-head { display: flex; align-items: center; justify-content: space-between; gap: 1.5em; padding: clamp(14px, calc(2.4 * var(--vh, 1vh)), 28px) clamp(20px, calc(4 * var(--vw, 1vw)), 72px) 0; }
 .ss-steps { display: flex; gap: 0.4em; }
-.ss-steps button { display: flex; align-items: baseline; gap: 0.5em; padding: 0.45em 0.8em; border-radius: 8px; border: 1px solid transparent; color: var(--text-mute); font: 800 italic clamp(18px, 1.6vw, 26px)/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; transition: color 160ms, border-color 160ms; }
+.ss-steps button { display: flex; align-items: baseline; gap: 0.5em; padding: 0.45em 0.8em; border-radius: 8px; border: 1px solid transparent; color: var(--text-mute); font: 800 italic clamp(18px, calc(1.6 * var(--vw, 1vw)), 26px)/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; transition: color 160ms, border-color 160ms; }
 .ss-steps button small { font: 700 12px/1 var(--font-label); font-style: normal; letter-spacing: 0.14em; color: var(--text-mute); }
 .ss-steps button:hover { color: var(--text); border-color: var(--bd); }
 .ss-steps button.on { color: var(--text); border-color: var(--hl, #f2efe8); }
@@ -32,7 +32,7 @@
 /* carousel */
 .ss-stage { position: relative; overflow: hidden; display: flex; align-items: center; touch-action: pan-y; cursor: grab; }
 .ss-stage:active { cursor: grabbing; }
-.ss-track { display: flex; align-items: center; column-gap: clamp(14px, 1.4vw, 26px); will-change: transform; transition: transform 260ms var(--ease-ss); }
+.ss-track { display: flex; align-items: center; column-gap: clamp(14px, calc(1.4 * var(--vw, 1vw)), 26px); will-change: transform; transition: transform 260ms var(--ease-ss); }
 .ss-track.instant, .ss-track.instant .ss-card, .ss-track.instant .ss-img > * { transition: none !important; }
 
 .ss-card {
@@ -57,9 +57,9 @@
 /* legibility band baked over the art: flat, full width, no border */
 .ss-img::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 46%; background: rgb(8 10 14 / 0.62); pointer-events: none; }
 .ss-card.focus .ss-img::after { height: 52%; }
-.ss-name { font: 800 italic clamp(24px, 2.2vw, 36px)/0.95 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; }
-.ss-mode .ss-name { font-size: clamp(22px, 2vw, 32px); }
-.ss-info { display: none; flex-direction: column; gap: 0.3em; font: 500 clamp(12px, 0.8vw, 14px)/1.35 var(--font-text); color: var(--text-dim); padding-right: calc(var(--cut) * 0.6); }
+.ss-name { font: 800 italic clamp(24px, calc(2.2 * var(--vw, 1vw)), 36px)/0.95 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; }
+.ss-mode .ss-name { font-size: clamp(22px, calc(2 * var(--vw, 1vw)), 32px); }
+.ss-info { display: none; flex-direction: column; gap: 0.3em; font: 500 clamp(12px, calc(0.8 * var(--vw, 1vw)), 14px)/1.35 var(--font-text); color: var(--text-dim); padding-right: calc(var(--cut) * 0.6); }
 .ss-info .ss-meta { font: 700 12px/1.2 var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-mute); }
 .ss-card.focus .ss-info { display: flex; }
 @keyframes ss-info { from { opacity: 0; transform: translateY(6px); } }
@@ -80,7 +80,7 @@
 .ss-mico svg { width: 100%; height: 100%; display: block; }
 .ss-card.focus .ss-mico { color: var(--text); }
 .ss-mode .ss-name { white-space: normal; }
-.ss-desc { font: 500 clamp(13px, 0.85vw, 15px)/1.35 var(--font-text); color: var(--text-dim); }
+.ss-desc { font: 500 clamp(13px, calc(0.85 * var(--vw, 1vw)), 15px)/1.35 var(--font-text); color: var(--text-dim); }
 .ss-mode .ss-meta { font: 700 12px/1.2 var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-mute); }
 /* selected tag: small caps above the name, only on the current pick */
 .ss-tag { display: none; align-self: flex-start; font: 700 11px/1 var(--font-label); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text); padding: 0.35em 0.55em; border-left: 2px solid var(--blaze); background: rgb(8 10 14 / 0.55); }
@@ -90,7 +90,7 @@
 .ss-random .ss-img svg { transform: none; }
 
 /* footer: key hints, options, START */
-.ss-foot { display: flex; align-items: center; gap: 1.2em; padding: 0 clamp(20px, 4vw, 72px) clamp(12px, 2.2vh, 26px); }
+.ss-foot { display: flex; align-items: center; gap: 1.2em; padding: 0 clamp(20px, calc(4 * var(--vw, 1vw)), 72px) clamp(12px, calc(2.2 * var(--vh, 1vh)), 26px); }
 .ss-hints { display: flex; gap: 1.4em; flex-wrap: wrap; font: 700 12px/1 var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-dim); }
 .ss-hints span { display: inline-flex; align-items: center; gap: 0.5em; }
 .ss-hints em { font-style: normal; }
@@ -114,12 +114,12 @@
 .ss[data-step='map'] .ss-arena { display: none; }
 .ss.ss-pick .ss-opts, .ss.ss-pick .ss-start { display: none; }
 .ss-start {
-  flex: none; display: flex; align-items: center; gap: 0.7em; height: clamp(52px, 6vh, 68px); padding: 0 1.1em 0 1.4em; border-radius: 10px;
+  flex: none; display: flex; align-items: center; gap: 0.7em; height: clamp(52px, calc(6 * var(--vh, 1vh)), 68px); padding: 0 1.1em 0 1.4em; border-radius: 10px;
   background: var(--blaze); color: var(--ink-900, #0d1118); border: 1px solid color-mix(in srgb, var(--blaze) 70%, #fff);
   transition: background-color 160ms, transform 160ms var(--ease-ss);
 }
-.ss-start b { font: 800 italic clamp(26px, 2.2vw, 38px)/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.03em; }
-.ss-start .chev { width: 0.85em; height: 1.3em; fill: currentColor; transition: transform 200ms var(--ease-ss); font-size: clamp(18px, 1.4vw, 24px); }
+.ss-start b { font: 800 italic clamp(26px, calc(2.2 * var(--vw, 1vw)), 38px)/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.03em; }
+.ss-start .chev { width: 0.85em; height: 1.3em; fill: currentColor; transition: transform 200ms var(--ease-ss); font-size: clamp(18px, calc(1.4 * var(--vw, 1vw)), 24px); }
 .ss-start kbd { margin-left: 0.4em; padding: 0.35em 0.5em; border-radius: 5px; border: 1px solid rgb(13 17 24 / 0.45); font: 700 11px/1 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-900, #0d1118); }
 .ss-start:hover { background: color-mix(in srgb, var(--blaze) 88%, #fff); }
 .ss-start:hover .chev { transform: translateX(4px); }
@@ -161,9 +161,9 @@
 .ss-tag { padding: 1px 0 1px 8px; background: none; border-left: 2px solid var(--blaze); font: 700 11px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text); }
 .ss-name { font: 900 italic 27px/0.95 var(--font-display); color: #f2efe8; text-shadow: 0 1px 2px rgb(0 0 0 / 0.6); white-space: normal; overflow-wrap: break-word; opacity: 0.8; text-transform: uppercase; letter-spacing: 0.01em; }
 .ss-mode .ss-name { font-size: 27px; }
-.ss-card.focus .ss-name, .ss-card.focus.ss-mode .ss-name { font-size: clamp(28px, 1.9vw, 37px); opacity: 1; }
+.ss-card.focus .ss-name, .ss-card.focus.ss-mode .ss-name { font-size: clamp(28px, calc(1.9 * var(--vw, 1vw)), 37px); opacity: 1; }
 .ss-desc, .ss-card .ss-meta { display: none; }
-.ss-card.focus .ss-desc { display: block; margin-top: 8px; font: 500 clamp(14px, 0.82vw, 16px)/1.35 var(--font-text); color: rgb(242 239 232 / 0.82); }
+.ss-card.focus .ss-desc { display: block; margin-top: 8px; font: 500 clamp(14px, calc(0.82 * var(--vw, 1vw)), 16px)/1.35 var(--font-text); color: rgb(242 239 232 / 0.82); }
 .ss-card.focus .ss-meta { display: block; margin-top: 6px; font: 700 13px/1.2 var(--font-label); letter-spacing: 0.1em; text-transform: uppercase; font-variant-numeric: tabular-nums; color: rgb(242 239 232 / 0.62); }
 
 /* footer options: compact 30px rows (Teams stepper + MIN chips share the height) */

@@ -1,14 +1,14 @@
 /* Popup (= .bk-modal): solid ink card, 2px border with a brighter top edge, over a solid scrim. No blur. */
 .pp {
   position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; padding: 2em;
-  font-size: clamp(13px, 1.55vh, 16px); font-family: var(--font-text); color: var(--text); pointer-events: auto;
+  font-size: clamp(13px, calc(1.55 * var(--vh, 1vh)), 16px); font-family: var(--font-text); color: var(--text); pointer-events: auto;
 }
 .pp-back {
   position: absolute; inset: 0; background: var(--scrim);
   animation: pp-fade var(--t-med) var(--ease-out) both;
 }
 .pp-card {
-  position: relative; width: 30em; max-width: 100%; max-height: calc(var(--lh, 100vh) - 4em); display: flex; flex-direction: column;
+  position: relative; width: 30em; max-width: 100%; max-height: calc(var(--lh, calc(100 * var(--vh, 1vh))) - 4em); display: flex; flex-direction: column;
   border-radius: var(--r-xl); outline: none; overflow: hidden; border: var(--bd-w-strong) solid var(--bd); border-top-color: var(--bd-top);
   background: var(--bg-1); box-shadow: var(--sh-modal);
   animation: pp-in var(--t-slow) var(--ease-out) both;

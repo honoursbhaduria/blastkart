@@ -4,7 +4,7 @@
    the picture scales a touch and dissolves into the live flyover. */
 .mi-root {
   position: fixed; inset: 0; z-index: 2500; overflow: hidden; pointer-events: auto; cursor: progress;
-  font-family: var(--font-text); color: var(--text); font-size: clamp(8px, 1.42vh, 17px);
+  font-family: var(--font-text); color: var(--text); font-size: clamp(8px, calc(1.42 * var(--vh, 1vh)), 17px);
   background: #0b0d11; animation: mi-in 220ms ease-out both;
 }
 
@@ -31,10 +31,10 @@
 .mi-facts b { font: 800 italic 1.9em/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--text); }
 
 /* title block */
-.mi-title { align-self: center; min-width: 0; max-width: 62%; }
+.mi-title { align-self: center; min-width: 0; max-width: 66%; }
 .mi-kick { display: flex; align-items: center; gap: 0.8em; font: 700 1.2em/1 var(--font-label); letter-spacing: 0.3em; text-transform: uppercase; color: var(--text-dim); animation: mi-slide 380ms var(--ease) 200ms both; }
 .mi-kick i { width: 2.6em; height: 0.22em; background: var(--text); transform: skewX(-20deg); }
-.mi-map { margin: 0.12em 0 0; font: 900 italic clamp(54px, 10.5vw, 210px)/0.84 var(--font-display); text-transform: uppercase; letter-spacing: 0.004em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0.04em 0.1em 0.02em 0; }
+.mi-map { margin: 0.12em 0 0; font: 900 italic clamp(44px, min(calc(7.6 * var(--vw, 1vw)), calc(15 * var(--vh, 1vh))), 190px)/0.84 var(--font-display); text-transform: uppercase; letter-spacing: 0.004em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0.04em 0.1em 0.02em 0; }
 .mi-map span { display: inline-block; animation: mi-slam 480ms cubic-bezier(0.2, 1.2, 0.35, 1) 220ms both; }
 .mi-mode { display: flex; align-items: center; gap: 1.2em; margin-top: 0.9em; min-width: 0; animation: mi-rise 340ms var(--ease) 380ms both; }
 .mi-mode b {

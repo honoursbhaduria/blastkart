@@ -27,7 +27,7 @@ import { PALETTE } from './collection';
 import { lookFromSettings, lookForBody, selectBody } from '../settings';
 import { mountInventory } from './inventory';
 import { accountsProbe, bindCopy, claimPendingName, joinRoom, mountAccountBlock, pendingName, mountFriends, openAccountPopup, openNamePicker, openSignIn, queueInvite } from './friends';
-import { apiBase, getAccount, getFriends, renameAccount, serverConfig } from '../net/account';
+import { apiBase, getAccount, getFriends, publishProfile, renameAccount, serverConfig } from '../net/account';
 
 export type PlayMode = 'solo' | 'online';
 
@@ -913,6 +913,20 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const v = raw.replace(/\s+/g, ' ').trim();
     return v.length >= 2 && v.length <= 14 && NAME_OK.test(v) ? v : null;
   };
+  /** pilot badges: [name, how, earned, icon] (pilot sheet + the public profile snapshot) */
+  const badgeList = (p: ReturnType<typeof getProfile>): [string, string, boolean, string][] => {
+    const st = p.stats;
+    return [
+      ['First win', 'Win any match', st.wins >= 1, BADGE_ICONS.trophy],
+      ['Hot hands', '25 lifetime KOs', st.kills >= 25, BADGE_ICONS.burst],
+      ['Sideways', 'Drift for 5 minutes', st.driftSeconds >= 300, BADGE_ICONS.tyre],
+      ['Regular', 'Finish 20 matches', st.matches >= 20, BADGE_ICONS.flag],
+      ['Podium', 'Finish top 3 ten times', st.podiums >= 10, BADGE_ICONS.podium],
+      ['On fire', 'Win 3 in a row', st.bestStreak >= 3, BADGE_ICONS.flame],
+      ['Collector', 'Own 10 items', p.unlocked.length >= 10, BADGE_ICONS.grid],
+      ['Ace', 'Reach level 20', p.level >= 20, BADGE_ICONS.star],
+    ];
+  };
   let psTab = 'overview';
   let offAcct: (() => void) | null = null;
   function drawProfSheet() {
@@ -942,16 +956,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const nextHit = nextL ? findCatalogItem(LEVEL_ITEMS[nextL]) : null;
     const recent = p.recent.slice(-5).reverse();
     const place = (n: number) => (n === 0 ? '1st' : n === 1 ? '2nd' : n === 2 ? '3rd' : `${n + 1}th`);
-    const badges: [string, string, boolean, string][] = [
-      ['First win', 'Win any match', st.wins >= 1, BADGE_ICONS.trophy],
-      ['Hot hands', '25 lifetime KOs', st.kills >= 25, BADGE_ICONS.burst],
-      ['Sideways', 'Drift for 5 minutes', st.driftSeconds >= 300, BADGE_ICONS.tyre],
-      ['Regular', 'Finish 20 matches', st.matches >= 20, BADGE_ICONS.flag],
-      ['Podium', 'Finish top 3 ten times', st.podiums >= 10, BADGE_ICONS.podium],
-      ['On fire', 'Win 3 in a row', st.bestStreak >= 3, BADGE_ICONS.flame],
-      ['Collector', 'Own 10 items', p.unlocked.length >= 10, BADGE_ICONS.grid],
-      ['Ace', 'Reach level 20', p.level >= 20, BADGE_ICONS.star],
-    ];
+    const badges = badgeList(p);
     const won = badges.filter((x) => x[2]).length;
     const acc = getAccount();
     q('.pf-cap').textContent = '';
@@ -967,7 +972,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     // the pilot sheet never scrolls: identity + level on top, the rest in tabs that fit the height
     q('.pf-body').innerHTML = `
       <div class="ps-hero" data-rank="${rk.toLowerCase()}" style="--pc:${s.paint}">
-        <span class="ps-back" aria-hidden="true"><b>${s.number}</b></span>
+        <span class="ps-back" aria-hidden="true"><b>${String(s.number).padStart(2, "0")}</b></span>
         <div class="ps-id">
           <div class="ps-namebox"><input class="pf-name" maxlength="14" spellcheck="false" autocomplete="off" aria-label="Pilot name" value="${esc(s.name || 'Pilot')}"/><button type="button" class="ps-pen" aria-label="Rename">${X.pencil}</button></div>
           <small class="ps-nerr" hidden>2-14 letters or numbers</small>
@@ -1164,7 +1169,24 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     drawPlate();
     drawFriendsMeta();
     if (!panelOf('profile').hidden) drawProfSheet();
+    publishMine();
   };
+  /** the public snapshot friends see on this pilot's profile card (sent only when it changed: after races / login) */
+  function publishMine() {
+    if (!getAccount()) return;
+    const p = getProfile();
+    const st = p.stats;
+    void publishProfile({
+      level: p.level,
+      xp: p.xp,
+      xpNext: xpForLevel(p.level),
+      rank: rankOf(p.level),
+      stats: { matches: st.matches, wins: st.wins, kills: st.kills, podiums: st.podiums, bestStreak: st.bestStreak, deaths: 0 },
+      recent: p.recent.slice(-5).reverse().map((r) => ({ mode: r.mode, map: r.map ?? '', position: r.position, kills: r.kills, xp: r.xp ?? 0 })),
+      badges: badgeList(p).filter((b) => b[2]).map((b) => b[0]),
+      kart: { body: s.body, paint: s.paint, number: s.number },
+    });
+  }
   window.addEventListener('bka:account', onAccountEvt);
   window.addEventListener('bka:friends', drawFriendsMeta);
   onAccountEvt();

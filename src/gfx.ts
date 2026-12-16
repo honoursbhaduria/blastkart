@@ -167,7 +167,8 @@ export function initGfx(s: Settings) {
     const tier = detectTier();
     localStorage.setItem(AUTO_KEY, tier);
     // Auto takes the detected tier; the stock Medium default also drops to Low on a weak / <= 4 GB device
-    if (s.gfxPreset === 'auto' || (s.gfxPreset === 'medium' && tier === 'low')) {
+    // (not under automation: QA browsers run on SwiftShader and must see the real Medium default)
+    if (s.gfxPreset === 'auto' || (s.gfxPreset === 'medium' && tier === 'low' && !navigator.webdriver)) {
       if (s.gfxPreset === 'medium') s.gfxPreset = 'low';
       applyGfxTier(s, tier);
       saveSettings(s);

@@ -11,7 +11,7 @@
   position: fixed; inset: 0; z-index: 2600; /* above --z-modal: full-screen flow */
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 1.4em;
   padding: 2em 3.4em 1.8em; background: var(--ink-900); color: var(--text); font-family: var(--font-text);
-  font-size: clamp(11px, 1.48vh, 18px); overflow: hidden; pointer-events: auto;
+  font-size: clamp(11px, calc(1.48 * var(--vh, 1vh)), 18px); overflow: hidden; pointer-events: auto;
   animation: tlb-in 220ms var(--ease) both;
 }
 .tlb[data-mode='flag'] { --mc: var(--gold); }

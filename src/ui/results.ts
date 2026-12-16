@@ -61,6 +61,8 @@ export interface ResultsExtra {
   /** Capture the Core: show captures */
   captures?: boolean;
   sfx?: (name: SfxName, amt?: number) => void;
+  /** medals / streak callouts the player earned this match (Match.medalList()) */
+  medals?: { id: string; name: string; count: number }[];
 }
 
 const ord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'ST' : n % 10 === 2 && n % 100 !== 12 ? 'ND' : n % 10 === 3 && n % 100 !== 13 ? 'RD' : 'TH');
@@ -222,6 +224,7 @@ export function showResults(
           ${teamBanner}
         </div>
         <div class="rs3-stats">${cells.map(([l, v], i) => `<div class="rs3-stat" style="--i:${i}"><small>${l}</small><b data-i="${i}">${cells[i][2](reduce ? v : 0)}</b></div>`).join('')}</div>
+        ${extra.medals?.length ? `<div class="rs3-medals"><small>Medals</small>${extra.medals.slice(0, 6).map((md, i) => `<span style="--i:${i}"${md.id.startsWith('streak_') ? ' class="streak"' : ''}>${esc(md.name)}${md.count > 1 ? `<em>x${md.count}</em>` : ''}</span>`).join('')}</div>` : ''}
         <div class="rs3-rew">
           <div class="rs3-lvl">
             <span class="lv"><small>Level</small><b class="lvn">${rw.levelBefore}</b></span>

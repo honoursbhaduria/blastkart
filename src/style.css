@@ -112,7 +112,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
 .ld-bot .ld-vsrow .ts-btn:disabled { opacity: 0.22; cursor: default; }
 .ld-bot .ld-vsrow .ts-v {
   min-width: 0 !important; display: flex; align-items: baseline; gap: 10px;
-  font: 900 italic clamp(40px, 5vh, 54px)/0.9 var(--font-display) !important; letter-spacing: 0; font-variant-numeric: tabular-nums;
+  font: 900 italic clamp(40px, calc(5 * var(--vh, 1vh)), 54px)/0.9 var(--font-display) !important; letter-spacing: 0; font-variant-numeric: tabular-nums;
   transform: skewX(-4deg);
 }
 .ld-bot .ld-vsrow .ts-v .tv-a { color: var(--blaze); text-shadow: 0 2px 0 rgba(0, 0, 0, 0.45); }
@@ -169,7 +169,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
 .ss-mode.focus .ss-mico { opacity: 0.55; transform: rotate(-4deg) scale(1.06) !important; }
 .ss-mode:hover .ss-mico { opacity: 0.4; }
 .ss-mode .ss-body { position: relative; z-index: 1; padding: 22px 26px 22px 30px !important; }
-.ss-mode .ss-name { font: 900 italic clamp(30px, 2.4vw, 42px)/0.9 var(--font-display) !important; text-transform: uppercase; letter-spacing: 0.005em; color: #f2efe8; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
+.ss-mode .ss-name { font: 900 italic clamp(30px, calc(2.4 * var(--vw, 1vw)), 42px)/0.9 var(--font-display) !important; text-transform: uppercase; letter-spacing: 0.005em; color: #f2efe8; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
 .ss-mode .ss-desc { font: 600 15px/1.3 var(--font-text) !important; color: rgba(242,239,232,.78) !important; }
 .ss-mode .ss-meta {
   align-self: flex-start; margin-top: 4px; padding: 5px 12px 5px 10px;
@@ -193,7 +193,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
 .ld-bot .ld-ev-mode .ld-evico svg { width: 100% !important; height: 100% !important; }
 .ld-bot .ld-ev-mode:hover .ld-evico { opacity: 0.5; transform: rotate(-4deg) scale(1.05); }
 .ld-bot .ld-ev-mode .rplate { position: relative; z-index: 1; }
-.ld-bot .ld-ev-mode .rplate .rv b { font-size: clamp(26px, 3vh, 34px) !important; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
+.ld-bot .ld-ev-mode .rplate .rv b { font-size: clamp(26px, calc(3 * var(--vh, 1vh)), 34px) !important; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
 
 /* Legal line lives inside the left column now (in flow, under CHALLENGES). */
 .ld .ld-side .ld-foot { position: static !important; margin-top: 4px; padding-left: 4px; left: auto !important; bottom: auto !important; }
@@ -203,7 +203,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
 .ld-ev-map .rthumb .rnd-strip { position: absolute; inset: 0; display: flex; gap: 3px; background: #0b0e13; }
 .ld-ev-map .rthumb .rnd-strip img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; filter: saturate(0.85) brightness(0.62); clip-path: polygon(10% 0, 100% 0, 90% 100%, 0 100%); margin: 0 -2.5%; }
 .ld-ev-map .rthumb .rnd-q { position: absolute; right: 18px; top: 50%; transform: translateY(-58%) skewX(-8deg); z-index: 1;
-  font: 900 italic clamp(64px, 8vh, 96px)/1 var(--font-display); color: #f2efe8; text-shadow: 0 3px 0 rgba(0,0,0,.5); }
+  font: 900 italic clamp(64px, calc(8 * var(--vh, 1vh)), 96px)/1 var(--font-display); color: #f2efe8; text-shadow: 0 3px 0 rgba(0,0,0,.5); }
 .ld-ev-map:hover .rthumb .rnd-strip img { filter: saturate(1) brightness(0.72); }
 
 /* SOLO/ONLINE and FFA/VERSUS: hover only brightens the label text — the dark surface never changes. */
@@ -283,7 +283,15 @@ html.bk-scaled .bk-hud { font-size: max(5.5px, calc(var(--app-h, 100vh) * 0.0148
 .ld .ld-bot .ld-roomcard .ld-roombtns { flex: 1 1 auto; height: auto !important; min-height: 0; max-height: 56px; }
 .ld .ld-bot .ld-roomcard .ld-rbtn { min-height: 0 !important; height: 100%; }
 .ld .ld-bot .ld-vsrow { min-height: 0; overflow: hidden; gap: 2px !important; padding-top: 6px !important; padding-bottom: 6px !important; }
-.ld .ld-bot .ld-vsrow .ts-v { font-size: clamp(34px, 4.6vh, 54px) !important; }
+.ld .ld-bot .ld-vsrow .ts-v { font-size: clamp(34px, calc(4.6 * var(--vh, 1vh)), 54px) !important; }
 
 /* ping readout is passive (no click target) */
 .ld .ld-ping { pointer-events: none; cursor: default; }
+
+/* compact landing (logical height < 700: phones in landscape, laid out for 640 high) */
+html.bk-compact .ld .ld-side { top: 10px !important; gap: 8px !important; }
+html.bk-compact .ld .ld-side .ld-pilot { padding: 10px 12px !important; gap: 7px !important; }
+html.bk-compact .ld .ld-side .pc-next, html.bk-compact .ld .ld-side .pc-empty { display: none !important; }
+html.bk-compact .ld .ld-sm { height: 48px !important; }
+html.bk-compact .ld .ld-sidenav { gap: 6px !important; }
+html.bk-compact .ld { --bot-off: 10px; }

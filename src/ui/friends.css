@@ -208,7 +208,7 @@
 
 /* ---- pilot sheet v4: identity + level up top, tabs below, never scrolls */
 .ld .ld-panel.ld-profsheet .pf-body { overflow: hidden; gap: 12px; }
-.ld .ld-panel.ld-profsheet .ps-hero { height: clamp(150px, 21vh, 240px); }
+.ld .ld-panel.ld-profsheet .ps-hero { height: clamp(150px, calc(21 * var(--vh, 1vh)), 240px); }
 .ld-profsheet .ps-level { flex: none; }
 .ld-profsheet .ps-lvrow { display: flex; align-items: center; gap: 14px; }
 .ld-profsheet .ps-lv { flex: none; font-size: 38px; }
@@ -301,12 +301,78 @@
 .ps-gid[data-st='down'] .ps-si { background: #1b2028; color: var(--text); border: 1px solid #2b333e; }
 .ps-si:hover, .ps-si:focus-visible { outline: 2px solid var(--hl); outline-offset: 1px; }
 
-/* pilot header (no 3D portrait): typographic licence left, paint-colour slab right with a cropped race number */
-.ld .ld-panel.ld-profsheet .ps-hero { height: clamp(150px, 19vh, 200px); }
-.ld-profsheet .ps-back { position: absolute; right: 0; top: 0; bottom: 0; width: 34%; background: var(--pc); overflow: hidden;
-  clip-path: polygon(26% 0, 100% 0, 100% 100%, 0 100%); }
-.ld-profsheet .ps-back b { position: absolute; right: -0.04em; bottom: -0.2em; font: 900 italic 210px/1 var(--font-display); letter-spacing: -0.04em; color: rgba(0, 0, 0, 0.22); font-variant-numeric: tabular-nums; }
-.ld-profsheet .ps-id { z-index: 1; width: 72%; top: 16px; bottom: 18px; }
-.ld-profsheet .ps-namebox .pf-name { font-size: clamp(36px, 4.6vh, 52px); }
-@media (max-height: 760px) { .ld .ld-panel.ld-profsheet .ps-hero { height: 150px; } .ld-profsheet .ps-back b { font-size: 170px; } }
-@media (max-height: 520px) { .ld .ld-panel.ld-profsheet .ps-hero { height: 112px; } .ld-profsheet .ps-back b { font-size: 120px; } }
+/* pilot header: the v3 hero plate (dark plate, paint accent line, licence bottom-left) without the 3D driver;
+   the driver's space on the right carries the race number, big and cropped, in the paint colour */
+.ld .ld-panel.ld-profsheet .ps-hero { height: clamp(190px, calc(25 * var(--vh, 1vh)), 280px); }
+.ld-profsheet .ps-back { position: absolute; right: 0; top: 0; bottom: 0; width: 60%; overflow: hidden; pointer-events: none; }
+.ld-profsheet .ps-back b { position: absolute; right: 0.08em; bottom: -0.13em; font: 900 italic 270px/1 var(--font-display); letter-spacing: -0.05em;
+  color: var(--pc); font-variant-numeric: tabular-nums; }
+.ld-profsheet .ps-id { z-index: 1; width: 70%; }
+.ld-profsheet .ps-namebox .pf-name { max-width: calc(100% - 50px); }
+@media (max-height: 760px) { .ld .ld-panel.ld-profsheet .ps-hero { height: 176px; } .ld-profsheet .ps-back b { font-size: 180px; } }
+@media (max-height: 520px) { .ld .ld-panel.ld-profsheet .ps-hero { height: 112px; } .ld-profsheet .ps-back b { font-size: 116px; } }
+
+/* the versus lobby is a full-screen layer above --z-modal (2600): its invite list must sit over it */
+.pp.fr-invpop { z-index: 2700; }
+
+/* friend rows: the name opens the profile card */
+button.fr-who { padding: 0; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; min-height: 44px; justify-content: center; }
+button.fr-who:hover b, button.fr-who:focus-visible b { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+button.fr-who:focus-visible { outline: none; }
+.fr-invsum { margin: 0 0 8px; color: var(--text-mute); font-size: 13px; }
+.fr-invsum:empty { display: none; }
+
+/* ---- player profile card */
+.pc-pop .pp-card { max-height: calc(100dvh - 24px); }
+.pcd { display: flex; flex-direction: column; gap: 12px; }
+.pcd-hero { position: relative; height: 150px; overflow: hidden; background: #0a0d11; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%); }
+.pcd-hero::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--pc); }
+.pcd-num { position: absolute; right: -0.03em; bottom: -0.22em; font: 900 italic 200px/1 var(--font-display); letter-spacing: -0.05em; color: var(--pc); opacity: 0.9; }
+.pcd-kart { position: absolute; right: 2%; bottom: 6px; width: 46%; height: 82%; object-fit: contain; object-position: 100% 100%; }
+.pcd-id { position: absolute; left: 18px; top: 16px; bottom: 18px; width: 58%; z-index: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+.pcd-name { font: 900 italic 38px/0.95 var(--font-display); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6); }
+.pcd-rank { display: inline-flex; align-items: center; gap: 8px; color: var(--rk, #9aa3b2); font: 800 13px/1 var(--font-label); letter-spacing: 0.2em; text-transform: uppercase; }
+.pcd-rank .rk-emb { width: 22px; height: 22px; }
+.pcd-rank em { font-style: normal; color: var(--text); letter-spacing: 0.08em; margin-left: 4px; }
+.pcd-rank[data-rank='racer'] { --rk: var(--volt); }
+.pcd-rank[data-rank='pro'] { --rk: var(--gold); }
+.pcd-rank[data-rank='ace'] { --rk: var(--blaze); }
+.pcd-rank[data-rank='legend'] { --rk: var(--ion); }
+.pcd-gid { display: inline-flex; align-items: center; gap: 10px; }
+.pcd-gid b { font: 800 italic 20px/1 var(--font-display); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; user-select: all; }
+.pcd-gid .fr-copy { height: 32px; padding: 0 10px; font-size: 10px; background: rgba(10, 13, 17, 0.9); }
+.pcd-bar { margin-top: -6px; height: 6px; }
+.pcd-live { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 10px 14px; background: #0d1116; border-left: 3px solid #2a313b; }
+.pcd-live b { font: 800 italic 18px/1 var(--font-display); text-transform: uppercase; }
+.pcd-live small { font: 600 12px/1 var(--font-label); letter-spacing: 0.06em; color: var(--text-mute); }
+.pcd-live small::before { content: '·'; margin-right: 10px; color: #3a414b; }
+.pcd-live.st-online { border-left-color: var(--volt); } .pcd-live.st-online .fr-dot { background: var(--volt); } .pcd-live.st-online b { color: var(--volt); }
+.pcd-live.st-lobby { border-left-color: var(--ion); } .pcd-live.st-lobby .fr-dot { background: var(--ion); } .pcd-live.st-lobby b { color: var(--ion); }
+.pcd-live.st-match { border-left-color: var(--gold); } .pcd-live.st-match .fr-dot { background: var(--gold); } .pcd-live.st-match b { color: var(--gold); }
+.pcd-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 10px; }
+.pcd-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; }
+.pcd-stats .ps-tile { padding: 10px 12px 9px; }
+.pcd-stats .ps-tile b { font-size: 24px; }
+.pcd-recent { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pcd-recent ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.pcd-recent li { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 8px; min-height: 30px; padding: 0 10px; background: #0a0d11; }
+.pcd-recent li span { display: flex; flex-direction: column; gap: 2px; min-width: 0; font: 800 italic 13px/1 var(--font-display); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcd-recent li small { font: 600 10px/1 var(--font-label); color: var(--text-mute); text-transform: none; font-style: normal; }
+.pcd-recent li em { font: 700 11px/1 var(--font-label); font-style: normal; color: var(--text-dim); }
+.pcd-recent .ps-pl { font-size: 15px; }
+.pcd-badges { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pcd-bl { display: flex; gap: 4px; flex-wrap: wrap; }
+.pcd-bl em { font: 800 italic 12px/1 var(--font-display); font-style: italic; text-transform: uppercase; padding: 5px 8px 4px; background: var(--gold); color: #14110a; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
+.pcd-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pcd-acts .ac-out { margin-left: auto; }
+.pcd-acts .ac-out.armed { border-color: rgba(255, 107, 95, 0.6); background: #2a1416; }
+.pcd-none { color: var(--text-dim); }
+@media (max-height: 560px) {
+  .pcd { gap: 8px; }
+  .pcd-hero { height: 104px; }
+  .pcd-num { font-size: 140px; }
+  .pcd-name { font-size: 28px; }
+  .pcd-grid { grid-template-columns: 1fr 1fr; }
+  .pcd-recent li:nth-child(n + 4) { display: none; }
+  .pcd-badges { display: none; }
+}

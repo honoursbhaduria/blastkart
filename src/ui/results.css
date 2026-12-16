@@ -49,6 +49,13 @@
 .rs3-stat small { font: 600 0.82em/1 var(--font-label); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-mute); white-space: nowrap; }
 .rs3-stat b { font: 900 italic 2.5em/0.9 var(--font-display); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
 
+/* medals earned this match */
+.rs3-medals { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45em 0.5em; }
+.rs3-medals small { margin-right: 0.4em; font: 600 0.8em/1 var(--font-label); letter-spacing: 0.22em; text-transform: uppercase; color: var(--text-mute); }
+.rs3-medals span { display: inline-flex; align-items: baseline; gap: 0.4em; padding: 0.4em 0.9em 0.35em 0.7em; background: #12161c; border-top: 0.18em solid #3a424f; font: 800 italic 1.1em/1 var(--font-display); letter-spacing: 0.04em; text-transform: uppercase; color: var(--text); clip-path: polygon(0 0, 100% 0, calc(100% - 0.45em) 100%, 0 100%); animation: rs3-rise 280ms var(--ease) calc(1000ms + var(--i) * 80ms) both; }
+.rs3-medals span.streak { border-top-color: var(--gold); }
+.rs3-medals em { font: 700 0.75em/1 var(--font-label); font-style: normal; letter-spacing: 0.1em; color: var(--text-dim); }
+
 /* rewards plate */
 .rs3-rew { position: relative; display: flex; flex-direction: column; gap: 1em; padding: 1.2em 1.3em 1.25em; background: #0d1015; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 1em), calc(100% - 1em) 100%, 0 100%); animation: rs3-rise 340ms var(--ease) 700ms both; }
 .rs3-lvl { display: flex; align-items: center; gap: 1.2em; }
@@ -85,14 +92,14 @@
 .rs3-unl span svg { width: 1.2em; height: 1.2em; }
 
 /* podium: three steps with the karts on top */
-.rs3-podium { position: relative; flex: none; display: grid; grid-template-columns: 1fr 1.15fr 1fr; align-items: end; gap: 0.6em; height: 17em; }
-.rs3-pod { position: relative; display: flex; flex-direction: column; align-items: stretch; min-width: 0; animation: rs3-pod 520ms cubic-bezier(0.2, 1.1, 0.35, 1) both; }
+.rs3-podium { position: relative; flex: 1 1 18em; min-height: 13em; max-height: 26em; display: grid; grid-template-columns: 1fr 1.15fr 1fr; align-items: end; gap: 0.6em; }
+.rs3-pod { position: relative; display: flex; flex-direction: column; align-items: stretch; min-width: 0; height: 100%; justify-content: flex-end; animation: rs3-pod 520ms cubic-bezier(0.2, 1.1, 0.35, 1) both; }
 .rs3-pod.p1 { animation-delay: 360ms; }
 .rs3-pod.p2 { animation-delay: 220ms; }
 .rs3-pod.p3 { animation-delay: 280ms; }
-.rs3-kart { position: relative; height: 8.6em; display: grid; place-items: end center; }
-.rs3-pod.p1 .rs3-kart { height: 10em; }
-.rs3-kart img { display: block; height: 100%; width: auto; max-width: 120%; object-fit: contain; animation: rs3-fade 300ms ease-out both; }
+.rs3-kart { position: relative; flex: 0 1 72%; min-height: 0; max-height: 11em; display: grid; place-items: end center; }
+.rs3-pod.p1 .rs3-kart { flex-basis: 82%; max-height: 13em; }
+.rs3-kart img { position: absolute; left: 50%; bottom: -0.4em; height: 100%; width: auto; max-width: 118%; object-fit: contain; transform: translateX(-50%); animation: rs3-fade 300ms ease-out both; }
 .rs3-kart .rs3-helm { width: 5em; height: 4.4em; margin-bottom: 0.6em; }
 .rs3-kart .rs3-helm svg { width: 100%; height: 100%; display: block; }
 .rs3-step { position: relative; display: flex; align-items: flex-start; gap: 0.7em; padding: 0.7em 0.9em; background: #12161c; border-top: 0.28em solid var(--tc, var(--kc)); min-height: 4.6em; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); }
@@ -118,7 +125,7 @@
 .rs3-mvp em { font: 900 italic 1.25em/1 var(--font-display); font-style: italic; color: var(--text); white-space: nowrap; }
 
 /* scoreboard */
-.rs3-table { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: rs3-rise 320ms var(--ease) 900ms both; }
+.rs3-table { flex: 0 1 auto; min-height: 6em; display: flex; flex-direction: column; animation: rs3-rise 320ms var(--ease) 900ms both; }
 .rs3-rows { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 0.2em; }
 .rs3-tr { display: grid; grid-template-columns: 2.4em 0.3em minmax(0, 1fr) 3.6em 4.6em 5.4em 4.8em; align-items: center; gap: 0.8em; padding: 0.45em 0.8em; background: #0f1318; font: 600 1.05em/1.2 var(--font-text); }
 .rs3-tr > span:nth-child(n + 4) { text-align: right; font: 800 italic 1.2em/1 var(--font-display); font-variant-numeric: tabular-nums; }
@@ -131,7 +138,7 @@
 .rs3-tr.me .pos { color: var(--text); }
 .rs3-tr.th { background: none; padding-top: 0.2em; padding-bottom: 0.4em; }
 .rs3-tr.th > * { font: 700 0.8em/1 var(--font-label) !important; letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-mute); }
-.rs3-tr.th button { text-align: inherit; color: var(--text-mute); transition: color 120ms; }
+.rs3-tr.th button { white-space: nowrap; text-align: inherit; color: var(--text-mute); transition: color 120ms; }
 .rs3-tr.th button:nth-child(n + 4) { text-align: right; }
 .rs3-tr.th button:hover, .rs3-tr.th button.on { color: var(--text); }
 .rs3-tr.th button.on::after { content: ' ✓'; }
@@ -158,10 +165,10 @@
 }
 
 /* shorter screens: tighten; phone landscape: drop the podium art and MVPs */
-@media (max-height: 820px) { .rs3 { gap: 1em; padding: 1.6em 2.6em 1.4em; } .rs3-podium { height: 14.5em; } .rs3-kart { height: 7em; } .rs3-pod.p1 .rs3-kart { height: 8.2em; } }
+@media (max-height: 820px) { .rs3 { gap: 1em; padding: 1.6em 2.6em 1.4em; } }
 @media (max-height: 560px) {
   .rs3 { font-size: 8.4px; padding: 1.2em 2em 1em; gap: 0.8em; }
-  .rs3-podium, .rs3-mvp, .rs3-unl, .rs3-skip { display: none; }
+  .rs3-podium, .rs3-mvp, .rs3-unl, .rs3-skip, .rs3-medals { display: none; }
   .rs3-title { font-size: 72px; }
   .rs3-ch li:nth-child(n + 3) { display: none; }
 }

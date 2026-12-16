@@ -24,6 +24,36 @@ export interface FriendRow {
   /** private room code they are in (joinable) */
   room?: string;
   mode?: string;
+  /** from their published profile snapshot */
+  level?: number;
+  rank?: string;
+  /** friends since (ms) */
+  since?: number;
+}
+/** what a player publishes for profile cards (server re-validates: server/accounts.js cleanPublicProfile) */
+export interface PublicProfile {
+  level: number;
+  xp: number;
+  xpNext: number;
+  rank: string;
+  stats: { matches: number; wins: number; kills: number; podiums: number; bestStreak: number; deaths: number };
+  recent: { mode: string; map: string; position: number; kills: number; xp: number }[];
+  badges: string[];
+  kart: { body: number; paint: string; number: number };
+  at?: number;
+}
+export interface PlayerCard {
+  gameId: string;
+  name: string;
+  relation: 'none' | 'friend' | 'incoming' | 'outgoing' | 'self';
+  status: PresenceStatus;
+  room?: string;
+  mode?: string;
+  since: number | null;
+  mutual: number;
+  joined: number | null;
+  demo: boolean;
+  profile: PublicProfile | null;
 }
 export interface FriendsState {
   friends: FriendRow[];
@@ -198,6 +228,36 @@ export async function friendAction(kind: 'request' | 'accept' | 'decline' | 'rem
   return r;
 }
 
+/** a player's profile card (public snapshot + relation; live status for friends) */
+export async function getPlayerCard(gameId: string) {
+  const r = await api<{ player: PlayerCard }>('GET', `/players/profile?id=${encodeURIComponent(gameId)}`);
+  return r.ok ? { ok: true as const, card: r.data.player } : { ok: false as const, error: r.data.error ?? 'offline' };
+}
+
+/** publish this player's snapshot for profile cards; skipped when unchanged since the last publish */
+let lastPub = '';
+export async function publishProfile(p: PublicProfile) {
+  if (!acct) return false;
+  const body = JSON.stringify(p);
+  const key = `bka.pubProfile.${acct.gameId}`;
+  try {
+    lastPub ||= localStorage.getItem(key) ?? '';
+  } catch {
+    /* storage blocked */
+  }
+  if (body === lastPub) return true;
+  const r = await api('POST', '/me/profile', { profile: p });
+  if (r.ok) {
+    lastPub = body;
+    try {
+      localStorage.setItem(key, body);
+    } catch {
+      /* storage blocked */
+    }
+  }
+  return r.ok;
+}
+
 export async function inviteFriend(gameId: string) {
   return api('POST', '/friends/invite', { gameId });
 }
@@ -281,6 +341,7 @@ const social = (() => {
       case 'presence': {
         const f = friends.friends.find((x) => x.gameId === m.gameId);
         if (!f) return;
+        if (f.status !== m.status) window.dispatchEvent(new CustomEvent('bka:presence', { detail: { gameId: f.gameId, name: f.name, from: f.status, to: m.status } }));
         f.status = m.status;
         f.room = m.room;
         f.mode = m.mode;

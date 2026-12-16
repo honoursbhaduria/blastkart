@@ -160,6 +160,8 @@ async function main() {
       if (left() < 25000) { console.log('budget reached'); break outer; }
       const S = SCREEN[sc];
       try {
+        // start from a clean landing: no panel / popup left open by the previous screen
+        for (let i = 0; i < 3 && (await page.evaluate(() => [...document.querySelectorAll('.ld-panel:not([hidden]), .pp, .ss, .cx-layer, .cx-pop')].some((e) => e.getBoundingClientRect().width > 0))); i++) { await page.keyboard.press('Escape'); await sleep(450); }
         if (S.open) { await tap(S.open); await page.waitForSelector(S.root.split(',')[0].trim() + ', ' + S.root, { state: 'visible', timeout: 8000 }).catch(() => {}); await sleep(sc === 'garage' ? 2200 : 1300); }
         await settle();
         const r = await page.evaluate(measure, S.landing ? LANDING_CHECK : { root: S.root });
@@ -218,12 +220,14 @@ async function main() {
         rec('touch-drive', w, h, { issues: [...(drove.ok ? [] : [`stick did not drive: ${JSON.stringify(drove)}`]), ...(drove.fireIcon ? [] : ['FIRE button has no weapon icon'])], info: {} }, JSON.stringify(drove));
         await sleep(300);
         await shot('hud-joystick', w, h);
-        await page.evaluate(() => { const t = document.querySelector('.bk-touch'); t.dataset.scheme = 'arrows'; const m = window.__game.match; if (m) m.stuckHinted = true; });
+        await page.evaluate(() => { const t = document.querySelector('.bk-touch'); t.dataset.scheme = 'arrows'; const m = window.__game.match; if (m) Object.defineProperty(m, 'stuckHinted', { configurable: true, get: () => true, set: () => {} }); });
         await sleep(400);
         const ra = await page.evaluate(measure, { root: '.bk-hud', inside: ['.bk-touch > *'], overlap: [['.bk-touch .tc-btn', '.bk-touch .tc-btn'], ['.bk-touch .tc-reset', '.bk-touch .tc-btn'], ['.bk-touch .tc-btn', '.bk-center'], ['.bk-touch .tc-btn', '.bk-board']] });
+        const resetUp = await page.evaluate(() => { const r = document.querySelector('.bk-touch .tc-reset'); return !!r && !r.hidden && r.getBoundingClientRect().width > 0; });
+        if (!resetUp) ra.issues.push('RESET button not shown while stuck');
         rec('hud-arrows', w, h, ra);
         await shot('hud-arrows', w, h);
-        await page.evaluate(() => { document.querySelector('.bk-touch').dataset.scheme = 'joystick'; const m = window.__game.match; if (m) m.stuckHinted = false; });
+        await page.evaluate(() => { document.querySelector('.bk-touch').dataset.scheme = 'joystick'; const m = window.__game.match; if (m) { delete m.stuckHinted; m.stuckHinted = false; } });
       }
       if (left() > 20000) {
         if (MOBILE) await tap('.bk-touch .tc-pause').catch(() => page.keyboard.press('Escape'));

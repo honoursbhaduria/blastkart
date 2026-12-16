@@ -796,7 +796,8 @@ export class GarageScene {
         roughnessMap: ld('rough', false),
         roughness: 0.5,
         metalness: 0.0,
-        envMapIntensity: 0.55,
+        // glare pass: 0.55 stretched the env's ceiling tube into a hot white streak in front of the deck
+        envMapIntensity: 0.3,
       }),
     );
     const floor = new THREE.Mesh(own(new THREE.PlaneGeometry(26, 26)), floorMat);
@@ -1237,7 +1238,8 @@ export class GarageScene {
     this.neonLight.position.set(NEON_X, NEON_Y - 0.55, WALL_Z + 0.6);
     R.add(this.neonLight);
     // blaze bounce from the turntable LED ring
-    const ledL = new THREE.PointLight(0xff6a1a, 2, 4, 1.6);
+    // glare pass: at 2 (12 cm over the glossy epoxy) its specular burned a white streak into the floor below the deck
+    const ledL = new THREE.PointLight(0xff6a1a, 0.7, 4, 1.6);
     ledL.position.set(0, 0.12, 1.7);
     R.add(ledL);
 
@@ -1266,7 +1268,7 @@ export class GarageScene {
     this.neonSpillMat.opacity = 0.6 * f * hum;
     this.neonLight.intensity = 1.6 * f * hum;
     this.ringMat.opacity = 0.75 + Math.sin(t * 1.6) * 0.15;
-    this.ledMat.color.setHex(BLAZE).multiplyScalar(2.0 + Math.sin(t * 1.6) * 0.35);
+    this.ledMat.color.setHex(BLAZE).multiplyScalar(1.5 + Math.sin(t * 1.6) * 0.25);
     this.banner.rotation.z = Math.sin(t * 0.5) * 0.012;
     this.banner.rotation.y = -0.15 + Math.sin(t * 0.37) * 0.04;
     this.leakMat.opacity = 0.12 + Math.min(1, this.shutterOpen / 2) * 0.4;
