@@ -198,3 +198,74 @@ General form ideas only (spoke counts, dish depth, disc covers, clamp rings); no
 - Driver: chest/shoulder proportions, knuckle pads + wrist strap on gloves, boot soles/heel cups, knee pads,
   breathing + idle head glance, head leads and tilts into turns.
 - Kart parts: Fang (swept delta wing on a blade pylon) and Shovel (wide splitter with dive planes).
+
+## Weapons wave 3: counterplay items (team modes + Capture the Core)
+
+### Raw ideas (score: Fun/Read/Skill/Unique/Feel/Feasible, total out of 30)
+| # | Idea | Lens | F | R | S | U | Fe | Fz | Tot |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | Ricochet saw disc that gets hotter per bounce | physics | 5 | 4 | 5 | 4 | 4 | 5 | **27** |
+| 2 | Bank-shot puck that slides along walls | physics | 3 | 4 | 4 | 4 | 3 | 3 | 21 |
+| 3 | Slow pit-wall drone that hunts the nearest enemy, can be outrun or shot down | counterplay | 5 | 5 | 4 | 4 | 4 | 4 | **26** |
+| 4 | Flag-marshal EMP: jams items, pops shields, fizzles homing projectiles | counterplay/combo | 4 | 4 | 4 | 5 | 4 | 5 | **26** |
+| 5 | Magnet claw that steals the item you hold and yanks a Core loose | CTC / risk | 5 | 4 | 4 | 5 | 4 | 4 | **26** |
+| 6 | Deployable barrier wall (dynamic AABB) | space | 4 | 5 | 3 | 3 | 3 | 2 | 20 |
+| 7 | Tyre-spike strip dropped behind | motorsport | 3 | 4 | 3 | 2 | 3 | 5 | 20 (too close to SLICK) |
+| 8 | DRS flap: slipstream booster that charges while tailing | motorsport | 3 | 3 | 4 | 4 | 3 | 4 | 21 |
+| 9 | Gravity well that bends projectiles | space | 4 | 3 | 3 | 4 | 4 | 2 | 20 |
+| 10 | Fire backwards for double damage | risk | 3 | 3 | 4 | 3 | 3 | 5 | 21 |
+| 11 | Exploding decoy kart | comedy | 4 | 2 | 3 | 3 | 3 | 3 | 18 |
+| 12 | Smoke screen that hides karts from lock-on | counterplay | 3 | 2 | 3 | 3 | 2 | 4 | 17 |
+
+### Chosen specs (implemented in `src/game/weapons.ts`)
+- **CAROM (`carom`)**, a ricochet saw disc. Ammo 2, tap per disc. It flies at 30 m/s for 2.4 s with up to 3 wall bounces. Damage is 26 +10 per bounce (26/36/46/56; 2 bounces or more spins the victim out), and the disc stops on the first kart it hits. After its first bounce it can hit its owner. Tell: a steel disc spinning at chest height with a ground shadow, a blade-colour trail and a whirr. Counterplay: brake or turn off its line, BULWARK, cover. Weight 11.
+- **GADFLY (`drone`)**, a slow homing quad drone. Ammo 1. It arms after 0.5 s, then hunts the nearest enemy within 60 m at 17 m/s (below every kart's top speed) with a 2.6 rad/s turn rate. It does 42 damage plus a 3.5 m splash and lasts 8 s. Any RIVETERS round, LANCE beam, CAROM, explosion, SHOCKWAVE or STATIC destroys it. Tell: a buzzing drone with a blinking lamp and the incoming-threat indicator. Counterplay: outrun it, shoot it down, walk it into a wall, BULWARK. Weight 10.
+- **STATIC (`emp`)**, a jammer burst. Ammo 1, with a 0.35 s crackle windup and a 13 m radius. It does 10 damage and jams enemy items for 3.5 s: they cannot fire, and active BULWARK, NITRO, RAMROD and LANCE charge are cancelled. Enemy HOUND, GADFLY and TOWLINE inside the radius fizzle. Tell: a windup ring and zig-zag arcs on jammed karts. Counterplay: leave the radius during the windup, and fire your item early. Weight 9.
+- **MAGPIE (`magnet`)**, a magnet grab claw. Ammo 1, range 16 m, 28 deg cone. It does 12 damage, pulls the victim in, and steals their held item (ammo included). A Core carrier drops the core where they are (the Capture the Core "knock loose" rule). Tell: a claw on a cable and a magnet mount on the kart. Counterplay: keep your distance, spend your item, BULWARK. Weight 9.
+
+## Two-base team arenas (step 72): Capture the Core maps
+
+Brief: red (BLAZE) base vs blue (ION) base, a contested middle, 3+ routes between bases including a real roofed tunnel,
+about 2x the area of the current largest arena (156 m square -> 208..232 m square), base-to-base 15..25 s.
+
+### Raw concepts (scored: Fun / Readability / Skill / Uniqueness / Feel / Feasibility)
+| # | Concept | Lens | F | R | S | U | Fe | Fs | Total |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | **Hydro dam**: a spillway channel splits the map; crest road over the dam, culvert tunnels through the dam toe, switchback service road | space/map | 5 | 5 | 4 | 4 | 4 | 4 | **26** |
+| 2 | **Sea-fort island**: two bastions, casemate tunnels through a rock headland, tidal causeway, lighthouse middle | space/map | 5 | 4 | 4 | 4 | 5 | 4 | **26** |
+| 3 | **Unfinished motorway interchange at night**: bases at toll plazas on the diagonal, underpasses beneath flyover decks, cut-and-cover tunnel | motorsport | 5 | 4 | 5 | 5 | 4 | 4 | **27** |
+| 4 | Rail marshalling yard, roundhouse turntable bases, embankment underpasses | motorsport | 4 | 4 | 4 | 3 | 4 | 4 | 23 |
+| 5 | Open-pit quarry terraces with mining galleries | space | 4 | 3 | 4 | 4 | 4 | 2 (needs height) | 21 |
+| 6 | Airport apron, baggage tunnel under the terminal | motorsport | 4 | 4 | 3 | 3 | 3 | 4 | 21 |
+| 7 | Alpine pass with avalanche galleries (roofed road with open side arches) | space | 4 | 4 | 3 | 4 | 4 | 3 | 22 |
+| 8 | Drydock shipyard, two docks as bases | space | 3 | 4 | 3 | 3 | 3 | 4 | 20 |
+| 9 | Salt flats, pipeline culverts | physics | 3 | 3 | 3 | 3 | 3 | 5 | 20 |
+| 10 | Glacier research station, ice tunnels | comedy/spectacle | 4 | 3 | 3 | 4 | 4 | 3 | 21 |
+| 11 | Vineyard terraces with cellar tunnels | space | 3 | 3 | 3 | 4 | 3 | 3 | 19 |
+| 12 | Car-park tower base (multi-level) | motorsport | 4 | 2 | 4 | 3 | 3 | 1 (flat physics) | 17 |
+
+Engine reality: karts are flat (y = 0), colliders are AABBs, so "tunnels" are corridors through solid berms with a
+roof slab; "bridges" are narrow decks across a sunken channel (the channel is solid for karts). Chosen: 1, 2, 3.
+
+### SLUICE DAM (`sluice`) - alpine hydro dam, late morning
+- Bases north (BLAZE, turbine hall forecourt) and south (ION, valve-house quay), point-symmetric.
+- A sunken spillway channel runs east-west across the middle; three crossings: the open **crest road** (centre, fast,
+  exposed), the **culvert tunnel** (west, enclosed concrete box culvert under the dam embankment, lit by sodium strips),
+  and the **service bridge** (east, narrow steel truss deck with a switchback approach).
+- Cover: valve blocks, gantry legs, gravel bins; crates on each crossing.
+
+### TIDEBREAK FORT (`tidebreak`) - sea-fort island, golden hour
+- Bases west (BLAZE, red-brick bastion yard) and east (ION, blue-slate bastion yard).
+- Middle: lighthouse court on a rock headland. Routes: **casemate tunnel** straight through the headland (arched brick
+  vault), **north causeway** (open sea wall with tidal pools), **south harbour quay** (boathouses, slipways, net racks).
+- Sea beyond the walls, rock outcrops, distant headlands.
+
+### JUNCTION NINE (`junction`) - unfinished motorway interchange, night
+- Bases on the diagonal: BLAZE toll plaza (south-west corner), ION maintenance depot (north-east corner).
+- Long earth embankments carry the unfinished slip roads; routes pass **under** them: the main **cut-and-cover tunnel**
+  (fully enclosed, strip lit), two **underpasses** beneath flyover decks (pillars as cover), and an outer **haul road**.
+- Middle: construction compound under the big flyover with cranes, rebar stacks, jersey chicanes. Sodium lighting.
+
+### Bot navigation
+Bots steer with local feelers. For these maps each arena ships a coarse nav grid (2 m cells, A* over free cells with
+clearance) and bots aim at the farthest visible path point, so they route through tunnels instead of hugging walls.

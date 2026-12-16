@@ -28,10 +28,11 @@ import { HELMETS, PAINTS } from '../settings';
 import { mapImage } from './mapThumbs';
 import { MODE_ICONS } from './icons';
 import { esc } from './dom';
-import type { RoomInfo } from '../net/protocol';
+import { QUICK_CHAT, type QuickChatId, type RoomInfo } from '../net/protocol';
 import type { KartLook } from '../game/kart';
 import { BODIES } from '../game/cosmetics';
 import { onThumbReady, requestThumb, thumbKey } from './thumbs3d';
+import { LobbyGrid3D } from './lobbyGrid3d';
 
 /** Same pool as src/game/match.ts BOT_NAMES (not exported there). */
 const BOT_NAMES = [
@@ -42,6 +43,27 @@ const TEAM_NAMES = ['BLAZE', 'ION'] as const;
 const MAX_SIZE = MAX_TEAM_SIZE;
 /** row enter / leave animation, keep in sync with lobby.css */
 const ROW_MS = 160;
+
+/** quick chat lines (ids from protocol QUICK_CHAT); the last four are icon-only expressions */
+const QC_TEXT: Record<QuickChatId, string> = {
+  ready: 'Ready!', wait: 'Wait for me', go: 'Go go go!', need1: 'Need 1 more', fill: 'Fill with bots?',
+  team: 'Team up', gg: 'GG', nice: 'Nice!', brb: 'Back in a sec', host: "Who's hosting?",
+  thumbs: 'Thumbs up', laugh: 'Ha', fire: 'On fire', salute: 'Salute',
+};
+const QC_ICON: Partial<Record<QuickChatId, string>> = {
+  thumbs: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9h3v8H3zM7.5 16.5V9l3.4-5.6c.4-.7 1.6-.5 1.6.4V8h3.6c.9 0 1.6.9 1.3 1.8l-1.9 5.6c-.2.7-.8 1.1-1.5 1.1z" fill="currentColor"/></svg>',
+  laugh: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 8.2l1.6-1M14 8.2l-1.6-1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M5.8 11h8.4a4.2 4.2 0 0 1-8.4 0z" fill="currentColor"/></svg>',
+  fire: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2c.6 3-2.8 4.3-2.8 7.4 0 .9.4 1.6 1 2.1-.1-1.6.9-2.6 1.8-3.3.2 1.8 2.6 2.5 2.6 4.6 0 1.6-1.2 2.8-2.6 2.8 3.2 0 5.5-2.3 5.5-5.4C15.5 6.4 11.8 4.4 10 2z" fill="currentColor"/><path d="M6.2 9.8C5.1 10.9 4.5 12.2 4.5 13.6 4.5 16.6 7 18 10 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  salute: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11.5L11 4l2.2 2.2-5.4 5.4 6.2-.6 1.3 1.6-8.6 4.9z" fill="currentColor"/><path d="M13.6 3.4l2.8 2.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+};
+const QC_PHRASES = QUICK_CHAT.filter((q) => !QC_ICON[q]);
+const QC_ICONS = QUICK_CHAT.filter((q) => QC_ICON[q]);
+/** what a bot might say back */
+const QC_REPLY: Partial<Record<QuickChatId, QuickChatId[]>> = {
+  ready: ['ready', 'go', 'thumbs'], wait: ['thumbs', 'salute'], go: ['go', 'fire'], need1: ['thumbs'], fill: ['thumbs', 'go'],
+  team: ['team', 'salute'], gg: ['gg', 'salute'], nice: ['laugh', 'thumbs'], brb: ['thumbs'], host: ['salute'],
+  thumbs: ['thumbs'], laugh: ['laugh'], fire: ['fire', 'go'], salute: ['salute'],
+};
 
 const ICON = {
   tick: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -77,6 +99,8 @@ export interface OnlineLobbyHooks {
   fillBots?(): void;
   /** host only: drop a bot */
   removeBot?(id: number): void;
+  /** quick chat line to the room (`as`: host speaking for one of its bots) */
+  chat?(q: QuickChatId, as?: number): void;
 }
 
 export interface TeamLobbyOpts {
@@ -86,6 +110,8 @@ export interface TeamLobbyOpts {
   enemySize?: number;
   playerName: string;
   playerLook: { paint: string; number?: number; helmet?: string; look?: KartLook };
+  /** live 3D starting grid behind the cards (callers pass false in Lite mode / shadows off: static image) */
+  scene3d?: boolean;
   /** one-shot UI sounds (join thud, ready, start lights) */
   sfx?(name: 'mount_click' | 'item_slot' | 'countdown_beep' | 'countdown_go' | 'ui_click'): void;
   mapId: string;
@@ -114,6 +140,8 @@ export interface TeamLobby {
   setMap(mapId: string): void;
   /** online: apply the server's room state */
   setRoom(room: RoomInfo, myId: number): void;
+  /** online: a quick chat line arrived from player / bot `from` */
+  chat(from: number, q: string): void;
   /** every filled non-player slot, so the match can field exactly this line-up */
   roster(): { team: 0 | 1; name: string; color: string; number?: number }[];
 }
@@ -179,6 +207,11 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
         <div class="tlb-score"><b class="c0">0</b><span>VS</span><b class="c1">0</b></div>
         <div class="tlb-cd" aria-live="polite"></div>
         <div class="tlb-status"><i></i><span></span></div>
+        <div class="tlb-chat">
+          <ol class="qc-feed" aria-live="polite"></ol>
+          <div class="qc-pick">${QC_PHRASES.map((q, i) => `<button type="button" data-q="${q}">${i < 8 ? `<kbd>${i + 1}</kbd>` : ''}<span>${esc(QC_TEXT[q])}</span></button>`).join('')}</div>
+          <div class="qc-ico">${QC_ICONS.map((q) => `<button type="button" data-q="${q}" title="${esc(QC_TEXT[q])}">${QC_ICON[q]}</button>`).join('')}</div>
+        </div>
       </section>
       <section class="tlb-team t1"><header><b>${TEAM_NAMES[1]}</b><span class="tlb-adj" data-t="1"></span><span class="tlb-count"></span></header><ol class="tlb-slots"></ol></section>
     </main>
@@ -192,6 +225,16 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
       <button class="tlb-ready" type="button"><span>READY UP</span>${ICON.tick}<kbd>ENTER</kbd></button>
     </footer>`;
   root.appendChild(el);
+  let grid3d: LobbyGrid3D | null = null;
+  if (o.scene3d) {
+    try {
+      grid3d = new LobbyGrid3D(el.querySelector('.tlb-bg') as HTMLElement);
+      el.classList.add('has3d');
+      (window as unknown as { __lobby3d?: LobbyGrid3D }).__lobby3d = grid3d; // QA hook (draw calls)
+    } catch {
+      grid3d = null; // no WebGL: the static backdrop stays
+    }
+  }
   const $ = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector(s) as T;
   const cols = [...el.querySelectorAll<HTMLOListElement>('.tlb-slots')];
   const counts = [...el.querySelectorAll<HTMLElement>('.tlb-count')];
@@ -330,6 +373,7 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
           el2.classList.remove('pop');
           void el2.offsetWidth;
           el2.classList.add('pop');
+          grid3d?.flash(k);
           setTimeout(() => el2.classList.remove('pop'), 520);
         }
         wasReady.set(k, r);
@@ -368,6 +412,11 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     renderCol(0);
     renderCol(1);
     firstPaint = false;
+    grid3d?.setLineup(
+      ([0, 1] as const).flatMap((t) =>
+        slots[t].flatMap((sl, i) => (sl ? [{ key: slotKey(sl), team: t, index: i, look: lookOf(sl) }] : [])),
+      ),
+    );
     adjs.forEach((a, t) => {
       if (online || counting) {
         a.innerHTML = '';
@@ -399,8 +448,9 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     statusEl.parentElement!.className = `tlb-status ${counting ? 'go' : wait ? 'wait' : 'ok'}`;
     // start lights fill up as the grid readies (the countdown takes them over)
     if (!counting) {
-      const lit = total ? Math.round((ready / total) * pods.length) : 0;
+      const lit = total ? Math.floor((ready / total) * pods.length) : 0;
       pods.forEach((p, i) => p.classList.toggle('rdy', i < lit));
+      grid3d?.setLights(lit, 'rdy');
     }
     statusEl.innerHTML = text;
     if (online) {
@@ -540,7 +590,15 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     el.classList.add('counting');
     const step = Math.max(120, (totalMs - 400) / 5);
     pods.forEach((p) => p.classList.remove('rdy'));
-    pods.forEach((p, i) => cdTimers.push(window.setTimeout(() => p.classList.add('on'), 120 + i * step)));
+    pods.forEach((p, i) =>
+      cdTimers.push(
+        window.setTimeout(() => {
+          p.classList.add('on');
+          grid3d?.setLights(i + 1, 'on');
+        }, 120 + i * step),
+      ),
+    );
+    grid3d?.swoop(totalMs / 1000 + 0.4);
     // big 3-2-1 under the lights, a beep per number
     const cd = $('.tlb-cd');
     const secs = Math.max(1, Math.round(totalMs / 1000));
@@ -559,6 +617,7 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
       window.setTimeout(() => {
         pods.forEach((p) => p.classList.remove('on'));
         cd.textContent = 'GO';
+        grid3d?.setLights(0, 'on');
         o.sfx?.('countdown_go');
         el.classList.add('out'); // lights out
         if (!online) cdTimers.push(window.setTimeout(() => !closed && o.onReady(), 160));
@@ -577,6 +636,7 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     cdTimers = [];
     counting = false;
     el.classList.remove('counting', 'out');
+    grid3d?.resetCamera();
     const cd = el.querySelector('.tlb-cd');
     if (cd) cd.textContent = '';
     pods.forEach((p) => p.classList.remove('on'));
@@ -627,8 +687,94 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     if (!online || counting || !cooled()) return;
     online.switchTeam((1 - myTeam()) as 0 | 1);
   };
+  // ---------------------------------------------------------------- quick chat
+  const feed = $('.qc-feed');
+  const bubbles = new Map<HTMLElement, HTMLElement>();
+  let chatAt = 0;
+  const teamOfSlot = (sl: NonNullable<Slot>) => (slots[1].includes(sl) ? 1 : 0);
+  /** show a line in the feed + a bubble over the speaker's card (all user-facing text via textContent) */
+  function postChat(sl: NonNullable<Slot>, q: QuickChatId) {
+    if (closed) return;
+    const team = teamOfSlot(sl);
+    const li = document.createElement('li');
+    li.className = `t${team}`;
+    const who = document.createElement('b');
+    who.textContent = sl.you ? 'You' : sl.name;
+    const what = document.createElement('span');
+    if (QC_ICON[q]) {
+      what.className = 'ic';
+      what.innerHTML = QC_ICON[q]!; // fixed SVG from this file, never user text
+      what.title = QC_TEXT[q];
+    } else what.textContent = QC_TEXT[q];
+    const at = document.createElement('time');
+    const d = new Date();
+    at.textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    li.append(who, what, at);
+    feed.appendChild(li);
+    while (feed.children.length > 6) feed.firstElementChild!.remove();
+    [...feed.children].forEach((c, i, a) => ((c as HTMLElement).style.opacity = String(Math.max(0.3, 1 - (a.length - 1 - i) * 0.15))));
+    o.sfx?.('ui_click');
+    // bubble over the grid card
+    const card = cols[team].querySelector<HTMLElement>(`li[data-k="${slotKey(sl)}"]`);
+    if (!card) return;
+    bubbles.get(card)?.remove();
+    const r = card.getBoundingClientRect();
+    const host = el.getBoundingClientRect();
+    const b = document.createElement('div');
+    b.className = `qc-bubble t${team}`;
+    if (QC_ICON[q]) b.innerHTML = QC_ICON[q]!;
+    else b.textContent = QC_TEXT[q];
+    b.style.top = `${r.top - host.top - 6}px`;
+    if (team === 0) b.style.left = `${r.left - host.left + r.width * 0.42}px`;
+    else b.style.right = `${host.right - r.right + r.width * 0.42}px`;
+    el.appendChild(b);
+    bubbles.set(card, b);
+    setTimeout(() => {
+      b.remove();
+      if (bubbles.get(card) === b) bubbles.delete(card);
+    }, 2500);
+  }
+  /** a bot answers now and then (solo: locally; online: the host sends it as the bot) */
+  function botReply(q: QuickChatId, fromBot = false) {
+    if (fromBot || Math.random() > (online ? 0.3 : 0.55)) return;
+    if (online && (!isHost() || !online.chat)) return;
+    const bots = slots.flat().filter((x): x is NonNullable<Slot> => !!x && (online ? !!x.bot : !x.you));
+    if (!bots.length) return;
+    const bot = bots[Math.floor(Math.random() * bots.length)];
+    const opts = QC_REPLY[q] ?? ['thumbs'];
+    const r = opts[Math.floor(Math.random() * opts.length)];
+    timers.push(
+      window.setTimeout(() => {
+        if (closed) return;
+        if (online) online.chat?.(r, bot.id);
+        else if (slots.flat().includes(bot)) postChat(bot, r);
+      }, 900 + Math.random() * 1400),
+    );
+  }
+  function sendChat(q: QuickChatId) {
+    const t = performance.now();
+    if (t - chatAt < 1200) return; // the server allows a short burst, the UI keeps it calm
+    chatAt = t;
+    const m = me();
+    if (online) online.chat?.(q);
+    else if (m) {
+      postChat(m, q);
+      botReply(q);
+    }
+  }
+  el.querySelector('.tlb-chat')!.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest('button[data-q]') as HTMLElement | null;
+    if (b) sendChat(b.dataset.q as QuickChatId);
+  });
+
   const onKey = (e: KeyboardEvent) => {
     if (closed || e.repeat) return;
+    const dn = /^Digit([1-8])$/.exec(e.code);
+    if (dn && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const q = QC_PHRASES[Number(dn[1]) - 1];
+      if (q) sendChat(q);
+      return;
+    }
     if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       e.preventDefault();
       if (!online || cooled()) setMeReady(!me()?.ready);
@@ -729,6 +875,8 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
       if (closed) return;
       closed = true;
       offThumb();
+      grid3d?.dispose();
+      grid3d = null;
       timers.forEach(clearTimeout);
       cdTimers.forEach(clearTimeout);
       window.removeEventListener('keydown', onKey);
@@ -753,6 +901,13 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
     setRoom(r, id) {
       if (closed || !online) return;
       applyRoom(r, id);
+    },
+    chat(from, q) {
+      if (closed || !(QUICK_CHAT as readonly string[]).includes(q)) return;
+      const sl = slots.flat().find((x) => x?.id === from);
+      if (!sl) return;
+      postChat(sl, q as QuickChatId);
+      if (!sl.bot) botReply(q as QuickChatId);
     },
   };
 }

@@ -136,7 +136,14 @@ export type GameEvent = FireEvent | HitEvent | KillEvent | PickupEvent | CapEven
  * `join` marks an explicit Join (informational). `token` = welcome.token from an earlier connection to this room:
  * reclaims the seat (id, side, host, score) for 15 s after a drop.
  */
-export interface CHello { t: 'hello'; v: number; name: string; look: KartLook; room?: string; create?: RoomConfig; join?: boolean; token?: string }
+/**
+ * `auth` = account token (src/net/account.ts): the server uses the account's name and reclaims a dropped seat by
+ * account id; a bad token gets error 'auth failed' + close 4009. `queue` (no room / create) = quick-play
+ * matchmaking: 'queue' updates until the server forms a room (real players first, bots after the wait).
+ */
+export interface CHello { t: 'hello'; v: number; name: string; look: KartLook; room?: string; create?: RoomConfig; join?: boolean; token?: string; auth?: string; queue?: boolean }
+/** First message of a presence-only socket (friends / invites). The server answers SSocial, then pushes. */
+export interface CSocial { t: 'social'; v: number; auth: string }
 /** `b` (room host only): states of the bots it drives, relayed in snapshots under the bots' ids. */
 export interface CState { t: 'state'; s: NetState; b?: Array<{ id: number; s: NetState }> }
 /** `as` (room host only): the event comes from that bot (fire / kill / cap are scored and relayed as the bot). */
@@ -159,7 +166,12 @@ export type CLobby =
   | { t: 'lobby'; a: 'fillBots' }
   | { t: 'lobby'; a: 'removeBot'; id: number }
   | { t: 'lobby'; a: 'start' };
-export type ClientMsg = CHello | CState | CEvent | CPing | CLobby;
+/** Quick chat phrase ids (server/chat.js keeps the same list). Fixed lines only: there is no free text. */
+export const QUICK_CHAT = ['ready', 'wait', 'go', 'need1', 'fill', 'team', 'gg', 'nice', 'brb', 'host', 'thumbs', 'laugh', 'fire', 'salute'] as const;
+export type QuickChatId = (typeof QUICK_CHAT)[number];
+/** Quick chat line to the room (rate limited: burst 3, then 1 per 1.2 s). `as`: room host speaking for one of its bots. */
+export interface CChat { t: 'chat'; q: QuickChatId; as?: number }
+export type ClientMsg = CHello | CState | CEvent | CPing | CLobby | CSocial | CChat;
 
 // ---------------- server -> client ----------------
 export interface SWelcome {
@@ -177,6 +189,8 @@ export interface SWelcome {
   teams?: [number, number];
   /** versus rooms only: seat token for a reconnect (CHello.token) */
   token?: string;
+  /** quick-play rooms: the player whose client drives the bot seats (changes arrive as SHost) */
+  host?: number;
 }
 /**
  * Errors: 'room not found' (4004), 'room full' (4002), 'server busy' (4006: too many rooms from this address),
@@ -204,5 +218,20 @@ export interface SRoom { t: 'room'; room: RoomInfo }
 /** versus 'ended': winner 0 | 1 (-1 = draw), reason 'target' | 'time' | 'forfeit' (a side emptied). */
 export interface SMatch { t: 'match'; match: MatchInfo; results?: ScoreRow[]; teams?: [number, number]; winner?: number; reason?: 'target' | 'time' | 'forfeit' }
 export interface SPong { t: 'pong'; c: number; st: number }
-export type ServerMsg = SWelcome | SError | SJoin | SLeave | SSnap | SEvent | SCrate | SScore | SMatch | SPong | SRoom | SNotice;
+/** Quick-play queue: `found` real players so far (names), `seats` karts per room, `left` seconds until bots fill in. */
+export interface SQueue { t: 'queue'; found: number; seats: number; left: number; names: string[] }
+/** Quick-play room: a new bot driver (the previous one left). */
+export interface SHost { t: 'host'; id: number }
+export type PresenceStatus = 'online' | 'lobby' | 'match' | 'offline';
+/** Presence socket: accepted (own account). */
+export interface SSocial { t: 'social'; player: { gameId: string; name: string; email: string | null; emailVerified: boolean } }
+/** Presence socket: a friend's status; `room` (+ mode) when they are in a private room you can join. */
+export interface SPresence { t: 'presence'; gameId: string; status: PresenceStatus; room?: string; mode?: string }
+/** Presence socket: friend request in / accepted / removed (or declined). */
+export interface SFriend { t: 'friend'; kind: 'request' | 'accepted' | 'removed'; from: { gameId: string; name: string } }
+/** Presence socket: a friend invites you to their private room. */
+export interface SInvite { t: 'invite'; from: { gameId: string; name: string }; room: string; mode: string; map?: string }
+/** Quick chat line relayed to the room (`from` = speaker id, may be a bot). */
+export interface SChat { t: 'chat'; from: number; q: QuickChatId }
+export type ServerMsg = SChat | SWelcome | SError | SJoin | SLeave | SSnap | SEvent | SCrate | SScore | SMatch | SPong | SRoom | SNotice | SQueue | SHost | SSocial | SPresence | SFriend | SInvite;
 export type ServerMsgType = ServerMsg['t'];

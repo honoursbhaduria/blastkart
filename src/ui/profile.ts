@@ -55,6 +55,8 @@ export interface Profile {
   chalWeek: number;
   /** local day the free reroll was used */
   rerollDay: number;
+  /** local day the all-dailies bonus chest was opened */
+  chalBonusDay: number;
   /** lifetime stats fed by recordMatch (podiums / streaks added later; old saves default to 0) */
   stats: { matches: number; wins: number; kills: number; driftSeconds: number; podiums: number; winStreak: number; bestStreak: number };
   /** last few finished matches, newest last (see recordMatch) */
@@ -142,6 +144,7 @@ const defaults = (): Profile => ({
   weekly: null,
   chalWeek: -1,
   rerollDay: -1,
+  chalBonusDay: -1,
   stats: { matches: 0, wins: 0, kills: 0, driftSeconds: 0, podiums: 0, winStreak: 0, bestStreak: 0 },
   recent: [],
   fresh: [],
@@ -668,6 +671,39 @@ export function rerollChallenge(id: string): ChallengeDef | null {
   p.rerollDay = today;
   saveProfile(p);
   return nd;
+}
+
+/** Bonus chest for clearing all of the day's dailies. */
+export const CHALLENGE_BONUS = { coins: 300, cores: 1 };
+
+export interface ChallengeBonusState {
+  /** dailies claimed today */
+  claimed: number;
+  total: number;
+  /** all dailies claimed, chest not opened yet */
+  ready: boolean;
+  /** chest already opened today */
+  taken: boolean;
+}
+
+export function challengeBonusState(): ChallengeBonusState {
+  const p = getProfile();
+  if (rollChallenges(p)) persistQuiet(p);
+  const claimed = p.challenges.filter((c) => c.claimed).length;
+  const total = p.challenges.length;
+  const taken = p.chalBonusDay === dayNumber();
+  return { claimed, total, taken, ready: !taken && total > 0 && claimed >= total };
+}
+
+/** Opens today's bonus chest. Returns the reward, or null if not ready. */
+export function claimChallengeBonus(): { coins: number; cores: number } | null {
+  if (!challengeBonusState().ready) return null;
+  const p = getProfile();
+  p.chalBonusDay = dayNumber();
+  p.coins += CHALLENGE_BONUS.coins;
+  p.cores += CHALLENGE_BONUS.cores;
+  saveProfile(p, { type: 'challenge', id: 'bonus', coins: CHALLENGE_BONUS.coins });
+  return { ...CHALLENGE_BONUS };
 }
 
 export function canReroll() {

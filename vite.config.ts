@@ -25,5 +25,11 @@ export default defineConfig({
     watch: { usePolling: true, interval: 300 },
     proxy: { '/ws': { target: 'ws://localhost:8787', ws: true } },
   },
-  build: { chunkSizeWarningLimit: 1500 },
+  build: {
+    chunkSizeWarningLimit: 1500,
+    rolldownOptions: {
+      // three.js in its own long-lived chunk: a game-code deploy no longer re-downloads ~700 KB of unchanged engine
+      output: { codeSplitting: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]build[\\/]/ }] } },
+    },
+  },
 });

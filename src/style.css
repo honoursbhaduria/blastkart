@@ -21,7 +21,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
 }
 
 .bk-global-toast {
-  position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 50;
+  position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 2700; /* above the room lobby (2500) + match intro (2600): "Reconnecting…", "You are host" were hidden under it */ pointer-events: none;
   font: 700 14px var(--font-label); letter-spacing: .12em; text-transform: uppercase; color: var(--text);
   padding: 10px 18px; border-radius: var(--r-chip, 8px); background: var(--plate, #141a24);
   box-shadow: inset 0 1px 0 var(--line-hi, rgba(255,255,255,.1)), var(--shadow, 0 8px 24px rgba(0,0,0,.35));
@@ -244,5 +244,45 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #07090d; }
 .cx-card .cx-thumb, .cx-feat .cx-thumb { border-bottom: 0 !important; }
 
 /* CHALLENGES panel hugs its 4 cards (no big empty area). */
-.ld-panel.ch-panel { height: auto !important; max-height: calc(100vh - var(--bot-h, 140px) - 100px) !important; bottom: auto !important; }
 .ld-panel.ch-panel[hidden] { display: none !important; }
+
+
+/* wallet numbers never wrap or spill out of their pill */
+.ld-cur .v, .cx-wallet b, .sh-wallet b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ld-cur, .cx-wallet { min-width: max-content; }
+
+/* ================================================================ RESPONSIVE LAYOUT (step 75)
+   Window sizes: everything is laid out for >= 1280x720. src/ui/viewport.ts sets on <html>:
+     --app-w/--app-h  real visible viewport (Safari: 100vh is the toolbar-hidden height, use these instead)
+     --ui-scale       min(1, w/1280, h/720); html.bk-scaled when < 1 (small windows, phones in landscape)
+     --lw/--lh        logical viewport inside the zoomed UI (= app size / ui-scale)
+     html.bk-short (<=760 high), .bk-tiny (<=520 high), .bk-narrow (<=1100 wide)
+   Small windows zoom the whole UI down proportionally instead of clipping it. */
+html, body { height: var(--app-h, 100%); overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html { touch-action: manipulation; } /* no double-tap zoom; panels still pan-scroll */
+#game, #game canvas { touch-action: none; }
+html.bk-touchdev body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+html.bk-touchdev input, html.bk-touchdev textarea { -webkit-user-select: text; user-select: text; }
+
+/* global UI zoom: every UI layer (the #ui root and the layers modules append to <body>) — never the 3D canvas,
+   the boot shutter or the rotate guard. Layers positioned from client coordinates stay unzoomed. */
+html.bk-scaled #ui,
+html.bk-scaled body > :not(#game):not(#bk-boot):not(#bk-rotate):not(script):not(style):not(.bk-tooltip):not(.rf-fixed):not(.bk-fps):not([style^="position:fixed"]) {
+  zoom: var(--ui-scale);
+}
+/* world-anchored overlays inside the HUD project 3D points to real screen px: cancel the zoom for them */
+html.bk-scaled .bk-hud .bk-tags, html.bk-scaled .bk-wh-layer, html.bk-scaled .bk-death { zoom: var(--ui-unscale); }
+
+/* Landing bottom strip: the cards are pinned to the strip height. Root cause of the cut-off bar (Safari,
+   MacBook Air 1440x814 and any window ~800-900px tall): the strip was an auto-height grid row with
+   align-items:end, so the PRIVATE ROOM card's fixed-px content (12+12 padding, 56px buttons = ~119px) grew
+   the row past the 8.4em (~96px) strip and pushed every card and START below the window edge. */
+.ld { --bot-card: max(8.4em, 98px); }
+.ld .ld-bot { grid-template-rows: minmax(0, 1fr); align-items: stretch !important; }
+.ld .ld-bot > .ld-setup, .ld .ld-bot > .ld-launchpad { height: 100%; min-height: 0; align-self: stretch !important; }
+.ld .ld-bot .ld-setup > * { min-height: 0; }
+.ld .ld-bot .ld-roomcard { justify-content: space-between !important; gap: 6px !important; padding-top: clamp(8px, 0.9em, 12px) !important; padding-bottom: clamp(8px, 0.9em, 12px) !important; }
+.ld .ld-bot .ld-roomcard .ld-roombtns { flex: 1 1 auto; height: auto !important; min-height: 0; max-height: 56px; }
+.ld .ld-bot .ld-roomcard .ld-rbtn { min-height: 0 !important; height: 100%; }
+.ld .ld-bot .ld-vsrow { min-height: 0; overflow: hidden; gap: 2px !important; padding-top: 6px !important; padding-bottom: 6px !important; }
+.ld .ld-bot .ld-vsrow .ts-v { font-size: clamp(34px, 4.6vh, 54px) !important; }

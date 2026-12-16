@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as THREE from 'three';
-import { NodeIO, getBounds } from '@gltf-transform/core';
+import { NodeIO, Logger, getBounds } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
 import { dedup, prune, weld, simplify, textureCompress, flatten, join, reorder, quantize } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
@@ -17,12 +17,12 @@ import sharp from 'sharp';
 import { loadThree, threeToGlb, textureBytes } from './convert.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
-const IN = path.join(ROOT, 'incoming-models');
+const IN = process.env.MODELS_IN ?? path.join(ROOT, 'incoming-models');
 const WORK = path.join(IN, '.work');
 const OUT = path.join(ROOT, 'public/models');
 const MANIFEST = path.join(ROOT, 'src/game/importedModels.ts');
 const PREV = path.join(ROOT, 'dev/model-import/last-import.json');
-const DIMS = JSON.parse(fs.readFileSync(path.join(ROOT, 'dev/model-import/game-dims.json'), 'utf8'));
+const DIMS = JSON.parse(fs.readFileSync(process.env.MODELS_DIMS ?? path.join(ROOT, 'dev/model-import/game-dims.json'), 'utf8'));
 
 const args = process.argv.slice(2);
 const withTest = args.includes('--with-test');
@@ -48,7 +48,7 @@ class ImportError extends Error {}
 await MeshoptDecoder.ready;
 await MeshoptEncoder.ready;
 await MeshoptSimplifier.ready;
-const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
+const io = new NodeIO().setLogger(new Logger(Logger.Verbosity.WARN)).registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 
 function listFiles(dir) {
   const out = [];
@@ -470,6 +470,7 @@ function normaliseDriver(doc, cfg) {
 // ------------------------------------------------------------------ optimise
 
 async function optimise(doc, kind, budget) {
+  doc.setLogger(new Logger(Logger.Verbosity.WARN));
   const skinned = doc.getRoot().listSkins().length > 0;
   for (const a of doc.getRoot().listAnimations()) a.dispose();
   for (const c of doc.getRoot().listCameras()) c.dispose();

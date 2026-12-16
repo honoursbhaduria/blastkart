@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildProvingSurrounds, dressProvingArena } from './maps/provingSurrounds';
+import type { NavGrid } from './nav';
 
 /** Axis-aligned box obstacle on the XZ plane (used for kart collisions). */
 export interface Box {
@@ -15,6 +16,23 @@ export interface Arena {
   boxes: Box[];
   half: number; // half size of the drivable square
   spawns: { x: number; z: number; yaw: number }[];
+  /** two-base maps: [BLAZE, ION] core pedestals / team homes (otherwise modes pick two far free points) */
+  bases?: [{ x: number; z: number }, { x: number; z: number }];
+  /** roofed sections (tunnels): while the followed kart is inside, the chase camera stays inside and below the roof */
+  camVolumes?: CamVolume[];
+  /** coarse nav grid: bots path-find around walls (maps with tunnels / channels between zones) */
+  nav?: NavGrid;
+  /** route gates (tunnel / bridge / lane mid-points): bots spread over them on long trips */
+  routes?: { x: number; z: number }[];
+}
+
+/** Inner drivable rectangle of a roofed section and the height of the roof's underside. */
+export interface CamVolume {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  roofY: number;
 }
 
 const loader = new THREE.TextureLoader();

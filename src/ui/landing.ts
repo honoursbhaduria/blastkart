@@ -1,7 +1,8 @@
 import './hover.css';
 import './landing.css';
 import './rooms.css';
-import { DIFFICULTY_NAMES, BODY_NAMES, saveSettings, type Quality, type Settings } from '../settings';
+import { DIFFICULTY_NAMES, BODY_NAMES, applyGfxTier, saveSettings, type GfxPreset, type Settings } from '../settings';
+import { applyGfx, detectTier } from '../gfx';
 import { el, esc } from './dom';
 import { MODE_ICONS, UI_ICONS as I } from './icons';
 import { X_ICONS as X } from './icons-extra';
@@ -23,6 +24,8 @@ import { PALETTE } from './collection';
 import { onThumbReady, requestThumb, thumbKey } from './thumbs3d';
 import { lookFromSettings, lookForBody, selectBody } from '../settings';
 import { mountInventory } from './inventory';
+import { bindCopy, joinRoom, mountAccountBlock, mountFriends, openAccountPopup, openNamePicker, queueInvite } from './friends';
+import { getAccount, getFriends, renameAccount, serverConfig } from '../net/account';
 
 export type PlayMode = 'solo' | 'online';
 
@@ -115,7 +118,12 @@ export function helmetAvatar(helmet: string, paint: string) {
 let visited = false; // first landing of this page load gets the full entrance
 
 
-const fmt = (n: number) => (Number.isFinite(n) ? n : 0).toLocaleString('en-US');
+/** Full number up to 999,999; compact above (1.2M, 25M) so big wallets never overflow their boxes. */
+const fmt = (n: number) => {
+  const v = Number.isFinite(n) ? Math.round(n) : 0;
+  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toFixed(Math.abs(v) >= 1e7 ? 0 : 1).replace(/\.0$/, '')}M`;
+  return v.toLocaleString('en-US');
+};
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Ticks a number up (or down) to `to`. First call counts from 0 for the entrance. */
@@ -171,6 +179,15 @@ const MAP_ART: Record<string, string> = {
     <rect width="80" height="48" fill="url(#ma-d)"/><circle cx="60" cy="12" r="6" fill="#fff1d6"/>
     <path d="M0 26 6 14h12l3 6 8-1 4-9h14l3 9 10 2 6-8h14v13H0z" fill="#a9572d"/>
     <path d="M0 30 Q20 24 40 29 T80 27V48H0z" fill="#d9a066"/><path d="M0 38 Q30 33 80 37V48H0z" fill="#b8743e"/>`,
+  sluice: `<rect width="80" height="48" fill="#b7cad8"/><path d="M0 22 14 8l10 8 12-12 14 10 12-6 18 14v8H0z" fill="#6f7f74"/>
+    <path d="M30 10h22v20H30z" fill="#d2cec4"/><path d="M38 12h6v18h-6z" fill="#e8f0f2"/>
+    <rect y="30" width="80" height="18" fill="#8d8a84"/><path d="M0 36h80v5H0z" fill="#2c5a63"/><path d="M34 35h12v7H34z" fill="#b9b5ad"/>`,
+  tidebreak: `<rect width="80" height="48" fill="#e2b98c"/><circle cx="18" cy="14" r="6" fill="#ffe1b0"/>
+    <path d="M52 6h4v20h-4z" fill="#ece6da"/><path d="M52 12h4v3h-4z" fill="#a8261c"/><path d="M40 26 48 18h14l8 8z" fill="#6c6458"/>
+    <rect y="26" width="80" height="22" fill="#2e6470"/><path d="M0 30h26v8H0zM56 30h24v8H56z" fill="#a89a84"/><path d="M4 26h8v4H4zM66 26h8v4h-8z" fill="#96523a"/>`,
+  junction: `<rect width="80" height="48" fill="#080a12"/><path d="M0 30 80 14v5L0 35z" fill="#3a3a3c"/><path d="M0 30 80 14v1L0 31z" fill="#ffb347"/>
+    <path d="M14 22h3v14h-3zM60 13h3v10h-3z" fill="#5c5a58"/><rect y="36" width="80" height="12" fill="#1c1d22"/>
+    <path d="M30 36h20v-8H30z" fill="#0d0e12"/><path d="M32 30h16v1H32z" fill="#cfe8ff"/><circle cx="70" cy="6" r="1" fill="#ff3b2e"/>`,
 };
 const RANDOM_ART = `<rect width="80" height="48" fill="#141a24"/><path d="M-8 48 22 0h9L1 48zM18 48 48 0h9L27 48zM44 48 74 0h9L53 48z" fill="#1c2430"/>
   <g fill="#f2efe8" transform="translate(40 24) skewX(-12)"><path d="M-12-6h10l3 3h6l3-3h4v4h-3l-3 3h-6l-3-3h-11z"/><path d="M-12 6h10l3-3h6l3 3h4v-4h-3l-3-3h-6l-3 3h-11z" opacity=".55"/></g>`;
@@ -190,10 +207,26 @@ const CHAL_SHORT: Record<string, string> = {
 };
 
 /** Renders the landing into `host`. Returns a cleanup function. */
+/** storage can throw (blocked third-party storage in an embed, some private modes): never let it break the menu */
+function lsGet(k: string): string | null {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
+function lsSet(k: string, v: string) {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* ignore */
+  }
+}
+
 export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   const s = ctx.settings;
-  let mode: PlayMode = (localStorage.getItem(MODE_KEY) as PlayMode) === 'online' ? 'online' : 'solo';
-  const region = () => localStorage.getItem(REGION_KEY) ?? 'auto';
+  let mode: PlayMode = (lsGet(MODE_KEY) as PlayMode) === 'online' ? 'online' : 'solo';
+  const region = () => lsGet(REGION_KEY) ?? 'auto';
   const regionRow = () => REGIONS.find((r) => r[0] === region()) ?? REGIONS[0];
 
   const first = !visited;
@@ -208,7 +241,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         <i class="ld-tsep"></i>
         <button class="ld-ib" data-a="daily" title="Daily drop" aria-label="Daily drop">${I.gift}<em class="ld-dot daily-dot"></em></button>
         <button class="ld-ib ld-bell" data-a="inbox" title="Inbox" aria-label="Inbox">${X.bell}<em class="ld-badge-n"></em></button>
-        <button class="ld-ib" data-a="signin" title="Sign in" aria-label="Sign in">${I.user}</button>
+        <button class="ld-ib" data-a="signin" title="Account" aria-label="Account">${I.user}</button>
         <button class="ld-ib" data-a="settings" title="Settings" aria-label="Settings">${I.gear}</button>
         <button class="ld-ib" data-a="help" title="Controls and credits" aria-label="Help">${I.info}</button>
         <button class="ld-ib" data-a="fullscreen" title="Fullscreen" aria-label="Fullscreen">${I.fullscreen}</button>
@@ -223,7 +256,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
           <span class="pc-av"><span class="pc-helm"></span><b class="lvb"></b></span>
           <div class="pc-id">
             <span class="pc-namerow"><b class="pc-name"></b><span class="pc-pen" aria-hidden="true">${X.pencil}</span></span>
-            <span class="pc-sub"><span class="ld-rank"></span></span>
+            <span class="pc-sub"><span class="ld-rank"></span><span class="pc-gid"></span></span>
           </div>
         </div>
         <div class="pc-xp">
@@ -240,6 +273,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       <button class="ld-sm" data-tab="inventory" style="--i:4"><span class="sm-ic">${X.grid}</span><span class="sm-t"><b>Inventory</b><small data-m="inventory"></small></span><em class="sm-b ld-badge-n fresh"></em><i class="sm-sel"></i></button>
       <button class="ld-sm" data-tab="shop" data-a="shop" style="--i:4"><span class="sm-ic">${I.shop}</span><span class="sm-t"><b>Shop</b><small data-m="shop"></small></span><em class="sm-b new">New</em><i class="sm-sel"></i></button>
       <button class="ld-sm" data-tab="progress" style="--i:4"><span class="sm-ic">${X.target}</span><span class="sm-t"><b>Challenges</b><small data-m="progress"></small></span><em class="sm-b ld-badge-n prog"></em><i class="sm-sel"></i></button>
+      <button class="ld-sm" data-tab="friends" style="--i:4"><span class="sm-ic">${X.friends}</span><span class="sm-t"><b>Friends</b><small data-m="friends"></small></span><em class="sm-b ld-badge-n frq"></em><i class="sm-sel"></i></button>
     </nav>
     </div>
     <div class="ld-inbox" hidden></div>
@@ -255,13 +289,24 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       <p class="nt-tip" hidden></p>
     </aside>
     <section class="ld-panel ch-panel" data-panel="progress" hidden aria-label="Challenges">
-      <div class="ld-panel-h"><b class="ld-h">Challenges</b><span class="ch-head-meta"><span class="ch-reset">Resets in<b></b></span><span class="ch-total"></span></span><button class="bk-hov ld-ib" data-x="progress" aria-label="Close">${I.close}</button></div>
-      <div class="ch-grid"></div>
+      <div class="ld-panel-h"><b class="ld-h">Challenges</b><button class="bk-hov ld-ib" data-x="progress" aria-label="Close">${I.close}</button></div>
+      <div class="ch-body">
+        <aside class="ch-side">
+          <div class="ch-today"><small>Resets in</small><b class="ch-clock"></b></div>
+          <div class="ch-prog-all"><small>Today</small><span class="ch-total"></span></div>
+          <div class="ch-bonus-host"></div>
+        </aside>
+        <div class="ch-grid"></div>
+      </div>
     </section>
 
     <section class="ld-panel ld-profsheet" data-panel="profile" hidden aria-label="Pilot profile">
       <div class="ld-panel-h"><b class="ld-h">Pilot</b><span class="ld-cap pf-cap"></span><button class="bk-hov ld-ib" data-x="profile" aria-label="Close">${I.close}</button></div>
       <div class="pf-body"></div>
+    </section>
+    <section class="ld-panel ld-profsheet fr-panel" data-panel="friends" hidden aria-label="Friends">
+      <div class="ld-panel-h"><b class="ld-h">Friends</b><button class="bk-hov ld-ib" data-x="friends" aria-label="Close">${I.close}</button></div>
+      <div class="fr-body"></div>
     </section>
     <section class="ld-panel ld-inv iv-panel" data-panel="inventory" hidden aria-label="Inventory">
       <button class="ld-ib iv-x" data-x="inventory" aria-label="Close">${I.close}</button>
@@ -343,8 +388,9 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   const drawChallenges = () => {
     chalView ??= mountChallengeList(q('.ch-grid'), {
       walletEl: () => q('[data-cur=coins]')?.closest('.ld-cur') ?? null,
-      resetEl: q('.ch-reset b'),
+      resetEl: q('.ch-clock'),
       totalEl: q('.ch-total'),
+      bonusEl: q('.ch-bonus-host'),
       onDraw: (list) => {
         const ready = list.filter((c) => c.done).length;
         const doneN = list.filter((c) => c.claimed).length;
@@ -376,7 +422,8 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     if (go === 'daily') openDaily();
     else if (go === 'shop') openShop();
     else if (go === 'collection') openCollection();
-    else if (go === 'friends') openSignin();
+    else if (go === 'friends') showPanel('friends');
+    else if (go.startsWith('join:')) joinRoom(go.slice(5));
     else if (go === 'host') openHost();
   };
   const drawInbox = () => {
@@ -461,6 +508,8 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const url = requestThumb(tk, look, 'pilot');
     return url ? `<img class="${cls}" src="${url}" alt="" draggable="false">` : `<span class="${cls} ph" data-ptk="${esc(tk)}"></span>`;
   };
+  // warm the portrait while the player looks at the menu: the pilot sheet then opens with it already cached
+  const warmPilot = window.setTimeout(() => root.isConnected && pilotImg('warm'), 1500);
   const offPilot = onThumbReady((tk, url) =>
     root.querySelectorAll<HTMLElement>('[data-ptk]').forEach((e) => {
       if (e.dataset.ptk === tk) e.outerHTML = `<img class="${e.classList[0]}" src="${url}" alt="" draggable="false">`;
@@ -475,6 +524,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     q('.ld-pilot').style.setProperty('--pc', s.paint);
     q('.pc-name').textContent = s.name || 'Pilot';
     q('.pc-name').title = s.name || 'Pilot';
+    q('.pc-gid').textContent = getAccount()?.gameId ?? '';
   };
   drawPlate();
   const onLookEvt = () => {
@@ -502,7 +552,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   qa<HTMLButtonElement>('[data-m]').forEach((b) =>
     b.addEventListener('click', () => {
       mode = b.dataset.m as PlayMode;
-      localStorage.setItem(MODE_KEY, mode);
+      lsSet(MODE_KEY, mode);
       drawMode();
     }),
   );
@@ -654,7 +704,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   net.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-rg]');
     if (!b) return;
-    localStorage.setItem(REGION_KEY, b.dataset.rg!);
+    lsSet(REGION_KEY, b.dataset.rg!);
     drawRegion();
     drawNet();
   });
@@ -808,7 +858,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   const showPanel = (id: string | null) => {
     if (id && !panelOf(id).hidden && !panelOf(id).classList.contains('out')) id = null;
     panels.forEach((p) => p.dataset.panel !== id && hidePanel(p));
-    root.classList.toggle('ps-open', id === 'profile');
+    root.classList.toggle('ps-open', id === 'profile' || id === 'friends');
     if (!id) {
       hidePanel(scrim);
       return setTab(null);
@@ -820,6 +870,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const p = panelOf(id);
     if (id === 'inventory') inv.draw();
     if (id === 'profile') drawProfSheet();
+    if (id === 'friends') friendsUi.draw();
     p.hidden = false;
     p.classList.remove('out');
     setTab(id);
@@ -827,7 +878,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   const anyPanel = () => panels.some((p) => !p.hidden && !p.classList.contains('out'));
   nav.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => {
     const id = b.dataset.tab!;
-    if (id === 'progress' || id === 'inventory') b.addEventListener('click', () => showPanel(id));
+    if (id === 'progress' || id === 'inventory' || id === 'friends') b.addEventListener('click', () => showPanel(id));
   });
   qa('[data-x]').forEach((b) => b.addEventListener('click', () => showPanel(null)));
   const onPanelDown = (e: PointerEvent) => {
@@ -859,6 +910,8 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const v = raw.replace(/\s+/g, ' ').trim();
     return v.length >= 2 && v.length <= 14 && NAME_OK.test(v) ? v : null;
   };
+  let psTab = 'overview';
+  let offAcct: (() => void) | null = null;
   function drawProfSheet() {
     const p = getProfile();
     const st = p.stats;
@@ -896,7 +949,18 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       ['Ace', 'Reach level 20', p.level >= 20, BADGE_ICONS.star],
     ];
     const won = badges.filter((x) => x[2]).length;
+    const acc = getAccount();
     q('.pf-cap').textContent = '';
+    const raceRow = (r: (typeof recent)[number]) =>
+      `<li style="--mc:${modeTint(r.mode)}"><i class="ps-mi">${MODE_ICONS[r.mode] ?? MODE_ICONS.ffa ?? ''}</i><span class="ps-rm"><b>${esc(MODES.find((m) => m.id === r.mode)?.name ?? r.mode)}</b><small>${esc(r.map ? mapLabel(r.map) : 'Arena')}</small></span><b class="ps-pl p${Math.min(r.position, 3)}">${place(r.position)}</b><span class="ps-ko"><b>${r.kills}</b> KO</span><span class="ps-xp">+${fmt(r.xp ?? 0)} XP</span></li>`;
+    const noRaces = `<div class="ps-empty"><i>${BADGE_ICONS.flag}</i><span><b>No races yet</b><small>Your last five show up here</small></span></div>`;
+    const tabsDef: [string, string, string][] = [
+      ['overview', 'Overview', ''],
+      ['career', 'Career', ''],
+      ['badges', 'Badges', `${won}/${badges.length}`],
+      ['account', 'Account', acc ? (acc.email ? '' : '!') : '!'],
+    ];
+    // the pilot sheet never scrolls: identity + level on top, the rest in tabs that fit the height
     q('.pf-body').innerHTML = `
       <div class="ps-hero" data-rank="${rk.toLowerCase()}" style="--pc:${s.paint}">
         <span class="ps-render">${pilotImg('ps-pimg')}</span>
@@ -904,34 +968,42 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
           <div class="ps-namebox"><input class="pf-name" maxlength="14" spellcheck="false" autocomplete="off" aria-label="Pilot name" value="${esc(s.name || 'Pilot')}"/><button type="button" class="ps-pen" aria-label="Rename">${X.pencil}</button></div>
           <small class="ps-nerr" hidden>2-14 letters or numbers</small>
           <span class="ps-rank">${rankEmblem(rk)}<span>${esc(rk)}</span></span>
+          <span class="ps-gid">${acc ? `<span class="fr-k">ID</span><b>${esc(acc.gameId)}</b><button type="button" class="fr-copy">Copy</button>` : '<span class="ps-nogid">No game ID yet</span><button type="button" class="np-link ps-pick">Claim your name</button>'}</span>
         </div>
       </div>
       <div class="ps-level">
-        <div class="ps-lvrow"><b class="ps-lv">LV ${p.level}</b><span class="ps-xpn"><b>${fmt(p.xp)}</b> / ${fmt(need)} XP</span></div>
-        <span class="ps-bar"><i style="--f:${pct / 100}"></i></span>
-        <div class="ps-lvfoot"><small>+${fmt(Math.max(0, need - p.xp))} to LV ${p.level + 1}</small>${
+        <div class="ps-lvrow"><b class="ps-lv">LV ${p.level}</b><span class="ps-lvmid"><span class="ps-bar"><i style="--f:${pct / 100}"></i></span><span class="ps-xpn"><b>${fmt(p.xp)}</b> / ${fmt(need)} XP · +${fmt(Math.max(0, need - p.xp))} to LV ${p.level + 1}</span></span>${
           nextHit && nextL ? `<button type="button" class="ps-next" data-cat="${nextHit.cat.id}"><span class="ps-nth">${itemThumb(LEVEL_ITEMS[nextL])}</span><span><small>LV ${nextL} reward</small><b>${esc(nextHit.item.name)}</b></span></button>` : ''
         }</div>
       </div>
-      <section class="ps-sec"><span class="ps-k">Career</span>
-        <div class="ps-grid">${tiles.map(([k, v]) => `<div class="ps-tile"><b>${v}</b><small>${k}</small></div>`).join('')}</div>
-        ${fresh ? '<p class="ps-muted">Play a match to start your record</p>' : ''}
-      </section>
-      <section class="ps-sec"><span class="ps-k">Recent races</span>
-        ${recent.length
-          ? `<ol class="ps-recent">${recent.map((r) => `<li style="--mc:${modeTint(r.mode)}"><i class="ps-mi">${MODE_ICONS[r.mode] ?? MODE_ICONS.ffa ?? ''}</i><span class="ps-rm"><b>${esc(MODES.find((m) => m.id === r.mode)?.name ?? r.mode)}</b><small>${esc(r.map ? mapLabel(r.map) : 'Arena')}</small></span><b class="ps-pl p${Math.min(r.position, 3)}">${place(r.position)}</b><span class="ps-ko"><b>${r.kills}</b> KO</span><span class="ps-xp">+${fmt(r.xp ?? 0)} XP</span></li>`).join('')}</ol>`
-          : `<div class="ps-empty"><i>${BADGE_ICONS.flag}</i><span><b>No races yet</b><small>Your last five show up here</small></span></div>`}
-      </section>
-      <section class="ps-sec"><span class="ps-k">Badges <b>${won}/${badges.length}</b></span>
-        <div class="ps-badges">${badges.map(([n, d, ok, ic]) => `<div class="ps-badge ${ok ? 'ok' : ''}" title="${esc(`${n}: ${d}`)}"><i>${ic}</i><b>${esc(n)}</b><small>${esc(d)}</small></div>`).join('')}</div>
-      </section>
-      <section class="ps-sec"><span class="ps-k">Customise</span>
-        <div class="ps-cust">
-          <button type="button" data-cust="helmet"><span class="ps-cth">${helmetId ? itemThumb(itemKey('helmet', helmetId)) : ''}</span><span>Helmet</span></button>
-          <button type="button" data-cust="suit"><span class="ps-cth">${pilotImg('ps-cimg')}</span><span>Suit</span></button>
-          <button type="button" data-cust="name"><span class="ps-cth">${X.pencil}</span><span>Name</span></button>
-        </div>
-      </section>`;
+      <div class="ps-tabs" role="tablist" aria-label="Pilot sections">${tabsDef
+        .map(([id, label, n]) => `<button type="button" role="tab" data-pst="${id}" aria-selected="${id === psTab}" tabindex="${id === psTab ? 0 : -1}" class="${id === psTab ? 'on' : ''}">${label}${n ? `<b class="n${n === '!' ? ' warn' : ''}">${n}</b>` : ''}</button>`)
+        .join('')}</div>
+      <div class="ps-pane" data-pane="overview" role="tabpanel" ${psTab === 'overview' ? '' : 'hidden'}>
+        <section class="ps-sec"><span class="ps-k">Customise</span>
+          <div class="ps-cust">
+            <button type="button" data-cust="helmet"><span class="ps-cth">${helmetId ? itemThumb(itemKey('helmet', helmetId)) : ''}</span><span>Helmet</span></button>
+            <button type="button" data-cust="suit"><span class="ps-cth">${pilotImg('ps-cimg')}</span><span>Suit</span></button>
+            <button type="button" data-cust="name"><span class="ps-cth">${X.pencil}</span><span>Name</span></button>
+          </div>
+        </section>
+        <section class="ps-sec"><span class="ps-k">Last races</span>${recent.length ? `<ol class="ps-recent">${recent.map(raceRow).join('')}</ol>` : noRaces}</section>
+      </div>
+      <div class="ps-pane" data-pane="career" role="tabpanel" ${psTab === 'career' ? '' : 'hidden'}>
+        <section class="ps-sec"><span class="ps-k">Career</span>
+          <div class="ps-grid">${tiles.map(([k, v]) => `<div class="ps-tile"><b>${v}</b><small>${k}</small></div>`).join('')}</div>
+          ${fresh ? '<p class="ps-muted">Play a match to start your record</p>' : ''}
+        </section>
+        <section class="ps-sec"><span class="ps-k">Recent races</span>${recent.length ? `<ol class="ps-recent">${recent.map(raceRow).join('')}</ol>` : noRaces}</section>
+      </div>
+      <div class="ps-pane" data-pane="badges" role="tabpanel" ${psTab === 'badges' ? '' : 'hidden'}>
+        <section class="ps-sec"><span class="ps-k">Badges <b>${won}/${badges.length}</b></span>
+          <div class="ps-badges">${badges.map(([n, d, ok, ic]) => `<div class="ps-badge ${ok ? 'ok' : ''}" title="${esc(`${n}: ${d}`)}"><i>${ic}</i><b>${esc(n)}</b><small>${esc(d)}</small></div>`).join('')}</div>
+        </section>
+      </div>
+      <div class="ps-pane" data-pane="account" role="tabpanel" ${psTab === 'account' ? '' : 'hidden'}>
+        <section class="ps-sec"><span class="ps-k">Account</span><div class="ac-block ps-acct"></div></section>
+      </div>`;
     const body = q('.pf-body');
     const pn = q<HTMLInputElement>('.pf-name');
     const err = q('.ps-nerr');
@@ -954,10 +1026,25 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         return;
       }
       pn.value = v;
-      if (v !== s.name) {
+      if (v === s.name) return;
+      if (!getAccount()) {
         name.value = v;
         name.dispatchEvent(new Event('input'));
+        return;
       }
+      // signed in: names are unique, the server decides (the account event updates the plate)
+      void renameAccount(v).then((r) => {
+        if (r.ok) return;
+        if (pn.isConnected) pn.value = s.name || 'Pilot';
+        err.hidden = false;
+        err.textContent = r.error === 'name_taken' ? `Taken${r.suggestions.length ? `. Try ${r.suggestions.slice(0, 2).join(' or ')}` : ''}` : r.error === 'offline' ? 'Server unreachable' : r.error === 'reserved' || r.error === 'invalid_name' ? 'Not allowed' : 'Could not rename';
+        box.classList.add('bad');
+        setTimeout(() => {
+          err.hidden = true;
+          err.textContent = '2-14 letters or numbers';
+          box.classList.remove('bad');
+        }, 4000);
+      });
     };
     pn.addEventListener('blur', commit);
     pn.addEventListener('keydown', (e) => {
@@ -969,6 +1056,43 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       }
     });
     q('.ps-pen').addEventListener('click', edit);
+    const cp = body.querySelector<HTMLElement>('.ps-gid .fr-copy');
+    if (cp && acc) bindCopy(cp, () => acc.gameId);
+    body.querySelector('.ps-pick')?.addEventListener('click', () => pickName());
+    offAcct?.();
+    offAcct = mountAccountBlock(q('.ps-acct'), { onPick: () => pickName(), onClose: () => showPanel(null) });
+    const tabsEl = q('.ps-tabs');
+    const pick = (id: string) => {
+      psTab = id;
+      tabsEl.querySelectorAll<HTMLButtonElement>('[data-pst]').forEach((t) => {
+        const on = t.dataset.pst === id;
+        t.classList.toggle('on', on);
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+      });
+      body.querySelectorAll<HTMLElement>('.ps-pane').forEach((pn) => (pn.hidden = pn.dataset.pane !== id));
+      fitRaces();
+    };
+    tabsEl.querySelectorAll<HTMLButtonElement>('[data-pst]').forEach((t) => t.addEventListener('click', () => pick(t.dataset.pst!)));
+    tabsEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const ids = tabsDef.map((x) => x[0]);
+      const n = ids[(ids.indexOf(psTab) + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length];
+      pick(n);
+      tabsEl.querySelector<HTMLButtonElement>(`[data-pst="${n}"]`)?.focus();
+    });
+    // race lists drop their oldest rows until the open tab fits (no scrolling sheet)
+    const fitRaces = () =>
+      requestAnimationFrame(() => {
+        const pane = body.querySelector<HTMLElement>(`.ps-pane[data-pane="${psTab}"]`);
+        const list = pane?.querySelector<HTMLElement>('.ps-recent');
+        if (!pane || !list) return;
+        list.querySelectorAll('li[hidden]').forEach((li) => ((li as HTMLElement).hidden = false));
+        const lis = [...list.querySelectorAll<HTMLElement>('li')];
+        for (let i = lis.length - 1; i > 0 && pane.scrollHeight > pane.clientHeight + 1; i--) lis[i].hidden = true;
+      });
+    fitRaces();
     body.querySelector<HTMLElement>('.ps-next')?.addEventListener('click', () => openCollection(body.querySelector<HTMLElement>('.ps-next')!.dataset.cat));
     body.querySelectorAll<HTMLElement>('[data-cust]').forEach((b) =>
       b.addEventListener('click', () => {
@@ -984,14 +1108,59 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   sideReady = true;
   drawSide();
 
+  // ---------------------------------------------------------------- account + friends (src/ui/friends.ts)
+  const pickName = () => openNamePicker({ initial: s.name, onDone: () => drawPlate() });
+  const friendsUi = mountFriends(q('.fr-body'), {
+    onNeedAccount: pickName,
+    // Invite from the menu: open a private room; main.ts sends the queued invite once the room is up
+    onInvite: (f) => {
+      queueInvite(f.gameId);
+      showPanel(null);
+      openHost();
+      notify({ kind: 'info', title: `Create a room to invite ${f.name}`, body: 'The invite goes out when the room opens' });
+    },
+  });
+  const drawFriendsMeta = () => {
+    const fs = getFriends();
+    const on = fs.friends.filter((f) => f.status !== 'offline').length;
+    q('.ld-badge-n.frq').textContent = fs.incoming.length ? String(fs.incoming.length) : '';
+    q('[data-m=friends]').textContent = !getAccount() ? 'Add pilots by game ID' : fs.incoming.length ? `${fs.incoming.length} request${fs.incoming.length > 1 ? 's' : ''}` : fs.friends.length ? `${on} online` : 'Add pilots by game ID';
+  };
+  const onAccountEvt = () => {
+    const a = getAccount();
+    // the account owns the name: keep the local settings (match HUD, offline play) in step
+    if (a && a.name !== s.name) {
+      s.name = a.name;
+      name.value = a.name;
+      saveSettings(s);
+    }
+    drawPlate();
+    drawFriendsMeta();
+    if (!panelOf('profile').hidden) drawProfSheet();
+  };
+  window.addEventListener('bka:account', onAccountEvt);
+  window.addEventListener('bka:friends', drawFriendsMeta);
+  onAccountEvt();
+  // first launch: claim a unique name (once per session, only when the accounts server answers; "Later" keeps solo open)
+  let pickT = 0;
+  if (!getAccount() && !sessionStorage.getItem('bka.namePick')) {
+    pickT = window.setTimeout(() => {
+      void serverConfig().then((c) => {
+        if (!c || getAccount() || !root.isConnected || document.querySelector('.pp')) return;
+        sessionStorage.setItem('bka.namePick', '1');
+        pickName();
+      });
+    }, 900);
+  }
+
   // Free-for-all / Versus switch: remembers the last mode picked on each side
   qa('[data-lobby]').forEach((b) =>
     b.addEventListener('click', () => {
       const to = b.dataset.lobby!;
       if ((to === 'vs') === isVersus(s.mode)) return;
-      localStorage.setItem(`bka.lobbyMode.${to === 'vs' ? 'ffa' : 'vs'}`, s.mode);
+      lsSet(`bka.lobbyMode.${to === 'vs' ? 'ffa' : 'vs'}`, s.mode);
       const list = to === 'vs' ? VS_LIST : FFA_LIST;
-      const remembered = localStorage.getItem(`bka.lobbyMode.${to}`);
+      const remembered = lsGet(`bka.lobbyMode.${to}`);
       s.mode = list.find((m) => m.id === remembered)?.id ?? list[0]?.id ?? s.mode;
       saveSettings(s);
       closePicker();
@@ -1176,14 +1345,14 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       `<div class="pp-seg" data-seg="${key}">${items.map(([v, n], i) => `<button data-i="${i}" class="${v === get() ? 'on' : ''}">${n}</button>`).join('')}</div>`;
     const range = (key: string, label: string, v: number, min: number, max: number, step: number, out: string) =>
       `<label class="pp-row"><span>${label}</span><input class="pp-range" type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${v}" style="--p:${((v - min) / (max - min)) * 100}%"/><output>${out}</output></label>`;
-    const qualities: [Quality, string][] = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
+    const qualities: [GfxPreset, string][] = [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Med'], ['high', 'High'], ['ultra', 'Ultra']];
     const skills: [number, string][] = DIFFICULTY_NAMES.map((n, i) => [i, n]);
     const lengths = LENGTHS;
     const p = pop({
       title: 'Settings',
       kicker: 'Quick setup',
       icon: I.gear,
-      body: `<span class="pp-label">Graphics</span>${seg('quality', qualities, () => s.quality)}
+      body: `<span class="pp-label">Graphics</span>${seg('quality', qualities, () => s.gfxPreset)}
         <span class="pp-label">Audio</span>
         ${range('master', 'Master', s.master, 0, 1, 0.01, String(Math.round(s.master * 100)))}
         ${range('music', 'Music', s.music, 0, 1, 0.01, String(Math.round(s.music * 100)))}
@@ -1195,7 +1364,14 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       actions: [{ label: 'All settings', run: () => leave(ctx.openSettings) }, { label: 'Done', primary: true }],
     });
     const setters: Record<string, [unknown[], (v: any) => void]> = {
-      quality: [qualities.map((x) => x[0]), (v) => (s.quality = v)],
+      quality: [
+        qualities.map((x) => x[0]),
+        (v: GfxPreset) => {
+          s.gfxPreset = v;
+          applyGfxTier(s, v === 'auto' || v === 'custom' ? detectTier() : v);
+          applyGfx(s);
+        },
+      ],
       difficulty: [skills.map((x) => x[0]), (v) => (s.difficulty = v)],
       duration: [lengths.map((x) => x[0]), (v) => (s.duration = v)],
     };
@@ -1225,18 +1401,9 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     );
   }
 
+  /** account: name, game ID (copy), link email; no account yet -> the name picker */
   function openSignin() {
-    const p = getProfile();
-    pop({
-      title: 'Sign in',
-      kicker: 'Pilot account',
-      icon: I.user,
-      size: 'sm',
-      body: `<p class="pp-p">Accounts are on the way: friends, cross-device progress and ranked ladders.</p>
-        <div class="pp-kv"><span>Pilot</span><b>${esc(s.name || 'Pilot')} #${s.number}</b><span>Level</span><b>${p.level}</b><span>Wallet</span><b>${fmt(p.coins)} coins · ${fmt(p.cores)} cores</b></div>
-        <p class="pp-p">Until then everything is saved in this browser. Clearing site data resets it.</p>`,
-      actions: [{ label: 'Keep racing', primary: true }],
-    });
+    openAccountPopup({ onNamePicked: () => drawPlate() });
   }
 
   function openHelp() {
@@ -1307,7 +1474,8 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     saveSettings(s);
     const md = MODES.find((m) => m.id === s.mode) ?? MODES[0];
     const who = isVersus(md.id) ? `${s.teamSize}v${s.teamSize}` : mode === 'solo' ? `Solo vs ${s.bots} bots` : `Online · ${regionRow()[1]}`;
-    const intro = () => showMatchIntro({ mode: md.id, map: s.map, sub: `${who} · ${lenLabel(s.duration)}`, auto: 2600 });
+    // online quick play shows the matchmaking screen instead (main.ts); the match intro follows once a room is found
+    const intro = () => mode === 'online' ? undefined : showMatchIntro({ mode: md.id, map: s.map, sub: `${who} · ${lenLabel(s.duration)}`, auto: 2600 });
     window.dispatchEvent(new CustomEvent('bka:launch', { detail: { mode: md.id, map: s.map } }));
     if (reduceMotion()) {
       intro();
@@ -1402,6 +1570,12 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     closeAllPopups();
     window.removeEventListener('bka:profile', onProfile);
     window.removeEventListener('bka:inbox', onInbox);
+    window.removeEventListener('bka:account', onAccountEvt);
+    window.removeEventListener('bka:friends', drawFriendsMeta);
+    clearTimeout(pickT);
+    friendsUi.destroy();
+    clearTimeout(warmPilot);
+    offAcct?.();
     document.removeEventListener('pointerdown', onDocDown, true);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onPickDown, true);

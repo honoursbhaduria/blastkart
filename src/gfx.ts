@@ -1,0 +1,239 @@
+import * as THREE from 'three';
+import { applyGfxTier, saveSettings, type GfxTier, type Settings } from './settings';
+
+/**
+ * Graphics settings at runtime: the resolved values every renderer reads, a change bus so the match
+ * renderer and the lobby garage apply them live, device detection for the Auto preset, an FPS probe that
+ * steps Auto down on slow machines, and the optional FPS readout.
+ */
+
+export interface Gfx {
+  tier: GfxTier;
+  shadows: 'off' | 'low' | 'high';
+  bloom: 'off' | 'low' | 'normal';
+  /** 0..1 (slider / 100) */
+  glare: number;
+  /** 0.5..1 */
+  resScale: number;
+  /** device-pixel-ratio cap of the tier */
+  dprCap: number;
+  aa: boolean;
+  post: boolean;
+  lobbyLite: boolean;
+  maxFps: number;
+  particles: 'low' | 'high';
+  showFps: boolean;
+}
+
+const DPR_CAP: Record<GfxTier, number> = { low: 1, medium: 1.25, high: 1.5, ultra: 2 };
+
+export function resolveGfx(s: Settings): Gfx {
+  return {
+    tier: s.gfxTier,
+    shadows: s.shadows,
+    bloom: s.bloom,
+    glare: s.glare / 100,
+    resScale: s.resScale / 100,
+    dprCap: DPR_CAP[s.gfxTier] ?? 1.5,
+    aa: s.aa,
+    post: s.post,
+    lobbyLite: s.lobby3d === 'lite',
+    maxFps: s.maxFps,
+    particles: s.particles,
+    showFps: s.showFps,
+  };
+}
+
+/** Pixel ratio for a renderer under these settings. */
+export function gfxPixelRatio(g: Gfx, cap = g.dprCap) {
+  const dpr = window.devicePixelRatio || 1;
+  return Math.max(0.5, Math.min(dpr, cap) * g.resScale);
+}
+
+/**
+ * Shadows Off / Low / High on a renderer + scene. Off flips castShadow on every light, so materials
+ * recompile without any shadow-map lookups and no shadow pass is rendered; Low halves the map size and
+ * uses plain PCF. Each light's own castShadow / map size is remembered, so High restores them exactly.
+ */
+export function applyShadowMode(renderer: THREE.WebGLRenderer, root: THREE.Object3D | null, mode: 'off' | 'low' | 'high') {
+  const type = mode === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  const typeChanged = renderer.shadowMap.type !== type;
+  renderer.shadowMap.enabled = mode !== 'off';
+  renderer.shadowMap.type = type;
+  if (!root) return;
+  root.traverse((o) => {
+    const l = o as THREE.DirectionalLight;
+    if (l.isLight && l.shadow) {
+      const ud = l.userData as { bkCast?: boolean; bkSize?: number };
+      ud.bkCast ??= l.castShadow;
+      ud.bkSize ??= l.shadow.mapSize.x;
+      l.castShadow = ud.bkCast && mode !== 'off';
+      const size = mode === 'low' ? Math.max(512, ud.bkSize / 2) : ud.bkSize;
+      if (l.shadow.mapSize.x !== size) {
+        l.shadow.mapSize.set(size, size);
+        l.shadow.map?.dispose();
+        l.shadow.map = null;
+      }
+    }
+    if (typeChanged) {
+      const m = (o as THREE.Mesh).material;
+      if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true;
+    }
+  });
+}
+
+// ---------------------------------------------------------------- change bus
+let current: Gfx | null = null;
+let settingsRef: Settings | null = null;
+const subs = new Set<(g: Gfx) => void>();
+
+/** Current resolved settings (call initGfx first). */
+export function gfx(): Gfx {
+  return current!;
+}
+/** Subscribe to graphics changes; fires immediately with the current values. Returns unsubscribe. */
+export function onGfx(cb: (g: Gfx) => void): () => void {
+  subs.add(cb);
+  if (current) cb(current);
+  return () => subs.delete(cb);
+}
+/** Re-resolve from the settings object and push to every subscriber. */
+export function applyGfx(s: Settings = settingsRef!) {
+  settingsRef = s;
+  current = resolveGfx(s);
+  for (const cb of subs) cb(current);
+  fpsMeter.show(current.showFps);
+}
+
+/** Point the bus at the live settings object; Auto detects the device tier on the first run. */
+export function initGfx(s: Settings) {
+  settingsRef = s;
+  if (s.gfxPreset === 'auto' && !localStorage.getItem(AUTO_KEY)) {
+    applyGfxTier(s, detectTier());
+    localStorage.setItem(AUTO_KEY, s.gfxTier);
+    saveSettings(s);
+  }
+  current = resolveGfx(s);
+  fpsMeter.show(current.showFps);
+}
+/** Live settings object (the one the menu edits). */
+export function gfxSettings(): Settings | null {
+  return settingsRef;
+}
+
+// ---------------------------------------------------------------- Auto: device detection
+const AUTO_KEY = 'bka.gfx.auto';
+const TIERS: GfxTier[] = ['low', 'medium', 'high', 'ultra'];
+
+export function detectTier(): GfxTier {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const cores = nav.hardwareConcurrency || 4;
+  const mem = nav.deviceMemory ?? 8;
+  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  let gpu = '';
+  let maxTex = 4096;
+  try {
+    const c = document.createElement('canvas');
+    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | null;
+    if (gl) {
+      maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)).toLowerCase();
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch {
+    /* no GL: low */
+    return 'low';
+  }
+  // software rasterisers and old integrated parts
+  if (/swiftshader|llvmpipe|software|basic render|mesa offscreen/.test(gpu)) return 'low';
+  if (cores <= 2 || mem <= 2 || maxTex < 4096) return 'low';
+  if (/intel.*(hd|uhd) graphics [2-6]\d{2}\b|mali-[gt][0-7]\d\b|adreno.*[2-5]\d\d\b|powervr/.test(gpu)) return 'low';
+  if (mobile) return mem >= 6 && /apple|adreno.*[6-9]\d\d|mali-g7[1-9]|immortalis/.test(gpu) ? 'medium' : 'low';
+  if (/intel/.test(gpu) || cores <= 4 || mem <= 4) return 'medium';
+  if (/rtx|radeon rx [67]\d{3}|apple m[2-9] (pro|max|ultra)/.test(gpu) && cores >= 8) return 'ultra';
+  return 'high';
+}
+
+// ---------------------------------------------------------------- Auto: FPS probe
+let probeT = 0;
+/**
+ * Measures the real frame rate for a few seconds (after a short warm-up) and, while the preset is Auto,
+ * steps one tier down if it averages under ~45 fps. Called when a match starts and when the lobby opens.
+ */
+export function probeAutoFps(warmupMs = 2500, windowMs = 4000) {
+  const s = settingsRef;
+  if (!s || s.gfxPreset !== 'auto' || s.gfxTier === 'low') return;
+  const id = ++probeT;
+  const t0 = performance.now();
+  let frames = 0;
+  let start = 0;
+  const tick = (now: number) => {
+    if (id !== probeT || document.hidden) return;
+    if (now - t0 < warmupMs) return void requestAnimationFrame(tick);
+    if (!start) start = now;
+    frames++;
+    if (now - start < windowMs) return void requestAnimationFrame(tick);
+    const fps = (frames / (now - start)) * 1000;
+    // a frame cap the player set is not "slow"
+    const want = s.maxFps ? Math.min(45, s.maxFps * 0.9) : 45;
+    if (fps < want && s.gfxPreset === 'auto') {
+      const i = TIERS.indexOf(s.gfxTier);
+      if (i > 0) {
+        applyGfxTier(s, TIERS[i - 1]);
+        localStorage.setItem(AUTO_KEY, s.gfxTier);
+        saveSettings(s);
+        applyGfx(s);
+        // keep going down while it is still slow
+        probeAutoFps(1500, windowMs);
+      }
+    }
+  };
+  requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------- FPS readout
+class FpsMeter {
+  private el: HTMLElement | null = null;
+  private raf = 0;
+  private frames = 0;
+  private drawn = 0;
+  private last = 0;
+  /** a renderer drew a frame (with a frame cap the rAF rate and the draw rate differ) */
+  count() {
+    this.drawn++;
+  }
+  show(on: boolean) {
+    if (on && !this.el) {
+      const el = document.createElement('div');
+      el.className = 'bk-fps';
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText =
+        'position:fixed;left:8px;bottom:8px;z-index:9999;padding:3px 7px;background:#0d0f13;color:#e8eaee;font:600 12px/1.2 ui-monospace,Menlo,Consolas,monospace;pointer-events:none;border-radius:3px';
+      el.textContent = '-- FPS';
+      document.body.appendChild(el);
+      this.el = el;
+      this.frames = 0;
+      this.last = performance.now();
+      const loop = (now: number) => {
+        this.raf = requestAnimationFrame(loop);
+        this.frames++;
+        if (now - this.last >= 500) {
+          const fps = ((this.drawn || this.frames) * 1000) / (now - this.last);
+          this.el!.textContent = `${Math.round(fps)} FPS`;
+          this.frames = 0;
+          this.drawn = 0;
+          this.last = now;
+        }
+      };
+      this.raf = requestAnimationFrame(loop);
+    } else if (!on && this.el) {
+      cancelAnimationFrame(this.raf);
+      this.el.remove();
+      this.el = null;
+    }
+  }
+}
+const fpsMeter = new FpsMeter();
+/** Renderers call this once per drawn frame (feeds the FPS readout). */
+export const countFrame = () => fpsMeter.count();

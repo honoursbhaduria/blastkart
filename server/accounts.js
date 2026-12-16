@@ -1,0 +1,556 @@
+// Player accounts, friends and presence for the game server.
+//
+// HTTP API (JSON, CORS open, `Authorization: Bearer <token>` where marked *):
+//   GET  /api/config                      {email: bool, mmSeats, mmWaitSec}
+//   GET  /api/name?name=                  {ok} | {ok:false, reason:'invalid'|'reserved'|'taken', suggestions[]}
+//   POST /api/account {name}              -> {token, player}            (guest account; rate-limited per IP)
+//   GET  /api/me *                        -> {player}
+//   POST /api/me/name {name} *            -> {player} | 409 {error:'name_taken', suggestions}
+//   POST /api/logout *                    -> {ok}  (forgets this device's token)
+//   GET  /api/players/search?q= *         -> {results:[{gameId,name,status,relation}]}  (exact game ID or exact name)
+//   GET  /api/friends *                   -> {friends:[{gameId,name,status,room?,mode?}], incoming[], outgoing[]}
+//   POST /api/friends/request {gameId} *  (a pending request the other way is accepted instead)
+//   POST /api/friends/accept|decline|remove {gameId} *
+//   POST /api/friends/invite {gameId} *   (you must be in a private room; the friend gets a ws 'invite')
+//   POST /api/email/start {email, mode:'link'|'login'}   (* for link)  -> {ok} | 503 email_unavailable
+//   POST /api/email/verify {email, code, mode}           (* for link)  -> link: {player} / login: {token, player}
+//
+// Social socket: a /ws connection whose first message is {t:'social', v:1, auth} (no room). The server answers
+// {t:'social', player} and then pushes {t:'presence', gameId, status, room?, mode?}, {t:'friend', kind:'request'|
+// 'accepted'|'removed', from:{gameId,name}} and {t:'invite', from:{gameId,name}, room, mode, map?}.
+// Status: 'online' (menus) | 'lobby' (matchmaking queue / versus room lobby) | 'match' | 'offline'.
+//
+// Never returned for other players: ids, tokens, emails.
+import { createHash, randomBytes, randomInt } from 'node:crypto';
+
+const NAME_RE = /^[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)*$/;
+const GID_ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no I L O 0 1
+const GID_RE = new RegExp(`^BK-[${GID_ALPHA}]{5}$`);
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const CODE_TTL_MS = 10 * 60 * 1000;
+const CODE_ATTEMPTS = 5;
+const MAX_FRIENDS = 200;
+const MAX_OUTGOING = 50;
+const MAX_BODY = 4096;
+/** bot names, defaults and staff-sounding words nobody may take */
+const RESERVED = new Set(
+  ['vortex', 'rook', 'kestrel', 'blitz', 'nova', 'havoc', 'sable', 'torque', 'jinx', 'ronin', 'piston', 'mako', 'cinder', 'wraith', 'gauge', 'ember',
+    'pilot', 'racer', 'you', 'bot', 'guest', 'admin', 'administrator', 'moderator', 'mod', 'staff', 'system', 'server', 'blastkart', 'blaze', 'ion'],
+);
+
+export const hashToken = (t) => createHash('sha256').update(String(t)).digest('hex');
+const hashCode = (email, code) => createHash('sha256').update(`${email}|${code}`).digest('hex');
+
+/** 2-14 letters / digits / _ . - with single inner spaces; null when not valid */
+export function cleanName(raw) {
+  if (typeof raw !== 'string') return null;
+  const v = raw.replace(/\s+/g, ' ').trim();
+  return v.length >= 2 && v.length <= 14 && NAME_RE.test(v) ? v : null;
+}
+/** 'bk-7f3q2', '7F3Q2', 'BK 7F3Q2' -> 'BK-7F3Q2'; null when it cannot be a game ID */
+export function normGameId(raw) {
+  if (typeof raw !== 'string') return null;
+  let v = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (v.length === 7 && v.startsWith('BK')) v = v.slice(2);
+  if (v.length !== 5) return null;
+  const id = `BK-${v}`;
+  return GID_RE.test(id) ? id : null;
+}
+function newGameId() {
+  let s = 'BK-';
+  for (let i = 0; i < 5; i++) s += GID_ALPHA[randomInt(GID_ALPHA.length)];
+  return s;
+}
+const isReserved = (name) => RESERVED.has(name.toLowerCase()) || /^bot\s?\d*$/i.test(name);
+
+/** fixed-window counters: allow(key, max, windowMs) */
+class Limiter {
+  constructor() {
+    this.m = new Map();
+    setInterval(() => {
+      const t = Date.now();
+      for (const [k, v] of this.m) if (t >= v.reset) this.m.delete(k);
+    }, 60000).unref();
+  }
+  allow(key, max, windowMs) {
+    const t = Date.now();
+    let v = this.m.get(key);
+    if (!v || t >= v.reset) this.m.set(key, (v = { n: 0, reset: t + windowMs }));
+    return ++v.n <= max;
+  }
+}
+
+class HttpError extends Error {
+  constructor(status, code, extra) {
+    super(code);
+    this.status = status;
+    this.code = code;
+    this.extra = extra;
+  }
+}
+
+/**
+ * store: a Promise<Store> (see db.js). email: provider or null. clientIp(req): caller's address.
+ * opts.mm: {seats, waitMs} (reported in /api/config).
+ */
+export function createAccounts({ store: storeP, email, clientIp, log = console.log, env = process.env, mm = { seats: 8, waitMs: 10000 } }) {
+  let store = null;
+  let storeErr = null;
+  Promise.resolve(storeP).then(
+    (s) => (store = s),
+    (e) => {
+      storeErr = e;
+      log(`[accounts] store unavailable: ${e.message}`);
+    },
+  );
+  const getStore = () => {
+    if (store) return store;
+    throw new HttpError(503, storeErr ? 'accounts_unavailable' : 'starting');
+  };
+  const limiter = new Limiter();
+  const RATE = {
+    account: Number(env.ACCOUNT_RATE_PER_HOUR) || 10, // new accounts per IP per hour
+    nameCheck: 60, // per IP per minute
+    search: Number(env.SEARCH_RATE_PER_MIN) || 30, // per player per minute
+    request: Number(env.FRIEND_RATE_PER_HOUR) || 40, // friend requests per player per hour
+    invite: 20, // per player per minute
+    rename: 10, // per player per hour
+    emailIp: 10, // codes per IP per hour
+    emailAddr: 3, // codes per address per 10 min
+  };
+  const limit = (key, max, ms) => {
+    if (!limiter.allow(key, max, ms)) throw new HttpError(429, 'rate_limited');
+  };
+
+  // ------------------------------------------------------------------ presence
+  /** playerId -> { player, social:Set<Client>, game:Set<Client>, friends:Set<id>|null, key } */
+  const online = new Map();
+  const entry = (p) => {
+    let e = online.get(p.id);
+    if (!e) {
+      e = { player: p, social: new Set(), game: new Set(), friends: null, key: 'offline' };
+      online.set(p.id, e);
+      Promise.resolve()
+        .then(() => getStore().friendIds(p.id))
+        .then((ids) => {
+          if (online.get(p.id) === e) e.friends = new Set(ids);
+          pushPresence(p.id, true);
+        })
+        .catch(() => undefined);
+    }
+    return e;
+  };
+  function statusOf(id) {
+    const e = online.get(id);
+    if (!e) return { status: 'offline' };
+    let best = null;
+    for (const c of e.game) {
+      if (c.queued) {
+        best ??= { status: 'lobby' };
+        continue;
+      }
+      const r = c.room;
+      if (!r) continue;
+      const lobby = r.versus && r.phase === 'lobby';
+      const st = { status: lobby ? 'lobby' : 'match', ...(r.private && r.joinable ? { room: r.code, mode: r.versus ? r.mode : 'ffa' } : {}) };
+      if (!best || (best.status === 'lobby' && !best.room)) best = st;
+    }
+    return best ?? (e.social.size ? { status: 'online' } : { status: 'offline' });
+  }
+  const sendTo = (id, msg) => {
+    const e = online.get(id);
+    if (!e) return 0;
+    for (const c of e.social) c.send(msg);
+    return e.social.size;
+  };
+  /** tell online friends when this player's status / room changed */
+  function pushPresence(id, force = false) {
+    const e = online.get(id);
+    const st = statusOf(id);
+    const key = `${st.status}|${st.room ?? ''}`;
+    if (e) {
+      if (!force && e.key === key) return;
+      e.key = key;
+    }
+    const friends = e?.friends ?? null;
+    if (!friends) return;
+    const msg = JSON.stringify({ t: 'presence', gameId: e.player.gameId, ...st });
+    for (const fid of friends) sendTo(fid, msg);
+  }
+  function attach(c) {
+    if (!c.player) return;
+    const e = entry(c.player);
+    (c.social ? e.social : e.game).add(c);
+    pushPresence(c.player.id);
+  }
+  function detach(c) {
+    if (!c.player) return;
+    const e = online.get(c.player.id);
+    if (!e) return;
+    e.social.delete(c);
+    e.game.delete(c);
+    pushPresence(c.player.id);
+    if (!e.social.size && !e.game.size && online.get(c.player.id) === e) online.delete(c.player.id);
+  }
+  /** a game client's room / phase / queue state changed */
+  const update = (c) => c?.player && online.has(c.player.id) && pushPresence(c.player.id);
+  /** a friendship appeared / went away while either side is online */
+  function linkFriends(a, b, on) {
+    for (const [x, y] of [[a, b], [b, a]]) {
+      const e = online.get(x);
+      if (!e?.friends) continue;
+      if (on) e.friends.add(y);
+      else e.friends.delete(y);
+    }
+    if (on) {
+      pushPresence(a, true);
+      pushPresence(b, true);
+    } else {
+      for (const [x, y] of [[a, b], [b, a]]) {
+        const ey = online.get(y);
+        if (ey) sendTo(x, { t: 'presence', gameId: ey.player.gameId, status: 'offline' });
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ auth
+  async function resolveToken(token) {
+    if (typeof token !== 'string' || token.length < 20 || token.length > 128) return null;
+    return getStore().playerBySession(hashToken(token));
+  }
+  async function authed(req) {
+    const h = String(req.headers.authorization || '');
+    const m = /^Bearer\s+(\S+)$/i.exec(h);
+    const p = m ? await resolveToken(m[1]) : null;
+    if (!p) throw new HttpError(401, 'unauthorized');
+    return p;
+  }
+  const self = (p) => ({ gameId: p.gameId, name: p.name, email: p.email, emailVerified: p.emailVerified });
+  const pub = (p) => ({ gameId: p.gameId, name: p.name });
+
+  /** up to 3 free variants of `base` */
+  async function suggest(base) {
+    const s = getStore();
+    const stem = (cleanName(base) ?? 'Pilot').slice(0, 10).trim();
+    const cands = new Set();
+    for (let i = 0; cands.size < 9 && i < 30; i++) {
+      const v = cleanName(`${stem}${i < 6 ? randomInt(10, 100) : randomInt(100, 1000)}`);
+      if (v && !isReserved(v)) cands.add(v);
+    }
+    const taken = await s.takenNames([...cands].map((x) => x.toLowerCase()));
+    return [...cands].filter((x) => !taken.has(x.toLowerCase())).slice(0, 3);
+  }
+  async function checkName(raw, me = null) {
+    const name = cleanName(raw);
+    if (!name) return { ok: false, reason: 'invalid' };
+    if (isReserved(name)) return { ok: false, reason: 'reserved', suggestions: await suggest(name) };
+    const other = await getStore().playerByName(name);
+    if (other && other.id !== me?.id) return { ok: false, reason: 'taken', suggestions: await suggest(name) };
+    return { ok: true, name };
+  }
+
+  async function friendTarget(me, body) {
+    const gid = normGameId(body?.gameId);
+    if (!gid) throw new HttpError(400, 'bad_game_id');
+    const other = await getStore().playerByGameId(gid);
+    if (!other) throw new HttpError(404, 'not_found');
+    if (other.id === me.id) throw new HttpError(400, 'self');
+    return other;
+  }
+
+  // ------------------------------------------------------------------ routes
+  const routes = {
+    'GET /api/config': async () => ({ email: !!email, mmSeats: mm.seats, mmWaitSec: Math.round(mm.waitMs / 1000) }),
+
+    'GET /api/name': async (req, url) => {
+      limit(`name:${clientIp(req)}`, RATE.nameCheck, 60000);
+      let me = null;
+      if (req.headers.authorization) me = await authed(req).catch(() => null);
+      return checkName(url.searchParams.get('name') ?? '', me);
+    },
+
+    'POST /api/account': async (req, url, body) => {
+      const ip = clientIp(req);
+      const chk = await checkName(body?.name);
+      if (!chk.ok) throw new HttpError(chk.reason === 'invalid' ? 400 : 409, chk.reason === 'invalid' ? 'invalid_name' : 'name_taken', { suggestions: chk.suggestions ?? [] });
+      limit(`acct:${ip}`, RATE.account, 3600000);
+      const token = randomBytes(32).toString('base64url');
+      for (let i = 0; i < 6; i++) {
+        const r = await getStore().createPlayer({ gameId: newGameId(), name: chk.name, tokenHash: hashToken(token) });
+        if (r.player) {
+          log(`[accounts] new pilot ${r.player.gameId}`);
+          return { token, player: self(r.player) };
+        }
+        if (r.error === 'name_taken') throw new HttpError(409, 'name_taken', { suggestions: await suggest(chk.name) });
+      }
+      throw new HttpError(503, 'try_again');
+    },
+
+    'GET /api/me': async (req) => ({ player: self(await authed(req)) }),
+
+    'POST /api/me/name': async (req, url, body) => {
+      const me = await authed(req);
+      limit(`rename:${me.id}`, RATE.rename, 3600000);
+      const chk = await checkName(body?.name, me);
+      if (!chk.ok) throw new HttpError(chk.reason === 'invalid' ? 400 : 409, chk.reason === 'invalid' ? 'invalid_name' : 'name_taken', { suggestions: chk.suggestions ?? [] });
+      const r = await getStore().rename(me.id, chk.name);
+      if (r.error) throw new HttpError(409, 'name_taken', { suggestions: await suggest(chk.name) });
+      const e = online.get(me.id);
+      if (e) {
+        e.player.name = r.player.name;
+        for (const c of [...e.social, ...e.game]) if (c.player) c.player.name = r.player.name;
+      }
+      return { player: self(r.player) };
+    },
+
+    'POST /api/logout': async (req) => {
+      const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
+      if (m) await getStore().deleteSession(hashToken(m[1]));
+      return { ok: true };
+    },
+
+    'GET /api/players/search': async (req, url) => {
+      const me = await authed(req);
+      limit(`search:${me.id}`, RATE.search, 60000);
+      const q = (url.searchParams.get('q') ?? '').trim().slice(0, 32);
+      const s = getStore();
+      let found = null;
+      const gid = normGameId(q);
+      if (gid) found = await s.playerByGameId(gid);
+      if (!found) {
+        const n = cleanName(q);
+        if (n) found = await s.playerByName(n);
+      }
+      if (!found) return { results: [] };
+      let relation = 'none';
+      if (found.id === me.id) relation = 'self';
+      else {
+        const r = await s.relation(me.id, found.id);
+        if (r) relation = r.status === 'accepted' ? 'friend' : r.requester === me.id ? 'outgoing' : 'incoming';
+      }
+      const st = relation === 'friend' || relation === 'self' ? statusOf(found.id) : { status: statusOf(found.id).status };
+      return { results: [{ ...pub(found), relation, ...st }] };
+    },
+
+    'GET /api/friends': async (req) => {
+      const me = await authed(req);
+      const rows = await getStore().friendRows(me.id);
+      const friends = [];
+      const incoming = [];
+      const outgoing = [];
+      for (const r of rows) {
+        if (r.status === 'accepted') friends.push({ ...pub(r.other), ...statusOf(r.other.id) });
+        else (r.outgoing ? outgoing : incoming).push({ ...pub(r.other), since: r.since });
+      }
+      const rank = { match: 0, lobby: 1, online: 2, offline: 3 };
+      friends.sort((a, b) => rank[a.status] - rank[b.status] || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+      return { friends, incoming, outgoing };
+    },
+
+    'POST /api/friends/request': async (req, url, body) => {
+      const me = await authed(req);
+      limit(`freq:${me.id}`, RATE.request, 3600000);
+      const other = await friendTarget(me, body);
+      const s = getStore();
+      const rel = await s.relation(me.id, other.id);
+      if (rel?.status === 'accepted') return { ok: true, relation: 'friend' };
+      if (rel && rel.requester === me.id) return { ok: true, relation: 'outgoing' };
+      if (rel) {
+        // they already asked: accept
+        await s.acceptRequest(other.id, me.id);
+        linkFriends(me.id, other.id, true);
+        sendTo(other.id, { t: 'friend', kind: 'accepted', from: pub(me) });
+        return { ok: true, relation: 'friend' };
+      }
+      const n = await s.countRows(me.id);
+      if (n.friends >= MAX_FRIENDS) throw new HttpError(409, 'too_many_friends');
+      if (n.outgoing >= MAX_OUTGOING) throw new HttpError(409, 'too_many_requests');
+      if (!(await s.addRequest(me.id, other.id))) return { ok: true, relation: 'outgoing' };
+      sendTo(other.id, { t: 'friend', kind: 'request', from: pub(me) });
+      return { ok: true, relation: 'outgoing' };
+    },
+
+    'POST /api/friends/accept': async (req, url, body) => {
+      const me = await authed(req);
+      const other = await friendTarget(me, body);
+      if (!(await getStore().acceptRequest(other.id, me.id))) throw new HttpError(404, 'no_request');
+      linkFriends(me.id, other.id, true);
+      sendTo(other.id, { t: 'friend', kind: 'accepted', from: pub(me) });
+      return { ok: true, relation: 'friend' };
+    },
+
+    'POST /api/friends/decline': async (req, url, body) => {
+      const me = await authed(req);
+      const other = await friendTarget(me, body);
+      const s = getStore();
+      const rel = await s.relation(me.id, other.id);
+      if (!rel || rel.status !== 'pending' || rel.addressee !== me.id) throw new HttpError(404, 'no_request');
+      await s.deleteFriendship(me.id, other.id);
+      sendTo(other.id, { t: 'friend', kind: 'removed', from: pub(me) });
+      return { ok: true, relation: 'none' };
+    },
+
+    /** unfriend, or cancel my own pending request */
+    'POST /api/friends/remove': async (req, url, body) => {
+      const me = await authed(req);
+      const other = await friendTarget(me, body);
+      const s = getStore();
+      const rel = await s.relation(me.id, other.id);
+      if (!rel) return { ok: true, relation: 'none' };
+      await s.deleteFriendship(me.id, other.id);
+      if (rel.status === 'accepted') linkFriends(me.id, other.id, false);
+      sendTo(other.id, { t: 'friend', kind: 'removed', from: pub(me) });
+      return { ok: true, relation: 'none' };
+    },
+
+    'POST /api/friends/invite': async (req, url, body) => {
+      const me = await authed(req);
+      limit(`inv:${me.id}`, RATE.invite, 60000);
+      const other = await friendTarget(me, body);
+      const rel = await getStore().relation(me.id, other.id);
+      if (rel?.status !== 'accepted') throw new HttpError(403, 'not_friends');
+      const mine = online.get(me.id);
+      const c = mine ? [...mine.game].find((x) => x.room?.private) : null;
+      if (!c) throw new HttpError(409, 'not_in_room');
+      const r = c.room;
+      const delivered = sendTo(other.id, { t: 'invite', from: pub(me), room: r.code, mode: r.versus ? r.mode : 'ffa', ...(r.versus ? { map: r.map } : {}) });
+      if (!delivered) throw new HttpError(409, 'offline');
+      return { ok: true };
+    },
+
+    'POST /api/email/start': async (req, url, body) => {
+      if (!email) throw new HttpError(503, 'email_unavailable');
+      const mode = body?.mode === 'login' ? 'login' : 'link';
+      const addr = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (addr.length > 254 || !EMAIL_RE.test(addr)) throw new HttpError(400, 'bad_email');
+      const ip = clientIp(req);
+      const s = getStore();
+      let playerId = null;
+      if (mode === 'link') {
+        const me = await authed(req);
+        const owner = await s.playerByEmail(addr);
+        if (owner && owner.id !== me.id) throw new HttpError(409, 'email_taken');
+        playerId = me.id;
+      } else {
+        const owner = await s.playerByEmail(addr);
+        playerId = owner?.id ?? null;
+      }
+      limit(`mailip:${ip}`, RATE.emailIp, 3600000);
+      limit(`mail:${addr}`, RATE.emailAddr, 600000);
+      // login for an address nobody linked: same answer, no mail (no account discovery by email)
+      if (!playerId) return { ok: true };
+      const code = String(randomInt(0, 1000000)).padStart(6, '0');
+      await s.putCode({ email: addr, purpose: mode, playerId, codeHash: hashCode(addr, code), expires: Date.now() + CODE_TTL_MS });
+      try {
+        await email.send(addr, code);
+      } catch (e) {
+        log(`[email] send failed: ${e.message}`);
+        throw new HttpError(502, 'email_failed');
+      }
+      return { ok: true };
+    },
+
+    'POST /api/email/verify': async (req, url, body) => {
+      if (!email) throw new HttpError(503, 'email_unavailable');
+      const mode = body?.mode === 'login' ? 'login' : 'link';
+      const addr = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const code = typeof body?.code === 'string' ? body.code.replace(/\D/g, '') : '';
+      if (!EMAIL_RE.test(addr) || code.length !== 6) throw new HttpError(400, 'bad_code');
+      const s = getStore();
+      const me = mode === 'link' ? await authed(req) : null;
+      const r = await s.checkCode(addr, mode, hashCode(addr, code), CODE_ATTEMPTS);
+      if (!r.ok) throw new HttpError(400, r.error === 'expired' ? 'code_expired' : r.error === 'too_many' ? 'too_many_attempts' : 'bad_code');
+      if (mode === 'link') {
+        if (r.playerId !== me.id) throw new HttpError(400, 'bad_code');
+        const u = await s.setEmail(me.id, addr);
+        if (u.error) throw new HttpError(409, 'email_taken');
+        return { player: self(u.player) };
+      }
+      const p = await s.playerById(r.playerId);
+      if (!p) throw new HttpError(400, 'bad_code');
+      const token = randomBytes(32).toString('base64url');
+      await s.addSession(p.id, hashToken(token));
+      return { token, player: self(p) };
+    },
+  };
+
+  function cors(req, res) {
+    const allow = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const origin = String(req.headers.origin || '');
+    // bearer tokens, no cookies: any origin may call unless ALLOWED_ORIGINS narrows it
+    const ok = !allow.length ? '*' : allow.includes(origin) ? origin : '';
+    if (ok) res.setHeader('access-control-allow-origin', ok);
+    res.setHeader('vary', 'origin');
+    res.setHeader('access-control-allow-headers', 'authorization, content-type');
+    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    res.setHeader('access-control-max-age', '600');
+  }
+  const send = (res, status, obj) => {
+    if (res.headersSent) return;
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    res.end(JSON.stringify(obj));
+  };
+  const readBody = (req) =>
+    new Promise((resolve, reject) => {
+      let n = 0;
+      const chunks = [];
+      req.on('data', (d) => {
+        n += d.length;
+        if (n > MAX_BODY) {
+          reject(new HttpError(413, 'too_large'));
+          req.destroy();
+        } else chunks.push(d);
+      });
+      req.on('end', () => {
+        if (!n) return resolve({});
+        try {
+          const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          resolve(v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+        } catch {
+          reject(new HttpError(400, 'bad_json'));
+        }
+      });
+      req.on('error', reject);
+    });
+
+  /** true when the request was an /api/ call (answered here) */
+  function handleHttp(req, res, url) {
+    if (!url.pathname.startsWith('/api/')) return false;
+    cors(req, res);
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+    const fn = routes[`${req.method} ${url.pathname}`];
+    if (!fn) {
+      send(res, 404, { error: 'not_found' });
+      return true;
+    }
+    (async () => {
+      const body = req.method === 'POST' ? await readBody(req) : null;
+      return fn(req, url, body);
+    })().then(
+      (out) => send(res, 200, out),
+      (e) => {
+        if (e instanceof HttpError) return send(res, e.status, { error: e.code, ...(e.extra ?? {}) });
+        log(`[accounts] ${req.method} ${url.pathname} failed: ${e?.message ?? e}`);
+        send(res, 500, { error: 'server_error' });
+      },
+    );
+    return true;
+  }
+
+  return {
+    handleHttp,
+    resolveToken,
+    attach,
+    detach,
+    update,
+    statusOf,
+    get store() {
+      return store;
+    },
+    self,
+  };
+}

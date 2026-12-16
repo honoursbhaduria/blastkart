@@ -49,12 +49,12 @@ const SPEC: Record<string, Spec> = {
   // archetype set (original takes on generic helmet types)
   vanguard: { hs: [1.02, 1.02, 1.1], segs: [11, 8], faceted: true, sq: 3, chin: 0.13, visor: V(0.12, 0.76, 0.36, 0.16) },
   sentinel: { hs: [0.98, 1.1, 1.06], segs: [18, 12], chin: 0.15, visor: V(0.24, 0.52, 0.43, 0.05) },
-  tilthelm: { hs: [0.94, 1.16, 1.12], segs: [18, 12], chin: 0.2, flat: 0.12, visor: V(0.3, 0.4, 0.42, 0.045) },
+  tilthelm: { hs: [0.94, 1.16, 1.12], segs: [18, 12], chin: 0.2, flat: 0.12, visor: V(0.28, 0.44, 0.43, 0.075) },
   lupine: { hs: [0.98, 1.0, 1.1], segs: [18, 12], chin: 0.05, visor: V(0.24, 0.52, 0.38, 0.12) },
   alpine: { hs: [1.05, 0.98, 1.06], segs: [18, 12], chin: 0, flat: 0.14, open: true, visor: V(0.29, 0.42, 0.4, 0.1) },
   breacher: { hs: [1.03, 0.95, 1.04], segs: [16, 12], chin: 0, flat: 0.12, open: true, visor: V(0.27, 0.46, 0.42, 0.2) },
-  orbit: { hs: [1.13, 1.1, 1.12], segs: [20, 14], chin: 0, visor: V(0.08, 0.84, 0.2, 0.46) },
-  halcyon: { hs: [0.95, 0.99, 1.2], segs: [20, 12], chin: 0.1, tail: 0.3, visor: V(0.22, 0.56, 0.4, 0.07) },
+  orbit: { hs: [0.92, 0.96, 0.96], segs: [16, 12], chin: 0, visor: null },
+  halcyon: { hs: [0.92, 0.97, 1.28], segs: [20, 12], chin: 0.12, tail: 0.45, visor: V(0.24, 0.52, 0.41, 0.06) },
   plateback: { hs: [1.0, 1.0, 1.12], segs: [16, 12], sq: 2.8, chin: 0.12, visor: V(0.2, 0.6, 0.38, 0.15) },
   jetstream: { hs: [1.0, 1.04, 1.08], segs: [18, 12], chin: 0.02, visor: V(0.2, 0.6, 0.36, 0.17) },
   grid88: { hs: [1.04, 1.06, 1.06], segs: [18, 12], chin: 0.08, visor: V(0.24, 0.52, 0.4, 0.13) },
@@ -428,8 +428,11 @@ export function buildSigShell(kind: string, faceUV: [number, number]): ShellGeo 
     }
     case 'tilthelm': {
       // tilting helm: the upper face juts forward over the sight slit (frog-mouth), rivet line on the brow
-      paint(rbox(0.2, 0.035, 0.1, 0.01), HSW.base, [0, 0.03, 0.15], [-0.18, 0, 0]);
-      for (let k = -3; k <= 3; k++) H.add('black', new THREE.SphereGeometry(0.006, 5, 3), [k * 0.026, 0.05, 0.2]);
+      // frog-mouth: a long beak-like upper plate juts forward over the recessed sight slit, lower bevor below
+      paint(rbox(0.22, 0.03, 0.22, 0.012), HSW.base, [0, 0.07, 0.12], [-0.14, 0, 0]);
+      paint(rbox(0.2, 0.02, 0.05, 0.008), HSW.dark, [0, 0.05, 0.225], [-0.5, 0, 0]);
+      for (let k = -2; k <= 2; k++) H.add('black', new THREE.SphereGeometry(0.006, 5, 3), [k * 0.04, 0.092, 0.16]);
+      paint(rbox(0.2, 0.09, 0.06, 0.02), HSW.base, [0, -0.06, 0.17], [0.25, 0, 0]);
       ridge(0.62 * PI, 0.15 * PI, 0.85 * PI, 0.01, HSW.dark, 0.006);
       break;
     }
@@ -467,21 +470,34 @@ export function buildSigShell(kind: string, faceUV: [number, number]): ShellGeo 
       break;
     }
     case 'orbit': {
-      // space lid: gold sun shield over the top of the dome visor, wide neck ring, side lamps
-      H.add('helmet', fillUV(segment(kind, HR + 0.012, 16, 2, 0.1 * PI, 0.8 * PI, 0.18 * PI, 0.12 * PI), hswUV(HSW.gold)));
-      H.add('helmet', fillUV(new THREE.TorusGeometry(0.11, 0.022, 5, 18), hswUV(HSW.light)), [0, -0.15, 0], [PI / 2, 0, 0]);
-      for (const phi of [0.04 * PI, 0.96 * PI]) Pn(rbox(0.03, 0.03, 0.05, 0.008), HSW.dark, phi, 0.32 * PI, 0.006);
+      // space lid: a separate glass bubble over a smaller inner head, gold sun shield on top of the bubble,
+      // wide collar ring with side lights
+      const R = HR * 1.32;
+      const bub = new THREE.SphereGeometry(R, 22, 12, 0.02 * PI, 0.96 * PI, 0, 0.62 * PI);
+      H.add('visor', bub, [0, 0.0, 0.01]);
+      H.add('helmet', fillUV(new THREE.SphereGeometry(R + 0.004, 22, 3, 0.06 * PI, 0.88 * PI, 0.0, 0.2 * PI), hswUV(HSW.gold)), [0, 0.0, 0.01]);
+      H.add('helmet', fillUV(new THREE.SphereGeometry(R + 0.003, 22, 10, PI, PI, 0, 0.62 * PI), hswUV(HSW.light)), [0, 0.0, 0.01]);
+      H.add('helmet', fillUV(new THREE.TorusGeometry(R * 0.82, 0.028, 6, 24), hswUV(HSW.light)), [0, -0.13, 0.01], [PI / 2, 0, 0]);
+      for (const sd of [-1, 1]) {
+        H.add('helmet', fillUV(rbox(0.04, 0.04, 0.06, 0.01), hswUV(HSW.dark)), [sd * R * 0.86, -0.08, 0.03]);
+        H.add('visor', new THREE.CylinderGeometry(0.012, 0.012, 0.01, 10), [sd * R * 0.86, -0.08, 0.065], [PI / 2, 0, 0]);
+      }
       break;
     }
     case 'halcyon': {
       // smooth sci-fi: T-visor (vertical slot below the bar), seamless shell, one rear light bar
       H.add('visor', segment(kind, HR + 0.004, 4, 4, 0.465 * PI, 0.07 * PI, Vz!.thS + Vz!.thL, 0.12 * PI));
+      for (const sd of [-1, 1]) Pn(new THREE.BoxGeometry(0.12, 0.014, 0.035), HSW.dark, PI / 2 + sd * 0.28, Vz!.thS - 0.06, 0.006, 0);
+      Pn(new THREE.BoxGeometry(0.03, 0.02, 0.04), HSW.pop, PI / 2, Vz!.thS - 0.09, 0.008);
       Pn(rbox(0.08, 0.01, 0.012, 0.004), HSW.pop, 1.5 * PI, 0.42 * PI, 0.004);
       break;
     }
     case 'plateback': {
       // segmented sci-fi: overlapping bands down the back of the head, chin vent grille
-      for (const th of [0.18, 0.3, 0.42, 0.54]) ridge(th * PI, 1.05 * PI, 1.95 * PI, 0.009, HSW.dark, 0.006);
+      // overlapping plates down the sides and back: each band a little proud of the one above -> visible step edges
+      [0.12, 0.24, 0.36, 0.48].forEach((th, k) =>
+        H.add('helmet', fillUV(segment(kind, HR + 0.006 + k * 0.006, 18, 1, 0.82 * PI, 1.36 * PI, th * PI, 0.14 * PI), hswUV(k % 2 ? HSW.accent : HSW.dark))),
+      );
       for (let k = 0; k < 4; k++) T(new THREE.BoxGeometry(0.06, 0.006, 0.006), PI / 2, 0.66 * PI + k * 0.03, 0.008);
       break;
     }

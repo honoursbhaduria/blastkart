@@ -1,4 +1,4 @@
-export type ItemId = 'rocket' | 'blaster' | 'mine' | 'pulse' | 'shield' | 'nitro' | 'harpoon' | 'slick' | 'lance' | 'mortar' | 'ram';
+export type ItemId = 'rocket' | 'blaster' | 'mine' | 'pulse' | 'shield' | 'nitro' | 'harpoon' | 'slick' | 'lance' | 'mortar' | 'ram' | 'carom' | 'drone' | 'emp' | 'magnet';
 
 export interface ItemDef {
   id: ItemId;
@@ -21,6 +21,10 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   lance: { id: 'lance', name: 'LANCE', ammo: 2, weight: 9, color: '#ff4fd8', hint: 'Rail shot · tap or hold to charge' },
   mortar: { id: 'mortar', name: 'DROPSHOT', ammo: 2, weight: 10, color: '#d7ff3a', hint: 'Mortar · leads target · auto-fires' },
   ram: { id: 'ram', name: 'RAMROD', ammo: 1, weight: 9, color: '#dfe6ee', hint: 'Steel plow · 5 s of contact damage' },
+  carom: { id: 'carom', name: 'CAROM', ammo: 2, weight: 11, color: '#ff8f3a', hint: 'Ricochet saw · harder after every bounce' },
+  drone: { id: 'drone', name: 'GADFLY', ammo: 1, weight: 10, color: '#c9f24a', hint: 'Hunter drone · slow, outrun or shoot it' },
+  emp: { id: 'emp', name: 'STATIC', ammo: 1, weight: 9, color: '#7ad8ff', hint: 'Jammer burst · kills items + homing shots' },
+  magnet: { id: 'magnet', name: 'MAGPIE', ammo: 1, weight: 9, color: '#ff5f7e', hint: 'Grab claw · steals items, knocks cores loose' },
 };
 
 export const ITEM_LIST = Object.values(ITEMS);
@@ -181,6 +185,47 @@ export const ICONS: Record<ItemId | 'skull' | 'wall', string> = {
       `<path d="M17.2 10.8 23.6 12l-6.4 1.2z" ${C}/><path d="M17.2 12h6.4l-6.4 1.2z" ${SH}/>` +
       `<path d="M12.6 7.2l6-1.4-4.6 3.4zM12.6 16.8l6 1.4-4.6-3.4z" ${C}/>` +
       `<path d="M12.6 16.8l6 1.4-4.6-3.4z" ${SH}/>`,
+  ),
+  // CAROM: toothed saw disc seen 3/4, hub, two speed lines behind
+  carom: slant(
+    `<path d="M0 9.2h4.6v.9H0zM1.2 13.4h3.6v.9H1.2z" ${C} opacity=".6"/>` +
+      `<path d="M14 3.2l1.5 1.7 2.2-.6.5 2.2 2.2.6-.6 2.2 1.7 1.5-1.7 1.5.6 2.2-2.2.6-.5 2.2-2.2-.6L14 18.6l-1.5-1.7-2.2.6-.5-2.2-2.2-.6.6-2.2-1.7-1.5 1.7-1.5-.6-2.2 2.2-.6.5-2.2 2.2.6z" ${C}/>` +
+      `<path d="M21.7 10.9l-1.7 1.5.6 2.2-2.2.6-.5 2.2-2.2-.6L14 18.6l-1.5-1.7-2.2.6-.5-2.2-2.2-.6.6-2.2-1.7-1.5z" ${SH}/>` +
+      `<circle cx="14" cy="10.9" r="4.4" ${LN()}/>` +
+      `<circle cx="14" cy="10.9" r="2" ${C} stroke="#0b0d10" stroke-width=".75"/>` +
+      `<path d="M13.6 10.5h.8v.8h-.8z" ${CUT}/>` +
+      `<path d="M5 20.4h17v1.2H5z" ${C} opacity=".5"/>`,
+  ),
+  // GADFLY: quad drone from above-front, X arms, four rotor discs, blinking lamp under the nose
+  drone: slant(
+    `<path d="M5.4 6.6l12.4 9.8-1 1.2L4.4 7.8zM17.8 7.8 5.4 17.6l-1-1.2L16.8 6.6z" ${C}/>` +
+      `<path d="M4.4 16.4l1 1.2L16.8 8.4z" ${SH}/>` +
+      `<ellipse cx="5" cy="7.2" rx="4.4" ry="1.5" ${C}/><ellipse cx="18.2" cy="7.2" rx="4.4" ry="1.5" ${C}/>` +
+      `<ellipse cx="5" cy="17" rx="4.4" ry="1.5" ${C}/><ellipse cx="18.2" cy="17" rx="4.4" ry="1.5" ${C}/>` +
+      `<ellipse cx="5" cy="17" rx="4.4" ry="1.5" ${SH}/><ellipse cx="18.2" cy="17" rx="4.4" ry="1.5" ${SH}/>` +
+      `<path d="M8.4 9.6h6.4l1.4 2.4-1.4 2.4H8.4L7 12z" ${C} stroke="#0b0d10" stroke-width=".75"/>` +
+      `<path d="M7 12h9.2l-1.4 2.4H8.4z" ${SH}/>` +
+      `<circle cx="11.6" cy="12" r="1.1" ${CUT}/>` +
+      `<path d="M10.8 19.4h1.6v2.4h-1.6z" ${C}/>`,
+  ),
+  // STATIC: stubby antenna mast on a base plate, lightning bolt, two broken arcs
+  emp: slant(
+    `<path d="M5.2 19.4h13.6l1.4 2H3.8z" ${C}/><path d="M3.8 21.4h16.4l-.4.8H4.2z" ${SH}/>` +
+      `<path d="M10.8 13.6h2.4v5.8h-2.4z" ${C}/><path d="M12 13.6h1.2v5.8H12z" ${SH}/>` +
+      `<path d="M13.6 1.6 8.2 9.4h3.4l-2 5.2 6.2-8.2h-3.6z" ${C} stroke="#0b0d10" stroke-width=".6"/>` +
+      `<path d="M11.6 9.4h-.8l-1.2 5.2 6.2-8.2h-1.2z" ${SH}/>` +
+      `<path d="M4.6 12.8a8 8 0 0 1 .4-7.6l1.3.8a6.5 6.5 0 0 0-.3 6.2zM19.4 12.8a8 8 0 0 0-.4-7.6l-1.3.8a6.5 6.5 0 0 1 .3 6.2z" ${C}/>` +
+      `<path d="M1.6 15a11 11 0 0 1 .2-11.6l1.3.7a9.5 9.5 0 0 0-.2 10.2zM22.4 15a11 11 0 0 0-.2-11.6l-1.3.7a9.5 9.5 0 0 1 .2 10.2z" ${C} opacity=".7"/>`,
+  ),
+  // MAGPIE: three-finger grab claw on a cable, magnet pad at the palm
+  magnet: slant(
+    `<path d="M.6 6.2c2.4 0 3.6 2.4 6.2 2.4" fill="none" stroke="currentColor" stroke-width="1.3"/>` +
+      `<path d="M6.6 6.4h4.4v4.4H6.6z" ${C}/><path d="M6.6 8.8h4.4v2H6.6z" ${SH}/>` +
+      `<path d="M11 5.4h2.4v6.4H11z" ${C} stroke="#0b0d10" stroke-width=".75"/>` +
+      `<path d="M13.4 5.8l4.6-3.6 4.4 2.2-1 1.4-3.2-1.2-3.6 2.8zM13.4 11.4l4.6 3.6 4.4-2.2-1-1.4-3.2 1.2-3.6-2.8z" ${C}/>` +
+      `<path d="M13.4 11.4l4.6 3.6 4.4-2.2-1-1.4-3.2 1.2-3.6-2.8z" ${SH}/>` +
+      `<path d="M13.4 8h6.8l1.6.6-1.6.6h-6.8z" ${C}/>` +
+      `<path d="M6.8 15.4h13.6v1.1H6.8zM8.6 18.6h10v1.1h-10zM10.6 21.6h6v1.1h-6z" ${C} opacity=".55"/>`,
   ),
   // elimination: angular helmet with crack
   skull: slant(

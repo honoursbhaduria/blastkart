@@ -229,23 +229,43 @@ async function show() {
   await importedReady(lk);
   const m = buildKartMesh(lk);
   scene.add(m.root);
+  // ?grid=N: N karts of this look side by side; reports draw calls / triangles (window.__drawStats)
+  const grid = Number(q.get('grid') ?? 0);
+  const extra: ReturnType<typeof buildKartMesh>[] = [];
+  for (let i = 1; i < grid; i++) {
+    const k = buildKartMesh({ ...lk, number: 10 + i });
+    k.root.position.set(((i % 4) - 1.5) * 2.2, 0, -Math.floor(i / 4) * 3);
+    scene.add(k.root);
+    extra.push(k);
+  }
   const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 50);
   const close = q.get('view') === 'driver';
+  if (grid > 1) {
+    cam.far = 100;
+    cam.updateProjectionMatrix();
+  }
   cam.position.set(close ? 1.4 : 3.6, close ? 1.3 : 2.2, close ? 1.6 : 3.9);
   cam.lookAt(0, close ? 0.55 : 0.35, 0);
+  if (grid > 1) {
+    cam.position.set(6, 7, 9);
+    cam.lookAt(0, 0, -3);
+  }
   let t = 0;
   const loop = () => {
     t += 1 / 60;
     m.driver.update(1 / 60, { steer: Math.sin(t) * 0.6, speed: 10 });
     for (const w of m.wheels) w.rotation.x += 0.1;
     for (const p of m.steerPivots) p.rotation.y = Math.sin(t) * 0.3;
+    for (const k of extra) k.driver.update(1 / 60, { steer: Math.sin(t) * 0.6, speed: 10 });
     renderer.render(scene, cam);
+    (window as unknown as { __drawStats: unknown }).__drawStats = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, karts: 1 + extra.length };
     requestAnimationFrame(loop);
   };
   loop();
   stats.textContent = `body ${lk.body} ${BODIES[lk.body]?.name}  imported karts: ${IMPORTED_KARTS.length}`;
 }
 
-(window as unknown as { lab: unknown }).lab = { measure, kartGlb, kartObj, helmetGlb, driverGlb };
+const bodies = () => BODIES.map((b, i) => ({ i, id: b.id, imported: b.imported ?? null }));
+(window as unknown as { lab: unknown }).lab = { measure, kartGlb, kartObj, helmetGlb, driverGlb, bodies };
 stats.textContent = 'lab ready';
 show();

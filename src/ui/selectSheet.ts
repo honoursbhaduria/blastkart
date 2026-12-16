@@ -54,6 +54,9 @@ export const MAP_INFO: Record<string, { theme: string; best: string; size: numbe
   foundry: { theme: 'Steelworks at sunset', best: 'Capture the Core · Fuel Haul', size: 152 },
   harbor: { theme: 'Container port, daytime', best: 'Coin Rush · Turf Burn', size: 156 },
   desert: { theme: 'Canyon outpost, midday', best: 'Last Kart Standing · Free-For-All', size: 152 },
+  sluice: { theme: 'Alpine dam, two bases', best: 'Capture the Core · Team Battle', size: 224 },
+  tidebreak: { theme: 'Sea fort at golden hour, two bases', best: 'Capture the Core · Team Battle', size: 216 },
+  junction: { theme: 'Motorway interchange at night, two bases', best: 'Capture the Core · Team Battle', size: 220 },
 };
 /** Maps behind a level gate (none today; the card supports it). */
 const LOCKED: Record<string, number> = {};

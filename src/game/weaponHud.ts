@@ -521,12 +521,13 @@ export class LockReticle {
 // 3. Threat indicator
 // ---------------------------------------------------------------------------------------
 
-type ThreatKind = 'rocket' | 'mortar' | 'lance';
+type ThreatKind = 'rocket' | 'mortar' | 'lance' | 'drone';
 
 const THREAT_LABEL: Record<ThreatKind, string> = {
   rocket: 'HOUND',
   mortar: 'DROPSHOT',
   lance: 'LANCE',
+  drone: 'GADFLY',
 };
 
 const THREAT_LIFE = 0.6;

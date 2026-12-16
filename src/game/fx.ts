@@ -163,6 +163,8 @@ class PointSystem {
   }
 
   emit(o: EmitOpts) {
+    // Particles: Low drops a share of sprites (smoke, sparks, glow) up front
+    if (FX.density < 1 && Math.random() > FX.density) return;
     let i = this.n;
     if (i >= this.max) i = Math.floor(Math.random() * this.max); // overwrite a random one
     else this.n++;
@@ -379,6 +381,8 @@ export class FX {
   private dAlive: Uint8Array;
   private dNext = 0;
   static readonly DMAX = 160;
+  /** 0..1 share of particle sprites actually emitted (graphics setting Particles: Low = 0.45) */
+  static density = 1;
   private casings: ChunkPool;
   private shards: ChunkPool;
   // tracers

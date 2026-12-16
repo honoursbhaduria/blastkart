@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { buildKartMesh, type KartLook } from '../game/kart';
 import { GarageScene, garageEnvScene, TT_TOP } from './garageScene';
 import './garageScene.css';
+import { applyShadowMode, countFrame, gfxPixelRatio, onGfx, type Gfx } from '../gfx';
 
 type KartMesh = ReturnType<typeof buildKartMesh>;
 
@@ -77,6 +78,15 @@ export class KartPreview {
   private prevZ = 0;
   private t0 = performance.now();
   private prevNow = performance.now();
+  // ---- graphics settings (src/gfx.ts)
+  private gfx: Gfx | null = null;
+  private unGfx: () => void = () => {};
+  /** Lobby 3D: Lite. The garage is baked into a backdrop texture; each frame draws only the backdrop quad + the kart. */
+  private lite = false;
+  private liteScene: THREE.Scene | null = null;
+  private bakeRT: THREE.WebGLRenderTarget | null = null;
+  private bakeKey = '';
+  private bakeAt = 0;
   private onVis = () => {
     if (!document.hidden && !this.disposed && !this.raf) {
       this.last = this.prevNow = performance.now();
@@ -96,6 +106,7 @@ export class KartPreview {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setClearColor(0x000000, 0);
     host.appendChild(this.renderer.domElement);
+    (window as unknown as { __previewRenderer?: THREE.WebGLRenderer }).__previewRenderer = this.renderer; // QA hook (draw-call counts)
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.studioEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -251,8 +262,71 @@ export class KartPreview {
     document.addEventListener('visibilitychange', this.onVis);
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
+    this.unGfx = onGfx((g) => this.applyGfx(g));
     this.resize();
     this.loop();
+  }
+
+  /** Graphics settings: resolution, shadows, frame cap, Lite backdrop. Applied live. */
+  private applyGfx(g: Gfx) {
+    this.gfx = g;
+    this.lite = g.lobbyLite;
+    KartPreview.fpsCap = g.maxFps;
+    this.renderer.setPixelRatio(gfxPixelRatio(g, g.lobbyLite ? 1 : 1.5));
+    applyShadowMode(this.renderer, this.scene, g.lobbyLite ? 'off' : g.shadows);
+    if (!this.lite) this.leaveLite();
+    this.bakeKey = '';
+    this.resize();
+  }
+
+  /** Moves the kart carrier back into the garage scene and frees the backdrop. */
+  private leaveLite() {
+    if (this.garage && this.garage.carrier.parent !== this.garage.root) this.garage.root.add(this.garage.carrier);
+    this.bakeRT?.dispose();
+    this.bakeRT = null;
+  }
+
+  private draw(now: number) {
+    if (!(this.lite && this.inGarage && this.garage)) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    const g = this.garage;
+    if (!this.liteScene) {
+      // the kart's own light rig, matched to the garage key / rims / ambient (no shadows in Lite)
+      const ls = (this.liteScene = new THREE.Scene());
+      ls.add(new THREE.HemisphereLight(0x8a9bb5, 0x1a1612, 0.45));
+      const key = new THREE.SpotLight(0xffdcb4, 70, 14, 0.52, 0.65, 1.6);
+      key.position.copy(g.key.position);
+      key.target.position.copy(g.key.target.position);
+      ls.add(key, key.target);
+      const rim = new THREE.DirectionalLight(0x86b4ff, 1.6);
+      rim.position.set(0, 3, -4);
+      ls.add(rim);
+    }
+    const ls = this.liteScene;
+    ls.environment = this.scene.environment;
+    ls.environmentIntensity = this.scene.environmentIntensity;
+    if (g.carrier.parent !== ls) ls.add(g.carrier);
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.camera.updateMatrixWorld();
+    const key = `${size.x}x${size.y}|${this.camera.matrixWorld.elements.map((v) => v.toFixed(3)).join(',')}|${this.camera.projectionMatrix.elements[8].toFixed(3)},${this.camera.projectionMatrix.elements[9].toFixed(3)},${this.camera.fov.toFixed(2)}|${g.shutterHeight.toFixed(2)}`;
+    // re-bake when the view changes, and every few seconds (late-loading textures, shutter)
+    if (key !== this.bakeKey || now - this.bakeAt > 3000) {
+      this.bakeKey = key;
+      this.bakeAt = now;
+      if (!this.bakeRT || this.bakeRT.width !== size.x || this.bakeRT.height !== size.y) {
+        this.bakeRT?.dispose();
+        // linear HDR: the backdrop quad is tone-mapped once, on screen, like the live scene
+        this.bakeRT = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+        this.bakeRT.texture.colorSpace = THREE.LinearSRGBColorSpace;
+      }
+      this.renderer.setRenderTarget(this.bakeRT);
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      ls.background = this.bakeRT.texture;
+    }
+    this.renderer.render(ls, this.camera);
   }
 
   /** 'plinth' = turntable disc (garage); 'showcase' = the landing hero stage (pit-garage backdrop when enabled). */
@@ -345,6 +419,7 @@ export class KartPreview {
     if (on && !this.garage) {
       this.garage = new GarageScene();
       this.scene.add(this.garage.root);
+      if (this.gfx) applyShadowMode(this.renderer, this.scene, this.gfx.lobbyLite ? 'off' : this.gfx.shadows);
     }
     if (on === this.inGarage) return;
     this.inGarage = on;
@@ -447,7 +522,8 @@ export class KartPreview {
     const cap = KartPreview.fpsCap;
     if (!cap || now - this.lastRender >= 1000 / cap) {
       this.lastRender = now;
-      this.renderer.render(this.scene, this.camera);
+      this.draw(now);
+      countFrame();
     }
   };
 
@@ -502,12 +578,13 @@ export class KartPreview {
       this.brakeFlash = Math.max(0, this.brakeFlash - dt * 0.6);
       m.lights.brake.emissiveIntensity = 0.9 + this.brakeFlash * 2.2 + (this.drive >= 0 && z > -3 ? 1.5 : 0);
     }
-    g.update(t);
+    if (!this.lite) g.update(t);
 
-    // camera: slow breathing orbit around a 3/4-front view
-    const yaw = 0.16 + Math.sin(t * 0.09) * 0.07;
-    const dist = (5.8 + Math.sin(t * 0.13) * 0.1) * this.zoomCur;
-    const cy = 1.15 + Math.sin(t * 0.17) * 0.05 + this.tiltCur; // tilt clamped to [-0.3, 0.55]: stays above the floor, under the ceiling
+    // camera: slow breathing orbit around a 3/4-front view (held still in Lite, so the baked backdrop stays valid)
+    const tc = this.lite ? 0 : t;
+    const yaw = 0.16 + Math.sin(tc * 0.09) * 0.07;
+    const dist = (5.8 + Math.sin(tc * 0.13) * 0.1) * this.zoomCur;
+    const cy = 1.15 + Math.sin(tc * 0.17) * 0.05 + this.tiltCur; // tilt clamped to [-0.3, 0.55]: stays above the floor, under the ceiling
     this.camera.position.set(Math.sin(yaw) * dist, cy, Math.cos(yaw) * dist);
     // follow the kart a little while it rolls in
     const look = new THREE.Vector3(0, 0.75, Math.max(-2.5, z * 0.25));
@@ -524,6 +601,9 @@ export class KartPreview {
 
   destroy() {
     this.disposed = true;
+    this.unGfx();
+    this.leaveLite();
+    this.liteScene = null;
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     document.removeEventListener('visibilitychange', this.onVis);

@@ -225,6 +225,66 @@ function build(item: ItemId, d: Dims): { group: THREE.Group; parts: Record<strin
       parts.plow = plow;
       break;
     }
+    case 'carom': {
+      // spring launcher on the left pod: a saw blade sits in a slotted cradle, half exposed
+      const l = new THREE.Group();
+      l.add(mesh(new THREE.BoxGeometry(0.5, 0.08, 0.56), gun));
+      const saw = new THREE.Group();
+      saw.add(mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.03, 18), steel));
+      saw.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 12), A));
+      saw.position.set(0, 0.07, 0.08);
+      l.add(saw);
+      l.add(mesh(new THREE.BoxGeometry(0.06, 0.12, 0.4), A, -0.24, 0.05, -0.04));
+      l.position.set(-d.half * 0.6, d.deck + 0.14, d.front * 0.15);
+      g.add(l);
+      parts.saw = saw;
+      break;
+    }
+    case 'drone': {
+      // the drone itself rides folded on the rear deck, rotors idling
+      const dr = new THREE.Group();
+      dr.add(mesh(new THREE.BoxGeometry(0.3, 0.1, 0.36), carbon));
+      dr.add(mesh(new THREE.BoxGeometry(0.14, 0.015, 0.34), A, 0, 0.056, 0));
+      dr.add(mesh(new THREE.BoxGeometry(0.66, 0.025, 0.04).rotateY(Math.PI / 4), gun));
+      dr.add(mesh(new THREE.BoxGeometry(0.66, 0.025, 0.04).rotateY(-Math.PI / 4), gun));
+      const rot = new THREE.Group();
+      for (const [x, z] of [[0.23, 0.23], [-0.23, 0.23], [0.23, -0.23], [-0.23, -0.23]]) {
+        const b = mesh(new THREE.BoxGeometry(0.26, 0.01, 0.035), A, x, 0.05, z);
+        rot.add(b);
+      }
+      dr.add(rot);
+      dr.add(mesh(new THREE.SphereGeometry(0.035, 8, 6), G, 0, -0.03, 0.19));
+      dr.position.set(0, d.hoop + 0.05, d.rear * 0.6);
+      g.add(dr);
+      parts.rotors = rot;
+      break;
+    }
+    case 'emp': {
+      // stubby antenna mast with a coil and a ball terminal behind the driver
+      const m = new THREE.Group();
+      m.add(mesh(new THREE.BoxGeometry(0.22, 0.08, 0.22), gun));
+      m.add(mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.5, 8), steel, 0, 0.29, 0));
+      for (let i = 0; i < 3; i++) m.add(mesh(new THREE.TorusGeometry(0.07 - i * 0.012, 0.014, 6, 14).rotateX(Math.PI / 2), A, 0, 0.16 + i * 0.09, 0));
+      m.add(mesh(new THREE.SphereGeometry(0.06, 12, 8), G, 0, 0.56, 0));
+      m.position.set(d.half * 0.4, d.hoop - 0.05, d.rear * 0.55);
+      g.add(m);
+      parts.mast = m;
+      break;
+    }
+    case 'magnet': {
+      // folded claw arm on the nose, magnet pad facing forward
+      const c = new THREE.Group();
+      c.add(mesh(new THREE.BoxGeometry(0.16, 0.12, 0.34), gun));
+      c.add(mesh(cylZ(0.12, 0.12, 0.08, 16), A, 0, 0, 0.21));
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + Math.PI / 2;
+        c.add(mesh(new THREE.BoxGeometry(0.03, 0.03, 0.2), steel, Math.cos(a) * 0.11, Math.sin(a) * 0.11, 0.3));
+      }
+      c.position.set(0, d.deck + 0.12, d.front - 0.1);
+      g.add(c);
+      parts.claw = c;
+      break;
+    }
   }
   return { group: g, parts };
 }
@@ -288,6 +348,10 @@ export class MountManager {
         p.plow.rotation.x = -0.9 * Math.pow(1 - e, 2);
       }
       if (p.dish) p.dish.rotation.y = time * 2;
+      if (p.saw) p.saw.rotation.y = time * 6;
+      if (p.rotors) p.rotors.children.forEach((r) => (r.rotation.y = time * 14));
+      if (p.mast) p.mast.children[p.mast.children.length - 1].scale.setScalar(1 + 0.25 * Math.max(0, Math.sin(time * 9)));
+      if (p.claw) p.claw.rotation.z = Math.sin(time * 2) * 0.15;
       if (p.drum) p.drum.rotation.x = time * 0.5;
     }
     for (let i = this.dying.length - 1; i >= 0; i--) {

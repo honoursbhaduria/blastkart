@@ -5,6 +5,7 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { buildKartMesh, type KartLook } from '../src/game/kart';
 import { kartDesignStats } from '../src/game/kartModel';
 import { BODIES } from '../src/game/cosmetics';
+import { SHOP_BODIES } from '../src/game/bodies/catalog';
 
 const W = 640, H = 420;
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -37,6 +38,7 @@ new HDRLoader().load('/assets/env/sky_1k.hdr', (t) => {
 
 const VIEWS: Record<string, [number, number, number]> = { front: [1, 0.55, 1.15], rear: [-1, 0.6, -1.15], side: [1, 0.25, 0] };
 (window as any).ready = () => ready;
+(window as any).catalog = () => SHOP_BODIES.map((b) => ({ ...b, tris: kartDesignStats(BODIES.findIndex((x) => x.id === b.id)).tris }));
 (window as any).bodies = () => BODIES.map((b, i) => ({ i, id: b.id, name: b.name, tris: kartDesignStats(i).tris }));
 (window as any).shot = (body: number, view = 'front', patch: Partial<KartLook> = {}) => {
   const m = buildKartMesh({ body, paint: '#d8261c', helmet: '#f2f2f2', number: 7, ...patch });
@@ -47,11 +49,23 @@ const VIEWS: Record<string, [number, number, number]> = { front: [1, 0.55, 1.15]
   m.root.traverse((o: any) => {
     if (o.isMesh && o.visible && o.geometry && o.material?.transparent !== true) box.expandByObject(o);
   });
+  if (view === 'chase') {
+    // same framing as the in-game ChaseCamera at rest (5.9 m back, 2.55 m up, 62 deg fov)
+    camera.fov = 50;
+    camera.position.set(0.15, 1.45, -3.1);
+    camera.lookAt(0, 0.55, 1.2);
+    camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    const u = renderer.domElement.toDataURL('image/png');
+    scene.remove(m.root);
+    camera.fov = 30;
+    return u;
+  }
   const c = box.getCenter(new THREE.Vector3());
   const sz = box.getSize(new THREE.Vector3());
   const r = Math.max(sz.x, sz.y, sz.z) * 0.62;
   const d = new THREE.Vector3(...VIEWS[view]).normalize();
-  const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.95;
+  const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.74;
   camera.position.copy(c).addScaledVector(d, dist);
   camera.lookAt(c);
   camera.updateProjectionMatrix();

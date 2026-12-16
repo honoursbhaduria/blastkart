@@ -2,7 +2,7 @@
    3px category accent on the left edge (never a full coloured box), title (+ one line), thin drain line.
    Hover pauses, click opens, swipe right or x dismisses. */
 .nt-stack {
-  position: fixed; right: 16px; bottom: 16px; z-index: var(--z-toast); width: min(340px, calc(100vw - 32px));
+  position: fixed; right: 16px; bottom: 16px; z-index: var(--z-toast); width: min(340px, calc(var(--lw, 100vw) - 32px));
   display: flex; flex-direction: column-reverse; gap: 8px; pointer-events: none;
   font-family: var(--font-text); color: var(--text);
 }

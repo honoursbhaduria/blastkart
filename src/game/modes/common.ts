@@ -87,6 +87,8 @@ export function randomFreePoint(arena: Arena, pad = 2, within = 0.92, out = new 
 
 /** Two far-apart, free base positions (mirrored through the centre). */
 export function findBases(arena: Arena): [THREE.Vector3, THREE.Vector3] {
+  // two-base maps place their own pedestals
+  if (arena.bases) return [new THREE.Vector3(arena.bases[0].x, 0, arena.bases[0].z), new THREE.Vector3(arena.bases[1].x, 0, arena.bases[1].z)];
   const dirs = [
     [1, 0], [0, 1], [0.7071, 0.7071], [0.7071, -0.7071],
   ];

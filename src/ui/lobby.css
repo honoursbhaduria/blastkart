@@ -175,7 +175,7 @@
 .tlb-score .c0 { color: var(--t0); }
 .tlb-score .c1 { color: var(--t1); }
 .tlb.counting .tlb-score { opacity: 0.18; }
-.tlb-cd { position: absolute; left: 0; right: 0; top: 4.2em; text-align: center; font: 900 italic 11em/1 var(--font-display); color: #fff; pointer-events: none; }
+.tlb-cd { position: absolute; inset: 0.15em 0 auto 0; height: 1.15em; display: flex; align-items: center; justify-content: center; font: 900 italic 11em/1 var(--font-display); color: #fff; pointer-events: none; padding-right: 0.08em; }
 .tlb-cd:empty { display: none; }
 .tlb-cd.tick { animation: tlb-tick 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @keyframes tlb-tick { from { opacity: 0; transform: scale(1.5); } }
@@ -234,3 +234,47 @@
 @keyframes tlb-blink { 50% { opacity: 0.3; } }
 @media (max-height: 760px) { .tlb { padding: 1.4em 2.6em 1.3em; gap: 1em; } .tlb-title h1 { font-size: 4.2em; } .tlb-score { font-size: 8em; } }
 @media (prefers-reduced-motion: reduce) { .tlb, .tlb * { animation-duration: 1ms !important; } }
+
+/* ---------- quick chat (middle column, under the status line) ----------
+   feed: last 6 lines, sender in team colour, older lines fade. Phrases: text chips (hover = label white only),
+   keys 1-8; four icon expressions. A bubble pops over the speaker's grid card for 2.5 s. */
+.tlb-chat { width: 100%; display: flex; flex-direction: column; gap: 0.6em; margin-top: 0.4em; }
+.qc-feed { list-style: none; margin: 0; padding: 0; min-height: 7.2em; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.25em; }
+.qc-feed li { display: flex; align-items: center; gap: 0.5em; font: 600 0.9em/1.2 var(--font-text); color: var(--text); animation: qc-in 180ms var(--ease) both; transition: opacity 200ms; min-width: 0; }
+.qc-feed b { flex: none; max-width: 6.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 900 italic 1.05em/1 var(--font-display); text-transform: uppercase; padding-right: 0.1em; }
+.qc-feed li.t0 b { color: var(--t0); }
+.qc-feed li.t1 b { color: var(--t1); }
+.qc-feed span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qc-feed span.ic svg { width: 1.25em; height: 1.25em; vertical-align: middle; color: var(--gold); }
+.qc-feed time { flex: none; font: 700 0.75em/1 var(--font-label); letter-spacing: 0.1em; color: var(--text-mute); }
+@keyframes qc-in { from { opacity: 0; transform: translateY(0.4em); } }
+.qc-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15em 0.6em; padding-top: 0.6em; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.qc-pick button, .qc-ico button { display: flex; align-items: center; gap: 0.45em; padding: 0.38em 0.1em; font: 700 0.86em/1 var(--font-label) !important; letter-spacing: 0.06em; color: var(--text-dim) !important; text-align: left; white-space: nowrap; transition: color var(--t-fast); }
+.qc-pick button span { overflow: hidden; text-overflow: ellipsis; }
+.qc-pick kbd { font-size: 0.72em; padding: 0.18em 0.32em; opacity: 0.5; }
+.qc-pick button:hover, .qc-ico button:hover { color: #fff !important; }
+.qc-ico { display: flex; justify-content: space-between; padding: 0 0.2em; }
+.qc-ico button { padding: 0.3em; }
+.qc-ico svg { width: 1.5em; height: 1.5em; }
+.qc-bubble {
+  position: absolute; z-index: 3; transform: translateY(-100%); padding: 0.45em 0.75em; max-width: 14em;
+  font: 800 italic 1.05em/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap;
+  color: var(--ink-900); background: #f2efe6; border-radius: var(--r-sm); pointer-events: none; animation: qc-pop 2.5s var(--ease) both;
+}
+.qc-bubble svg { width: 1.3em; height: 1.3em; display: block; color: var(--ink-900); }
+.qc-bubble::after { content: ''; position: absolute; left: 1em; bottom: -0.4em; border: 0.45em solid transparent; border-bottom: 0; border-top-color: #f2efe6; }
+.qc-bubble.t1::after { left: auto; right: 1em; }
+@keyframes qc-pop {
+  0% { opacity: 0; transform: translateY(-80%) scale(0.85); }
+  8% { opacity: 1; transform: translateY(-100%) scale(1.04); }
+  14% { transform: translateY(-100%) scale(1); }
+  88% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-110%); }
+}
+@media (max-height: 760px) { .tlb-score { font-size: 6.4em !important; } .tlb-mid { gap: 0.8em; } .qc-feed { min-height: 5.6em; } .qc-feed li:nth-last-child(n + 5) { display: none; } }
+@media (max-height: 520px) { .qc-feed li:nth-last-child(n + 3) { display: none; } .qc-feed { min-height: 2.8em; } .qc-pick { grid-template-columns: 1fr 1fr; } }
+
+/* live 3D starting grid (lobbyGrid3d.ts) behind the cards: the blurred image stays as the sky, a lighter veil */
+.tlb-3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.tlb.has3d .tlb-bg-img { filter: blur(18px) saturate(0.8) brightness(0.45); }
+.tlb.has3d .tlb-bg::after { background: color-mix(in srgb, var(--mc) 5%, rgba(8, 10, 14, 0.38)); }

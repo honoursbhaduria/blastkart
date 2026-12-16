@@ -242,9 +242,9 @@ function rimExtras(style: string, rr: number, hw: number): THREE.BufferGeometry[
     // solid face with eight radial slots
     const slots = Array.from({ length: 8 }, (_, k) => {
       const a = (k / 8) * TAU;
-      const ra = r0 + 0.02;
-      const rb = r1 - 0.02;
-      return [[ra, a - 0.13], [rb, a - 0.09], [rb, a + 0.09], [ra, a + 0.13]] as [number, number][];
+      const ra = r0 + 0.012;
+      const rb = r1 - 0.01;
+      return [[ra, a - 0.2], [rb, a - 0.16], [rb, a + 0.16], [ra, a + 0.2]] as [number, number][];
     });
     out.push(polarPlate(ring(r1 + 0.008, 32), 0.028, hw * 0.62, slots));
   } else if (style === 'boltring') {
@@ -293,7 +293,7 @@ function rimExtras(style: string, rr: number, hw: number): THREE.BufferGeometry[
     }
   } else if (style === 'mag3' || style === 'mag6') {
     // kart magnesium: thick webbed spokes merging into a flat centre boss with three studs
-    out.push(polarPlate(ring(0.08, 18), 0.03, hw * 0.52));
+    out.push(polarPlate(ring(0.066, 18), 0.03, hw * 0.52));
     for (let k = 0; k < 3; k++) {
       const a = (k / 3) * TAU;
       const st = new THREE.CylinderGeometry(0.008, 0.008, 0.02, 6);
@@ -376,7 +376,7 @@ function wheelGeos(R: number, w: number, style: RimStyle, side: number) {
     tripiece: { n: 10, twin: 0.045, w0: 0.012, w1: 0.008, depth: 0.022 },
     slick10: { n: 10, twin: 0, w0: 0.011, w1: 0.008, depth: 0.022 },
     crawler: { n: 12, twin: 0, w0: 0.016, w1: 0.013, depth: 0.028 },
-    mag3: { n: 3, twin: 0, w0: 0.05, w1: 0.04, depth: 0.03 },
+    mag3: { n: 3, twin: 0, w0: 0.032, w1: 0.022, depth: 0.03 },
     mag6: { n: 6, twin: 0, w0: 0.03, w1: 0.024, depth: 0.03 },
   };
   const cfg = SP[style];

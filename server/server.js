@@ -6,12 +6,20 @@
 // Versus seats survive a drop for 15 s (reclaim with the welcome token, or same name + paint).
 // Versus bots: the host adds bot members (lobby addBot / fillBots / removeBot). They count as players (team caps,
 // scores) and are always ready; the HOST client drives them and relays their state (CState.b) and events (CEvent.as).
+// Accounts (server/accounts.js, storage server/db.js): hello.auth = account token -> the account's name is used and
+// a dropped seat is reclaimed by account id. Quick play (hello.queue): players wait up to MM_WAIT_MS for real
+// opponents, then bots fill the free-for-all room up to MM_SEATS (the first human hosts and drives them, like versus).
+// A /ws socket that starts with {t:'social'} is a presence socket (friends, invites); see accounts.js.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { createStore } from './db.js';
+import { createAccounts } from './accounts.js';
+import { createEmailProvider } from './email.js';
+import { handleChat } from './chat.js';
 
 const PORT = Number(process.env.PORT) || 8787;
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
@@ -40,7 +48,7 @@ const BOT_PAINTS = ['#e8471c', '#f2b705', '#1e88e5', '#2bb673', '#8e44ff', '#ff3
 const BOT_HELMETS = ['#f5f6f8', '#111318', '#ffcc00', '#ff5a1f', '#2d7dff', '#43d17a', '#e0245e', '#9b59ff'];
 /** versus modes and their team score target (team = eliminations, flag = core captures) */
 const VS_MODES = { team: { target: 25 }, flag: { target: 3 } };
-const MAPS = ['proving', 'stadium', 'foundry', 'harbor', 'desert'];
+const MAPS = ['proving', 'stadium', 'foundry', 'harbor', 'desert', 'sluice', 'tidebreak', 'junction'];
 const MAX_CRATES = 64;
 const SNAP_MS = 50; // 20 Hz
 const HEARTBEAT_MS = 5000;
@@ -49,6 +57,9 @@ const MAX_MSG_BYTES = 4096;
 const RATE_PER_SEC = 80;
 const RATE_KICK_STRIKES = 5;
 const PROTOCOL_VERSION = 1;
+/** quick play: total karts in a matchmade room (humans + bots) and how long the queue waits for humans */
+const MM_SEATS = Math.max(2, Math.min(12, Number(process.env.MM_SEATS) || 8));
+const MM_WAIT_MS = Number(process.env.MM_WAIT_MS) || 10000;
 const ITEMS = new Set(['rocket', 'blaster', 'mine', 'pulse', 'shield', 'nitro', 'harpoon', 'slick', 'lance', 'mortar', 'ram', 'carom', 'drone', 'emp', 'magnet']);
 
 const now = () => Date.now();
@@ -59,6 +70,24 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 
 /** @type {Map<string, Room>} */
 const rooms = new Map();
+/** quick-play matchmaking queue (Clients waiting for a room), oldest first */
+const queue = [];
+
+// accounts: Postgres when DATABASE_URL is set (retried with backoff while it is unreachable), else in memory
+function connectStore(attempt = 0) {
+  return createStore(process.env, log).catch((e) => {
+    console.error(`[db] connect failed (${e.message}); retrying`);
+    return new Promise((r) => setTimeout(r, Math.min(60000, 5000 * 2 ** attempt))).then(() => connectStore(attempt + 1));
+  });
+}
+const storeReady = connectStore();
+const accounts = createAccounts({
+  store: storeReady,
+  email: createEmailProvider(process.env, log),
+  clientIp: addrOf,
+  log,
+  mm: { seats: MM_SEATS, waitMs: MM_WAIT_MS },
+});
 
 /** Validates a host's room setup; null when `c` is not an object. */
 function sanitizeCfg(c) {
@@ -90,6 +119,10 @@ class Room {
     /** versus: the current countdown was forced by the host (un-ready no longer aborts it) */
     this.forced = false;
     this.lastAction = now();
+    /** quick-play room made by the matchmaking queue (free-for-all with host-driven bot seats) */
+    this.mm = false;
+    /** versus rooms and quick-play rooms: the human whose client drives the bots (0 = none) */
+    this.hostId = 0;
     if (cfg) {
       this.mode = cfg.mode;
       this.map = cfg.map;
@@ -174,6 +207,7 @@ class Room {
   }
   broadcastRoom() {
     this.broadcast({ t: 'room', room: this.roomInfo() });
+    for (const p of this.players.values()) if (p.player) accounts.update(p); // friends see lobby / match changes
   }
   /** a new player lands on the smaller side (ties: BLAZE); the first one in hosts */
   vsJoin(c) {
@@ -253,13 +287,18 @@ class Room {
     if (!this.versus || c.kicked || (this.phase !== 'lobby' && this.phase !== 'countdown' && this.phase !== 'playing')) return;
     this.held.set(c.token, {
       id: c.id, name: c.name, paint: c.look?.paint, team: c.team, kills: c.kills, deaths: c.deaths, score: c.score,
-      wasHost: this.hostId === c.id, expires: now() + SEAT_GRACE_MS,
+      wasHost: this.hostId === c.id, expires: now() + SEAT_GRACE_MS, accountId: c.player?.id ?? null,
     });
   }
-  /** reclaim a held seat by token, else by same name + paint */
+  /**
+   * reclaim a held seat: signed-in players by account id only (a seat token from another account is refused);
+   * guests by seat token, else by same name + paint (guest seats only)
+   */
   claim(c, token) {
-    let key = typeof token === 'string' && this.held.has(token) ? token : null;
-    if (!key) for (const [k, h] of this.held) if (h.name === c.name && h.paint === c.look.paint) key = k;
+    const acct = c.player?.id ?? null;
+    let key = typeof token === 'string' && this.held.has(token) && (this.held.get(token).accountId ?? null) === acct ? token : null;
+    if (!key && acct) for (const [k, h] of this.held) if (h.accountId === acct) key = k;
+    if (!key && !acct) for (const [k, h] of this.held) if (!h.accountId && h.name === c.name && h.paint === c.look.paint) key = k;
     if (!key) return false;
     const h = this.held.get(key);
     this.held.delete(key);
@@ -292,10 +331,11 @@ class Room {
   /** a bot member on `team` (default: the smaller side); null when that side / the room is full */
   addBot(team) {
     const n = this.teamCounts();
-    if (team !== 0 && team !== 1) team = n[0] <= n[1] ? 0 : 1;
-    if (n[team] >= MAX_TEAM || this.full) return null;
-    const used = new Set([...this.players.values()].map((p) => p.name));
-    const free = BOT_NAMES.filter((x) => !used.has(x));
+    if (!this.versus) team = -1; // quick-play free-for-all bot
+    else if (team !== 0 && team !== 1) team = n[0] <= n[1] ? 0 : 1;
+    if ((team >= 0 && n[team] >= MAX_TEAM) || this.full) return null;
+    const used = new Set([...this.players.values()].map((p) => p.name.toLowerCase()));
+    const free = BOT_NAMES.filter((x) => !used.has(x.toLowerCase()));
     const name = free.length ? free[Math.floor(Math.random() * free.length)] : `Bot ${this.nextId}`;
     const paints = BOT_PAINTS.filter((x) => ![...this.players.values()].some((p) => p.look?.paint === x));
     const b = new BotMember(this.nextId++, name, {
@@ -336,6 +376,13 @@ class Room {
    */
   makeRoomFor() {
     if (!this.bots) return;
+    if (!this.versus) {
+      // quick play: a newcomer takes the newest bot's seat once the room is at its size
+      if (this.players.size < (this.mm ? MM_SEATS : this.max)) return;
+      const b = [...this.players.values()].filter((p) => p.bot).sort((a, c) => c.id - a.id)[0];
+      if (b) this.removeBot(b.id);
+      return;
+    }
     const n = this.teamCounts();
     const goal = this.target();
     if (!this.full && !(n[0] >= goal && n[1] >= goal)) return;
@@ -429,6 +476,15 @@ class Client {
     this.readyAt = 0;
     this.kicked = false;
     this.ip = '';
+    /** signed-in account {id, gameId, name} (null = guest) */
+    this.player = null;
+    /** presence-only socket (friends / invites), never in a room */
+    this.social = false;
+    /** waiting in the quick-play queue since queuedAt */
+    this.queued = false;
+    this.queuedAt = 0;
+    /** account lookup in flight: other messages are dropped */
+    this.pending = false;
     /** reconnect token (sent in welcome) */
     this.token = randomBytes(16).toString('hex');
     this.rateWindow = now();
@@ -466,6 +522,7 @@ class BotMember {
   }
   send() {}
   info() {
+    if (!this.room?.versus) return { id: this.id, name: this.name, look: this.look, bot: true }; // quick-play bot
     return { id: this.id, name: this.name, look: this.look, team: this.team, ready: true, bot: true };
   }
 }
@@ -634,14 +691,14 @@ function handleMessage(c, raw, isBinary) {
   // rate limit (fixed 1s window)
   const t = now();
   if (t - c.rateWindow >= 1000) {
-    if (c.rateCount > RATE_PER_SEC + (c.room?.versus && c.room.hostId === c.id ? c.room.bots * RATE_PER_BOT : 0)) c.strikes++;
+    if (c.rateCount > RATE_PER_SEC + (c.room?.hostId === c.id ? c.room.bots * RATE_PER_BOT : 0)) c.strikes++;
     else c.strikes = Math.max(0, c.strikes - 1);
     c.rateWindow = t;
     c.rateCount = 0;
     c.lobbyCount = 0;
     if (c.strikes >= RATE_KICK_STRIKES) return c.ws.close(4008, 'rate limit');
   }
-  const lim = RATE_PER_SEC + (c.room?.versus && c.room.hostId === c.id ? c.room.bots * RATE_PER_BOT : 0);
+  const lim = RATE_PER_SEC + (c.room?.hostId === c.id ? c.room.bots * RATE_PER_BOT : 0);
   if (++c.rateCount > lim) return;
   let m;
   try {
@@ -652,6 +709,12 @@ function handleMessage(c, raw, isBinary) {
   if (!m || typeof m !== 'object') return;
 
   if (!c.room) {
+    if (c.pending || c.queued) return; // account lookup in flight / waiting in the quick-play queue
+    if (c.social) {
+      if (m.t === 'ping' && isNum(m.c)) c.send({ t: 'pong', c: m.c, st: now() });
+      return;
+    }
+    if (m.t === 'social') return startSocial(c, m);
     if (m.t !== 'hello') return;
     if (m.v !== PROTOCOL_VERSION) {
       c.send({ t: 'error', msg: 'protocol version mismatch' });
@@ -659,37 +722,26 @@ function handleMessage(c, raw, isBinary) {
     }
     const look = sanitizeLook(m.look);
     if (!look) return c.ws.close(4001, 'bad hello');
-    const room = findRoom(typeof m.room === 'string' ? m.room : '', m.create, c.ip);
-    if (typeof room === 'string') {
-      const [msg, code] = room === 'notfound' ? ['room not found', 4004] : room === 'busy' ? ['server busy', 4006] : ['room full', 4002];
-      c.send({ t: 'error', msg });
-      return c.ws.close(code, msg);
-    }
-    c.name = (typeof m.name === 'string' ? m.name : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16) || 'Racer';
-    c.look = look;
-    c.room = room;
-    if (room.versus) room.makeRoomFor(); // full of bots: one steps aside
-    if (!(room.versus && room.claim(c, m.token))) {
-      c.id = room.nextId++;
-      if (room.versus) room.vsJoin(c);
-    }
-    room.lastAction = now();
-    room.players.set(c.id, c);
-    c.send({
-      t: 'welcome',
-      id: c.id,
-      room: room.code,
-      players: [...room.players.values()].map((p) => p.info()),
-      match: room.matchInfo(),
-      scores: room.scores(),
-      taken: [...room.crates.keys()],
-      st: now(),
-      ...(room.versus ? { versus: room.roomInfo(), teams: room.teamScore.slice(), token: c.token } : {}),
-    });
-    room.broadcast({ t: 'join', p: c.info() }, c);
-    room.broadcast(room.scoreMsg());
-    if (room.versus) room.broadcastRoom();
-    log(`+ ${c.name}#${c.id} -> ${room.code} (${room.players.size})`);
+    if (typeof m.auth !== 'string' || !m.auth) return hello(c, m, look);
+    // signed in: the account decides the name (and seat reclaim); a bad token is refused, a store outage plays as guest
+    c.pending = true;
+    accounts.resolveToken(m.auth).then(
+      (p) => {
+        c.pending = false;
+        if (c.ws.readyState !== 1) return;
+        if (!p) {
+          c.send({ t: 'error', msg: 'auth failed' });
+          return c.ws.close(4009, 'auth failed');
+        }
+        c.player = p;
+        hello(c, m, look);
+      },
+      (e) => {
+        c.pending = false;
+        log(`hello: account lookup failed (${e.message}), joining as guest`);
+        if (c.ws.readyState === 1) hello(c, m, look);
+      },
+    );
     return;
   }
 
@@ -701,7 +753,7 @@ function handleMessage(c, raw, isBinary) {
         c.stateT = now();
       }
       // the host also carries the states of the bots it drives
-      if (Array.isArray(m.b) && c.room.versus && c.room.hostId === c.id) {
+      if (Array.isArray(m.b) && c.room.hostId === c.id) {
         for (const e of m.b.slice(0, MAX_PLAYERS_VS)) {
           const b = e && Number.isInteger(e.id) ? c.room.players.get(e.id) : null;
           const bs = b?.bot ? sanitizeState(e.s) : null;
@@ -716,7 +768,7 @@ function handleMessage(c, raw, isBinary) {
     case 'ev': {
       // `as`: the host speaking for one of its bots
       if (m.as !== undefined) {
-        const b = Number.isInteger(m.as) && c.room.versus && c.room.hostId === c.id ? c.room.players.get(m.as) : null;
+        const b = Number.isInteger(m.as) && c.room.hostId === c.id ? c.room.players.get(m.as) : null;
         return b?.bot ? handleEvent(b, m.e, c) : undefined;
       }
       return handleEvent(c, m.e);
@@ -726,7 +778,158 @@ function handleMessage(c, raw, isBinary) {
       return;
     case 'lobby':
       return handleLobby(c, m);
+    case 'chat':
+      return handleChat(c, m);
   }
+}
+
+/** after a valid hello (and account lookup): queue for quick play, or enter the requested / matched room */
+function hello(c, m, look) {
+  c.name = c.player ? c.player.name : (typeof m.name === 'string' ? m.name : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16) || 'Racer';
+  c.look = look;
+  if (m.queue === true && !m.room && !m.create) {
+    c.queued = true;
+    c.queuedAt = now();
+    queue.push(c);
+    accounts.attach(c);
+    broadcastQueue();
+    log(`queue + ${c.name} (${queue.length})`);
+    return;
+  }
+  const room = findRoom(typeof m.room === 'string' ? m.room : '', m.create, c.ip);
+  if (typeof room === 'string') {
+    const [msg, code] = room === 'notfound' ? ['room not found', 4004] : room === 'busy' ? ['server busy', 4006] : ['room full', 4002];
+    c.send({ t: 'error', msg });
+    return c.ws.close(code, msg);
+  }
+  enterRoom(c, room, m.token);
+}
+
+/** a guest's name made unique inside the room ("Racer", "Racer 2", ...); account names are unique already */
+function freeName(room, name) {
+  const used = new Set([...room.players.values()].map((p) => p.name.toLowerCase()));
+  if (!used.has(name.toLowerCase())) return name;
+  for (let i = 2; i < 100; i++) {
+    const v = `${name.slice(0, 13)} ${i}`;
+    if (!used.has(v.toLowerCase())) return v;
+  }
+  return name;
+}
+
+function sendWelcome(c) {
+  const room = c.room;
+  c.send({
+    t: 'welcome',
+    id: c.id,
+    room: room.code,
+    players: [...room.players.values()].map((p) => p.info()),
+    match: room.matchInfo(),
+    scores: room.scores(),
+    taken: [...room.crates.keys()],
+    st: now(),
+    ...(room.versus ? { versus: room.roomInfo(), teams: room.teamScore.slice(), token: c.token } : room.hostId ? { host: room.hostId } : {}),
+  });
+}
+
+/** joins one client to a room (seat reclaim, bot hand-over, welcome, join broadcasts) */
+function enterRoom(c, room, token) {
+  c.queued = false;
+  if (!c.player) c.name = freeName(room, c.name);
+  c.room = room;
+  room.makeRoomFor(); // full of bots: one steps aside
+  if (!(room.versus && room.claim(c, token))) {
+    c.id = room.nextId++;
+    if (room.versus) room.vsJoin(c);
+  }
+  room.lastAction = now();
+  room.players.set(c.id, c);
+  if (room.mm && !room.players.get(room.hostId)) {
+    room.hostId = c.id;
+    room.broadcast({ t: 'host', id: c.id }, c);
+  }
+  sendWelcome(c);
+  room.broadcast({ t: 'join', p: c.info() }, c);
+  room.broadcast(room.scoreMsg());
+  if (room.versus) room.broadcastRoom();
+  accounts.attach(c);
+  log(`+ ${c.name}#${c.id} -> ${room.code} (${room.players.size})`);
+}
+
+// ---------------- quick-play matchmaking ----------------
+function broadcastQueue() {
+  if (!queue.length) return;
+  const left = Math.max(0, (queue[0].queuedAt + MM_WAIT_MS - now()) / 1000);
+  const msg = JSON.stringify({ t: 'queue', found: Math.min(queue.length, MM_SEATS), seats: MM_SEATS, left: Math.round(left * 10) / 10, names: queue.slice(0, MM_SEATS).map((c) => c.name) });
+  for (const c of queue) c.send(msg);
+}
+
+/** a full group starts at once; otherwise the oldest waiter's MM_WAIT_MS decides and bots fill the rest */
+function mmTick() {
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].ws.readyState !== 1) queue.splice(i, 1);
+  if (!queue.length) return;
+  if (queue.length < MM_SEATS && now() < queue[0].queuedAt + MM_WAIT_MS) return;
+  const group = queue.splice(0, MM_SEATS);
+  formMatch(group);
+  if (queue.length) broadcastQueue();
+}
+
+function formMatch(group) {
+  // real people first: a running quick-play room with humans in it and enough bot / free seats takes the group
+  for (const r of rooms.values()) {
+    if (!r.mm || r.private || !r.humans || r.phase !== 'playing' || r.humans + group.length > MM_SEATS) continue;
+    if (r.phaseEnds - now() < 45000) continue; // not into the last seconds of a round
+    for (const c of group) enterRoom(c, r, undefined);
+    log(`queue: ${group.length} into running room ${r.code}`);
+    return;
+  }
+  const room = new Room(randomCode());
+  room.mm = true;
+  rooms.set(room.code, room);
+  for (const c of group) {
+    c.queued = false;
+    c.room = room;
+    if (!c.player) c.name = freeName(room, c.name);
+    c.id = room.nextId++;
+    room.players.set(c.id, c);
+  }
+  room.hostId = group[0].id;
+  while (room.players.size < MM_SEATS && room.addBot()) {
+    /* bots into the empty seats */
+  }
+  for (const c of group) {
+    sendWelcome(c);
+    accounts.update(c);
+  }
+  room.broadcast(room.scoreMsg());
+  log(`queue: room ${room.code} with ${group.length} human(s) + ${room.bots} bot(s)`);
+}
+
+/** {t:'social', v, auth}: a presence socket for friends / invites (no room) */
+function startSocial(c, m) {
+  if (m.v !== PROTOCOL_VERSION) {
+    c.send({ t: 'error', msg: 'protocol version mismatch' });
+    return c.ws.close(4000, 'version');
+  }
+  c.pending = true;
+  accounts.resolveToken(m.auth).then(
+    (p) => {
+      c.pending = false;
+      if (c.ws.readyState !== 1) return;
+      if (!p) {
+        c.send({ t: 'error', msg: 'auth failed' });
+        return c.ws.close(4009, 'auth failed');
+      }
+      c.player = p;
+      c.social = true;
+      accounts.attach(c);
+      c.send({ t: 'social', player: accounts.self(p) });
+    },
+    () => {
+      c.pending = false;
+      c.send({ t: 'error', msg: 'accounts unavailable' });
+      c.ws.close(4010, 'accounts unavailable');
+    },
+  );
 }
 
 /** versus room lobby actions: ready / team (switch self) / move (host) / start (host) */
@@ -809,9 +1012,16 @@ function handleLobby(c, m) {
 }
 
 function onClose(c, code = 0) {
+  if (c.queued) {
+    c.queued = false;
+    const i = queue.indexOf(c);
+    if (i >= 0) queue.splice(i, 1);
+    broadcastQueue();
+  }
   const room = c.room;
-  if (!room) return;
   c.room = null;
+  accounts.detach(c);
+  if (!room) return;
   room.players.delete(c.id);
   log(`- ${c.name}#${c.id} <- ${room.code} (${room.players.size}) close ${code}`);
   if (room.versus) {
@@ -824,6 +1034,11 @@ function onClose(c, code = 0) {
     return;
   }
   if (room.humans === 0) return; // only bots left but a seat is held: the tick deletes it when the grace runs out
+  if (!room.versus && room.hostId === c.id) {
+    // quick play: the next person in drives the bots
+    room.hostId = [...room.players.values()].filter((p) => !p.bot).map((p) => p.id).sort((a, b) => a - b)[0] ?? 0;
+    room.broadcast({ t: 'host', id: room.hostId });
+  }
   room.broadcast({ t: 'leave', id: c.id });
   room.broadcast(room.scoreMsg());
   if (room.versus) room.broadcastRoom();
@@ -835,7 +1050,7 @@ function log(s) {
 
 // ---------- HTTP (optional static hosting of dist/) + WS ----------
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 const server = http.createServer((req, res) => {
   let url;
   try {
@@ -843,11 +1058,12 @@ const server = http.createServer((req, res) => {
   } catch {
     return res.writeHead(400).end();
   }
+  if (accounts.handleHttp(req, res, url)) return;
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     // rooms = rooms with someone connected; held = empty rooms only kept for a dropped player's 15 s reconnect seat
     const live = [...rooms.values()].filter((r) => r.humans > 0).length;
-    return res.end(JSON.stringify({ ok: true, rooms: live, held: rooms.size - live, players: [...rooms.values()].reduce((a, r) => a + r.humans, 0), bots: [...rooms.values()].reduce((a, r) => a + r.bots, 0) }));
+    return res.end(JSON.stringify({ ok: true, rooms: live, held: rooms.size - live, players: [...rooms.values()].reduce((a, r) => a + r.humans, 0), bots: [...rooms.values()].reduce((a, r) => a + r.bots, 0), queue: queue.length, accounts: accounts.store?.kind ?? 'starting' }));
   }
   let rel;
   try {
@@ -862,22 +1078,30 @@ const server = http.createServer((req, res) => {
     res.writeHead(404);
     return res.end('not found (build with `npm run build` to serve the client here)');
   }
-  res.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream', 'x-content-type-options': 'nosniff' });
+  const head = { 'content-type': MIME[path.extname(p)] || 'application/octet-stream', 'x-content-type-options': 'nosniff' };
+  // baked item thumbs are addressed by content hash (?v=, see public/thumbs/manifest.json): cache forever; the manifest never
+  if (rel.startsWith('/thumbs/')) head['cache-control'] = rel.endsWith('.json') ? 'no-cache' : 'public, max-age=31536000, immutable';
+  res.writeHead(200, head);
   fs.createReadStream(p).on('error', () => res.destroy()).pipe(res);
 });
 
-/** open sockets per address */
-const conns = new Map();
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MSG_BYTES * 4 });
-wss.on('connection', (ws, req) => {
-  const c = new Client(ws);
+/** caller address of an HTTP request / ws upgrade */
+function addrOf(req) {
   const addr = req.socket.remoteAddress || '';
   // trust X-Forwarded-For only from a local reverse proxy (dev proxy / nginx on the same host)
   // TRUST_PROXY=1 on hosts behind a load balancer (Render/Fly/Railway): every socket comes from the proxy
   const local = TRUST_PROXY || addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
   // Behind a hosting proxy the RIGHTMOST X-Forwarded-For entry is the one the proxy appended (clients can forge the left part).
   const xff = req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',').map((s) => s.trim()).filter(Boolean) : [];
-  c.ip = (local && xff.length ? (TRUST_PROXY ? xff[xff.length - 1] : xff[0]) : addr) || '';
+  return (local && xff.length ? (TRUST_PROXY ? xff[xff.length - 1] : xff[0]) : addr) || '';
+}
+
+/** open sockets per address */
+const conns = new Map();
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MSG_BYTES * 4 });
+wss.on('connection', (ws, req) => {
+  const c = new Client(ws);
+  c.ip = addrOf(req);
   const perIp = (conns.get(c.ip) || 0) + 1;
   conns.set(c.ip, perIp);
   ws.on('close', () => {
@@ -896,7 +1120,7 @@ wss.on('connection', (ws, req) => {
   ws.on('error', () => {});
   // must say hello within 5s
   const helloTimer = setTimeout(() => {
-    if (!c.room && ws.readyState === 1) ws.close(4003, 'no hello');
+    if (!c.room && !c.social && !c.queued && !c.pending && ws.readyState === 1) ws.close(4003, 'no hello');
   }, 5000);
   ws.on('close', () => clearTimeout(helloTimer));
 });
@@ -920,6 +1144,7 @@ const heartbeat = setInterval(() => {
 }, HEARTBEAT_MS);
 
 const ticker = setInterval(() => {
+  mmTick();
   for (const r of rooms.values()) {
     r.tick();
     if (r.versus && r.humans === 0 && r.held.size === 0) {
@@ -935,6 +1160,7 @@ const shutdown = () => {
   clearInterval(heartbeat);
   clearInterval(ticker);
   wss.close();
+  void accounts.store?.close().catch(() => undefined);
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 500).unref();
 };

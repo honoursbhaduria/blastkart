@@ -10,6 +10,7 @@ import type { Box } from './arena';
 import type { SfxName } from '../audio/audio';
 import { DEFAULT_VICTORY, VICTORIES } from './cosmetics';
 import '../ui/victory.css';
+import { staticReady, staticThumb, whenStatic } from '../ui/thumbStatic';
 
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1194,6 +1195,10 @@ const POSTER_H = 300;
  */
 export function victoryPoster(id: string, look: KartLook): Promise<string> {
   id = known(id);
+  // pre-rendered poster (npm run thumbs:build): no stage, no WebGL work at all
+  if (!staticReady()) return whenStatic().then(() => victoryPoster(id, look));
+  const baked = staticThumb(`victory:${id}@poster`);
+  if (baked) return Promise.resolve(baked);
   const k = id + '|' + lookKeyOf(look);
   let p = posterCache.get(k);
   if (p) return p;

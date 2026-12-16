@@ -1,0 +1,11 @@
+/* Settings > Graphics: compact rows, 44px touch targets, solid surfaces (no glow / gradients). */
+.bk-gfx { display: flex; flex-direction: column; gap: 6px; }
+.bk-gfx .bk-segrow { grid-template-columns: 112px 1fr; }
+.bk-gfx .bk-slider { grid-template-columns: 112px 1fr 56px; min-height: 44px; }
+.bk-gfx .bk-seg > button { height: 44px; min-width: 44px; padding: 0 8px; }
+.bk-gfx .bk-label b { color: var(--text-dim); }
+@media (max-width: 560px) {
+  .bk-gfx .bk-segrow, .bk-gfx .bk-slider { grid-template-columns: 1fr; gap: 6px; }
+  .bk-gfx .bk-slider { grid-template-columns: 1fr 56px; }
+  .bk-gfx .bk-slider > span { grid-column: 1 / -1; }
+}

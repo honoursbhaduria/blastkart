@@ -16,7 +16,7 @@ import { chromium } from '/home/honours/smash/node_modules/playwright/index.mjs'
 
 const URL = process.env.BK_URL ?? 'http://127.0.0.1:5184/';
 const OUT = '/home/honours/smash/src/assets/maps';
-const SHOTS = '/home/honours/smash';
+const SHOTS = process.env.SHOTS_DIR ?? '/home/honours/smash';
 const CAND_DIR = process.env.CAND_DIR ?? '/tmp/map-cand';
 const TOP_MARGIN = 1.5; // keep in sync with src/ui/mapThumbs.ts
 const CAND = !!process.env.CAND;
@@ -57,6 +57,27 @@ const S = {
     karts: [[10, -37, -2.3, 0], [4, -34, -2.5, 1], [15, -41, -2.15, 1]],
   },
 };
+// two-base team maps (step 72)
+Object.assign(S, {
+  sluice: {
+    hero: { pos: [46, 15, 64], look: [-30, 5, 0], fov: 44 },
+    card: { pos: [22, 6, 30], look: [0, 6, 0], fov: 40 },
+    tall: { pos: [-44, 7, 52], look: [-70, 7, 18], fov: 54 },
+    karts: [[6, 30, -2.9, 1], [-4, 26, 3.0, 0], [12, 36, -2.7, 1]],
+  },
+  tidebreak: {
+    hero: { pos: [74, 13, 44], look: [0, 14, -8], fov: 44 },
+    card: { pos: [54, 5, -4], look: [32, 4, -14], fov: 40 },
+    tall: { pos: [60, 8, 14], look: [4, 20, -2], fov: 54 },
+    karts: [[46, 12, -1.9, 1], [40, 20, -1.8, 0], [52, 4, -2.1, 1]],
+  },
+  junction: {
+    hero: { pos: [62, 11, -44], look: [0, 8, 4], fov: 44 },
+    card: { pos: [62, 4, 34], look: [62, 3, 14], fov: 40 },
+    tall: { pos: [42, 6, -24], look: [0, 10, 6], fov: 54 },
+    karts: [[40, -26, -0.9, 0], [34, -20, -0.9, 1], [46, -32, -0.8, 1]],
+  },
+});
 const CANDIDATES = JSON.parse(process.env.CANDS ?? 'null');
 
 const browser = await chromium.launch({

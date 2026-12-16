@@ -228,7 +228,13 @@ export class BotBrain {
       this.goal.copy(this.wanderGoal);
     }
     {
-      const dx = this.goal.x - kx, dz = this.goal.y - kz;
+      let gx = this.goal.x, gz = this.goal.y;
+      // walled maps: steer at the farthest visible point of a grid path instead of straight at the goal
+      if (arena.nav) {
+        const w = this.navPoint(arena, kx, kz, gx, gz, dt);
+        if (w) (gx = w.x), (gz = w.z);
+      }
+      const dx = gx - kx, dz = gz - kz;
       goalDist = Math.hypot(dx, dz);
       goalYaw = yawTo(dx, dz);
     }
@@ -414,6 +420,69 @@ export class BotBrain {
     }
   }
 
+  /** cached nav path (arena.nav maps) */
+  private navPath: { x: number; z: number }[] | null = null;
+  private navGoal = new THREE.Vector2(1e9, 1e9);
+  private navAge = 0;
+  /** Debug: nav replans. */
+  navPlans = 0;
+  /** route gate this trip is committed to (arena.routes) */
+  private via: { x: number; z: number } | null = null;
+
+  /** Intermediate steering point toward (gx, gz) on maps with a nav grid; null = drive straight at the goal. */
+  private navPoint(arena: Arena, kx: number, kz: number, gx: number, gz: number, dt: number) {
+    const nav = arena.nav!;
+    const d = Math.hypot(gx - kx, gz - kz);
+    if (d < 4 || rayClearance(arena, kx, kz, (gx - kx) / d, (gz - kz) / d, d, KART_RADIUS + 0.25) >= d - 0.5) {
+      this.navPath = null;
+      return null;
+    }
+    this.navAge += dt;
+    const goalMoved = Math.hypot(this.navGoal.x - gx, this.navGoal.y - gz) > 5;
+    // long trips on route maps: commit to one of the route gates (tunnel / bridge / lane) for variety
+    if (goalMoved && Math.hypot(this.navGoal.x - gx, this.navGoal.y - gz) > 25) {
+      this.via = null;
+      const routes = arena.routes;
+      if (routes && d > 70 && Math.random() < 0.7) {
+        const ok = routes.filter((r) => Math.hypot(r.x - kx, r.z - kz) + Math.hypot(gx - r.x, gz - r.z) < d * 1.75 && Math.hypot(r.x - kx, r.z - kz) > 15);
+        if (ok.length) this.via = ok[Math.floor(Math.random() * ok.length)];
+      }
+    }
+    if (this.via && Math.hypot(this.via.x - kx, this.via.z - kz) < 9) {
+      this.via = null;
+      this.navAge = 99;
+    }
+    if (!this.navPath || this.navAge > 1.2 || goalMoved) {
+      const t = this.via ?? { x: gx, z: gz };
+      this.navPath = nav.path(kx, kz, t.x, t.z);
+      this.navGoal.set(gx, gz);
+      this.navAge = 0;
+      this.navPlans++;
+    }
+    const p = this.navPath;
+    if (!p || !p.length) return null;
+    // drop points already passed (closest point on the path), then look for the farthest visible one
+    let near = 0, nd = Infinity;
+    for (let i = 0; i < Math.min(p.length, 24); i++) {
+      const q = Math.hypot(p[i].x - kx, p[i].z - kz);
+      if (q < nd) (nd = q), (near = i);
+    }
+    if (near > 0) p.splice(0, near);
+    if (nd > 9) {
+      // knocked off the path: replan next frame
+      this.navAge = 99;
+    }
+    let pick = p[0];
+    for (let i = 1; i < Math.min(p.length, 40); i++) {
+      const q = p[i];
+      const qd = Math.hypot(q.x - kx, q.z - kz);
+      if (qd > 45) break;
+      if (rayClearance(arena, kx, kz, (q.x - kx) / qd, (q.z - kz) / qd, qd, KART_RADIUS + 0.35) < qd - 0.3) break;
+      pick = q;
+    }
+    return pick;
+  }
+
   private forceWander = 0;
   private lastHeading = 0;
   /** orbit-lock detector (see think) */
@@ -452,7 +521,7 @@ export class BotBrain {
       for (const p of world.pickups) {
         if (!p.active) continue;
         let d = Math.hypot(p.pos.x - k.pos.x, p.pos.z - k.pos.z);
-        if (!lineOfSight(world.arena, k.pos.x, k.pos.z, p.pos.x, p.pos.z)) d *= 1.4;
+        if (!lineOfSight(world.arena, k.pos.x, k.pos.z, p.pos.x, p.pos.z)) d *= world.arena.nav ? 2.2 : 1.4; // walled maps: hidden = usually far round
         // avoid pickups a closer kart is already heading to
         d += Math.random() * 6;
         if (d < bestD) {
@@ -573,6 +642,28 @@ export class BotBrain {
           const r = rel(t);
           want = r.ang < 20 * DEG * d.coneMul && r.dist < 24 && k.speed > 10;
         } else want = this.holdTimer > 10;
+        break;
+      }
+      case 'carom':
+        // straight shot at someone lined up (bank shots are for humans)
+        want = inCone(10, 40);
+        break;
+      case 'drone':
+        // launch-and-forget: anyone in hunting range
+        want = enemies.some((o) => rel(o).dist < 50) && this.holdTimer > 0.6;
+        break;
+      case 'emp':
+        // jam a crowd, or a shielded / boosting kart up close
+        want = enemies.filter((o) => rel(o).dist < 11).length >= 2 || enemies.some((o) => rel(o).dist < 10 && (o.shieldTime > 0 || o.boostTime > 0 || o.item !== null));
+        if (!want && this.holdTimer > 10) want = enemies.some((o) => rel(o).dist < 11);
+        break;
+      case 'magnet': {
+        // grab whoever is holding something juicy in reach (anyone, once it has sat a while)
+        const grab = (o: Kart) => {
+          const r = rel(o);
+          return r.dist < 14 * d.rangeMul && r.ang < 22 * DEG * d.coneMul && lineOfSight(world.arena, k.pos.x, k.pos.z, o.pos.x, o.pos.z);
+        };
+        want = enemies.some((o) => grab(o) && (o.item !== null || this.holdTimer > 6));
         break;
       }
       default:

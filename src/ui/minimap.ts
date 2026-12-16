@@ -36,6 +36,9 @@ const PALETTE: Record<string, { floor: string; grid: string; wall: string; edge:
   foundry: { floor: '#2d2622', grid: 'rgba(255,170,90,0.06)', wall: '#8f7a68', edge: '#e8d6c2' },
   harbor: { floor: '#1d2a2f', grid: 'rgba(120,220,230,0.06)', wall: '#6f8a8f', edge: '#d6e6e8' },
   desert: { floor: '#3a3126', grid: 'rgba(255,220,160,0.07)', wall: '#a48d6c', edge: '#f0e2c6' },
+  sluice: { floor: '#2b3033', grid: 'rgba(200,225,240,0.05)', wall: '#8e959a', edge: '#dfe6ea' },
+  tidebreak: { floor: '#332e28', grid: 'rgba(255,220,180,0.06)', wall: '#9a8a74', edge: '#efe2cc' },
+  junction: { floor: '#1e2026', grid: 'rgba(255,190,120,0.05)', wall: '#7c7a78', edge: '#e6dccd' },
 };
 
 /**

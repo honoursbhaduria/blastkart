@@ -6,16 +6,21 @@
   "scripts": {
     "dev": "vite --host",
     "server": "node server/server.js",
+    "server:db": "node --env-file=server/.env server/server.js",
+    "test:accounts": "node dev/accounts/test.mjs && node dev/accounts/test.mjs --pg",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "models:import": "node dev/model-import/import.mjs",
-    "models:lab": "node dev/model-import/lab.mjs"
+    "models:lab": "node dev/model-import/lab.mjs",
+    "thumbs:build": "node dev/thumbs/build.mjs",
+    "thumbs:measure": "node dev/thumbs/measure.mjs"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.1",
     "@fontsource/barlow-condensed": "^5.3.1",
     "@fontsource/saira-extra-condensed": "^5.3.1",
+    "pg": "^8.23.1",
     "three": "^0.187.0",
     "ws": "^8.23.2"
   },

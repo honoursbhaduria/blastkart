@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Kart } from './kart';
+import type { CamVolume } from './arena';
 
 /**
  * Smooth chase camera: critically-damped springs for position/look target,
@@ -29,6 +30,10 @@ export class ChaseCamera {
   private fovPunch = 0;
   /** distance multiplier (e.g. zoom out on the death cam) */
   zoom = 1;
+  /** roofed sections of the current map (tunnels): the camera stays inside and under the roof */
+  volumes: CamVolume[] = [];
+  private inVol = 0;
+  private volRef: CamVolume | null = null;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 700);
@@ -99,6 +104,7 @@ export class ChaseCamera {
     spring(this.lookOff, this.lookVel, this.tmpLook, 12, dt);
     this.pos.set(k.pos.x + this.off.x, this.off.y, k.pos.z + this.off.z);
     this.look.set(k.pos.x + this.lookOff.x, this.lookOff.y, k.pos.z + this.lookOff.z);
+    this.constrain(k, dt);
 
     const targetFov = 62 + speedK * 5 + (boosting ? 4 : 0);
     this.fov += (targetFov - this.fov) * Math.min(1, dt * 4);
@@ -126,6 +132,36 @@ export class ChaseCamera {
     if (speedK > 0.6) cam.position.y += Math.sin(this.t * 48) * 0.008 * speedK;
     cam.fov = this.fov + this.fovPunch;
     cam.updateProjectionMatrix();
+  }
+
+  /** Tunnels: while the kart is inside a roofed section, pull the camera into the corridor and under the roof. */
+  private constrain(k: Kart, dt: number) {
+    if (!this.volumes.length) return;
+    let hit: CamVolume | null = null;
+    for (const v of this.volumes)
+      if (k.pos.x > v.minX - 0.5 && k.pos.x < v.maxX + 0.5 && k.pos.z > v.minZ - 0.5 && k.pos.z < v.maxZ + 0.5) {
+        hit = v;
+        break;
+      }
+    if (hit) this.volRef = hit;
+    this.inVol = THREE.MathUtils.clamp(this.inVol + (hit ? 1 : -1) * dt * 5, 0, 1);
+    if (this.first) this.inVol = hit ? 1 : 0;
+    const v = this.volRef;
+    const p = this.pos;
+    // a camera under any roof never rises into it (also right after the kart drives out)
+    for (const u of this.volumes)
+      if (p.x > u.minX - 1 && p.x < u.maxX + 1 && p.z > u.minZ - 1 && p.z < u.maxZ + 1) p.y = Math.min(p.y, u.roofY - 0.7);
+    if (!v || this.inVol <= 0) return;
+    const m = 0.6;
+    const w = this.inVol * this.inVol * (3 - 2 * this.inVol);
+    // clamp only across the corridor: along it the camera may trail out of the portal behind the kart
+    const alongZ = v.maxZ - v.minZ > v.maxX - v.minX;
+    const cx = alongZ ? THREE.MathUtils.clamp(p.x, v.minX + m, v.maxX - m) : p.x;
+    const cz = alongZ ? p.z : THREE.MathUtils.clamp(p.z, v.minZ + m, v.maxZ - m);
+    p.x += (cx - p.x) * w;
+    p.z += (cz - p.z) * w;
+    p.y += (Math.min(p.y, v.roofY - 0.7) - p.y) * w;
+    this.look.y = Math.min(this.look.y, v.roofY - 1);
   }
 
   resize(aspect: number) {

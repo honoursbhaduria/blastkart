@@ -1,0 +1,71 @@
+/* Quick-play matchmaking: solid dark plate over the menu, slanted card, big countdown, seat list. */
+.mm {
+  position: fixed; inset: 0; z-index: 2600; display: grid; place-items: center; padding: 24px;
+  background: rgba(6, 8, 11, 0.9); font-family: var(--font-text); color: var(--text);
+  animation: mm-in 200ms ease-out both;
+}
+.mm.out { animation: mm-out 200ms ease-in both; }
+@keyframes mm-in { from { opacity: 0; } }
+@keyframes mm-out { to { opacity: 0; } }
+.mm-card {
+  --c: 26px;
+  position: relative; width: min(560px, 100%); padding: 26px 30px 24px; background: #0f1217;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%);
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.9);
+  animation: mm-card 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes mm-card { from { transform: translateY(18px); opacity: 0; } }
+.mm-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.mm-k, .mm-state { font: 700 11px/1 var(--font-label); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-mute); }
+.mm-state { color: var(--ion); }
+.mm-h { margin: 10px 0 18px; font: 900 italic 46px/0.9 var(--font-display); text-transform: uppercase; letter-spacing: 0.005em; }
+.mm-clock { display: grid; grid-template-columns: auto auto 1fr; align-items: end; gap: 6px 10px; }
+.mm-sec { font: 900 italic 92px/0.78 var(--font-display); font-variant-numeric: tabular-nums; min-width: 1.1ch; transition: color 160ms; }
+.mm-unit { font: 800 italic 28px/1 var(--font-display); color: var(--text-mute); padding-bottom: 4px; }
+.mm-track { align-self: center; height: 6px; background: #1c222b; overflow: hidden; transform: skewX(-20deg); margin-left: 8px; }
+.mm-fill { display: block; height: 100%; background: var(--text); transform-origin: 0 50%; }
+.mm.urgent .mm-sec { color: var(--gold); }
+.mm.urgent .mm-fill { background: var(--gold); }
+.mm-count { margin-top: 18px; display: flex; align-items: baseline; gap: 8px; font: 700 13px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-dim); }
+.mm-count b { font: 900 italic 26px/1 var(--font-display); color: var(--text); letter-spacing: 0; }
+.mm-count i { font-style: normal; }
+.mm-slots { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mm-slots li {
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; min-width: 0;
+  background: #151a21; clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+}
+.mm-slots li b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 800 italic 17px/1 var(--font-display); text-transform: uppercase; }
+.mm-slots li small { flex: none; font: 700 10px/1 var(--font-label); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-mute); padding-right: 6px; }
+.mm-slots li.open { background: transparent; box-shadow: inset 0 0 0 1px #232a33; clip-path: none; }
+.mm-slots li.open b { color: var(--text-mute); font: 600 12px/1 var(--font-label); letter-spacing: 0.14em; font-style: normal; }
+.mm-slots li.on { animation: mm-seat 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.mm-slots li.me { background: #1d232c; }
+@keyframes mm-seat { from { transform: translateX(-10px); opacity: 0; } }
+.mm-chk { flex: none; width: 16px; height: 16px; display: grid; place-items: center; background: var(--volt); color: #07100b; }
+.mm-chk svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mm-note { margin: 16px 0 0; font: 400 14px/1.45 var(--font-text); color: var(--text-dim); }
+.mm-cancel {
+  margin-top: 18px; display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; cursor: pointer;
+  background: #151a21; border: 1px solid #262d37; color: var(--text-dim);
+  font: 700 13px/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; transition: color 140ms, border-color 140ms;
+}
+.mm-cancel kbd { font: 700 10px/1 var(--font-label); padding: 3px 5px; border: 1px solid #2c3440; color: var(--text-mute); }
+.mm-cancel:hover:not(:disabled), .mm-cancel:focus-visible { color: var(--text); border-color: var(--hl); outline: none; }
+.mm-cancel:disabled { opacity: 0.4; cursor: default; }
+.mm.found .mm-h { color: var(--volt); }
+.mm.found .mm-sec { color: var(--volt); }
+/* phones in landscape / short windows: the whole card stays on screen */
+@media (max-height: 560px) {
+  .mm { padding: 10px; }
+  .mm-card { padding: 14px 20px 14px; width: min(640px, 100%); }
+  .mm-h { margin: 6px 0 8px; font-size: 30px; }
+  .mm-sec { font-size: 56px; }
+  .mm-count { margin-top: 8px; }
+  .mm-slots { grid-template-columns: repeat(4, 1fr); margin-top: 8px; }
+  .mm-slots li { height: 30px; }
+  .mm-note { display: none; }
+  .mm-cancel { margin-top: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mm, .mm-card, .mm-slots li.on { animation: none; }
+}

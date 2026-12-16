@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import type { Look } from './render';
+import { DEFAULT_BLOOM, type Look } from './render';
 import { ChaseCamera } from './camera';
 import { Flyover } from './flyover';
 import { findBases } from './modes/common';
@@ -33,11 +33,39 @@ const BOT_NAMES = [
 const NO_INPUT: Controls = { throttle: 0, steer: 0, drift: false, fire: false };
 
 const hdrCache = new Map<string, Promise<THREE.Texture>>();
+/**
+ * Glare fix: the sky HDR carries the real sun (~60 000 in linear) and a bright halo. Seen as background
+ * it blew the bloom out into a white flare; baked into the environment it put a second, razor-hot sun
+ * highlight on every glossy surface (the directional light already supplies the sun). Soft-clamp texels
+ * above KNEE so they roll off toward CEIL, keeping hue; the plain sky (< 2) is untouched.
+ */
+function tameHdr(t: THREE.DataTexture, KNEE = 1.6, CEIL = 3.2) {
+  const d = t.image.data as Uint16Array | Float32Array | null;
+  if (!d) return;
+  const half = d instanceof Uint16Array;
+  const get = (i: number) => (half ? THREE.DataUtils.fromHalfFloat(d[i]) : d[i]);
+  const set = (i: number, v: number) => (d[i] = half ? THREE.DataUtils.toHalfFloat(v) : v);
+  for (let i = 0; i < d.length; i += 4) {
+    const r = get(i);
+    const g = get(i + 1);
+    const b = get(i + 2);
+    const m = Math.max(r, g, b);
+    if (m <= KNEE) continue;
+    const x = m - KNEE;
+    const k = (KNEE + x / (1 + x / (CEIL - KNEE))) / m;
+    set(i, r * k);
+    set(i + 1, g * k);
+    set(i + 2, b * k);
+  }
+  t.needsUpdate = true;
+}
+
 function loadHdr(url: string) {
   let p = hdrCache.get(url);
   if (!p) {
     p = new HDRLoader().loadAsync(url).then((t) => {
       t.mapping = THREE.EquirectangularReflectionMapping;
+      tameHdr(t);
       return t;
     });
     hdrCache.set(url, p);
@@ -57,6 +85,10 @@ const FIRE_SFX: Record<ItemId, SfxName> = {
   lance: 'lance',
   mortar: 'mortar',
   ram: 'ram_on',
+  carom: 'carom',
+  drone: 'drone_launch',
+  emp: 'emp_charge',
+  magnet: 'magnet',
 };
 
 export type MatchPhase = 'countdown' | 'playing' | 'ended';
@@ -150,8 +182,9 @@ export class Match {
     this.scene.fog = new THREE.Fog(env.fog.color, env.fog.near, env.fog.far);
     look.renderer.toneMappingExposure = env.exposure;
     // bloom runs on linear HDR before tone mapping: sunlit surfaces reach ~2.5, so only real
-    // emissives should cross the threshold. Night maps get a lower threshold for their neon.
-    look.bloom.threshold = env.sun.intensity < 2 ? 1.1 : 2.2;
+    // emissives should cross the threshold (night maps: a lower one for their lamps). The player's
+    // Glare / Bloom settings scale this inside render.ts.
+    look.setBloom(env.bloom ?? (env.sun.intensity < 2 ? { ...DEFAULT_BLOOM, threshold: 1.6 } : DEFAULT_BLOOM));
     if (env.hdr) {
       loadHdr(env.hdr).then((t) => {
         this.scene.environment = t;
@@ -178,6 +211,7 @@ export class Match {
     this.scene.add(this.arena.group);
 
     this.chase = new ChaseCamera(window.innerWidth / window.innerHeight);
+    this.chase.volumes = this.arena.camVolumes ?? [];
     look.setScene(this.scene, this.chase.camera);
 
     // --- systems
@@ -338,6 +372,14 @@ export class Match {
     const H = this.whud;
     w.aimKart = P;
     w.onSfx = (n, p, k) => audio.play(n, k === P ? undefined : p);
+    w.onJam = (k) => {
+      if (k === P) this.hud.toast('JAMMED');
+    };
+    w.onSteal = (thief, victim, item) => {
+      if (!item) return;
+      if (thief === P) this.hud.toast(`STOLE ${ITEMS[item].name}`);
+      else if (victim === P) this.hud.toast(`${ITEMS[item].name} STOLEN`);
+    };
     w.onItemRoll = (k, it, d) => {
       if (k !== P) return;
       H.roulette.start(it, d);
@@ -519,6 +561,8 @@ export class Match {
         this.syncBotAuthority();
       }),
       net.on('leave', (m) => removeKart(m.id)),
+      // quick-play room: the bot driver left, someone else (maybe this client) takes the bots over
+      net.on('host', () => this.syncBotAuthority()),
       net.on('ev', ({ from, e }) => {
         const k = this.remotes.get(from);
         if (!k) return;
@@ -771,40 +815,92 @@ export class Match {
    * Wedged-kart recovery: if the player has been on the throttle (either direction) for 4 s and
    * moved less than 1.5 m, drop them on the nearest spawn (no death, no penalty).
    */
+  /** Last few "good" positions (moving freely) to reset a wedged kart to, instead of a far spawn. */
+  private goodTrail: { x: number; z: number; yaw: number; t: number }[] = [];
+  private goodTick = 0;
+  private stuckHinted = false;
+  private resetCd = 0;
+  private resetReq = false;
+  private onResetKey = (e: KeyboardEvent) => {
+    if (e.code !== 'KeyR' || e.repeat) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    this.resetReq = true;
+  };
+  private resetKeyBound = false;
+
   private unstick(dt: number, c: Controls) {
     const P = this.player;
-    if (!P.alive || this.phase !== 'playing' || c.throttle === 0 || P.spinTime > 0) {
+    if (!this.resetKeyBound) {
+      window.addEventListener('keydown', this.onResetKey);
+      this.resetKeyBound = true;
+    }
+    this.resetCd = Math.max(0, this.resetCd - dt);
+    if (!P.alive || this.phase !== 'playing') {
       this.stuckT = 0;
+      this.stuckHinted = false;
+      this.resetReq = false;
       this.stuckFrom.copy(P.pos);
       return;
     }
-    if (P.pos.distanceTo(this.stuckFrom) > 1.5) {
-      this.stuckT = 0;
-      this.stuckFrom.copy(P.pos);
-      return;
-    }
-    this.stuckT += dt;
-    if (this.stuckT < 4) return;
-    this.stuckT = 0;
-    // nearest spawn: a local un-wedge, not a free teleport across the map (mode objectives)
-    let best = this.arena.spawns[0];
-    let bestD = Infinity;
-    for (const sp of this.arena.spawns) {
-      const d = Math.hypot(P.pos.x - sp.x, P.pos.z - sp.z);
-      if (d < bestD) {
-        bestD = d;
-        best = sp;
+    // remember where the kart was driving freely (sampled every 0.4 s, last ~4 s kept)
+    const speed = Math.hypot(P.vel.x, P.vel.y);
+    this.goodTick += dt;
+    if (this.goodTick >= 0.4) {
+      this.goodTick = 0;
+      if (speed > 4 && P.spinTime <= 0) {
+        this.goodTrail.push({ x: P.pos.x, z: P.pos.z, yaw: P.yaw, t: this.time });
+        if (this.goodTrail.length > 10) this.goodTrail.shift();
       }
     }
+    const manual = this.resetReq && this.resetCd <= 0;
+    this.resetReq = false;
+    if (!manual) {
+      if (c.throttle === 0 || P.spinTime > 0 || P.pos.distanceTo(this.stuckFrom) > 1.5) {
+        this.stuckT = 0;
+        this.stuckFrom.copy(P.pos);
+        this.stuckHinted = false;
+        return;
+      }
+      this.stuckT += dt;
+      if (this.stuckT >= 1.5 && !this.stuckHinted) {
+        this.stuckHinted = true;
+        this.hud.toast('STUCK? PRESS R TO RESET');
+      }
+      if (this.stuckT < 3) return;
+    }
+    this.stuckT = 0;
+    this.stuckHinted = false;
+    this.resetCd = 3;
+    // prefer a free-driving point from ~1.5-3 s ago; fall back to the nearest spawn
+    let tx = 0, tz = 0, tyaw = 0, found = false;
+    for (let i = this.goodTrail.length - 1; i >= 0; i--) {
+      const g = this.goodTrail[i];
+      const age = this.time - g.t;
+      if (age >= 1.2 && Math.hypot(g.x - P.pos.x, g.z - P.pos.z) > 3) {
+        tx = g.x; tz = g.z; tyaw = g.yaw; found = true;
+        break;
+      }
+    }
+    if (!found) {
+      let best = this.arena.spawns[0];
+      let bestD = Infinity;
+      for (const sp of this.arena.spawns) {
+        const d = Math.hypot(P.pos.x - sp.x, P.pos.z - sp.z);
+        if (d < bestD) { bestD = d; best = sp; }
+      }
+      tx = best.x; tz = best.z; tyaw = best.yaw;
+    }
+    this.goodTrail.length = 0;
     const hp = P.hp;
-    P.spawn(best.x, best.z, best.yaw);
+    P.spawn(tx, tz, tyaw);
     P.hp = hp;
-    P.invulnTime = 0.5;
+    P.invulnTime = 1;
     P.applyVisuals();
     this.stuckFrom.copy(P.pos);
     this.chase.snap();
-    this.fx.pickupSparkle(new THREE.Vector3(best.x, 0.6, best.z), 0xffffff);
-    this.hud.toast('UNSTUCK');
+    this.fx.pickupSparkle(new THREE.Vector3(tx, 0.6, tz), 0xffffff);
+    this.hud.toast(manual ? 'RESET' : 'UNSTUCK');
   }
 
   /** Kart-vs-kart bumping (soft circles, mass-weighted). */
@@ -927,6 +1023,7 @@ export class Match {
   }
 
   dispose() {
+    window.removeEventListener('keydown', this.onResetKey);
     this.victory?.skip();
     this.victory = null;
     if (this.whud) {

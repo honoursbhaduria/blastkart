@@ -6,6 +6,15 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import type { Quality } from '../settings';
+import { applyShadowMode, gfxPixelRatio, type Gfx } from '../gfx';
+
+/** Per-map bloom: threshold is in linear HDR (pre tone-map), strength before the player's glare scale. */
+export interface BloomLook {
+  strength: number;
+  threshold: number;
+  radius: number;
+}
+export const DEFAULT_BLOOM: BloomLook = { strength: 0.22, threshold: 2.4, radius: 0.35 };
 
 /**
  * Final-look shader: colour grade (split-tone, contrast, saturation), vignette,
@@ -117,6 +126,10 @@ export interface Look {
   bloom: UnrealBloomPass;
   grade: ShaderPass;
   setQuality(q: Quality): void;
+  /** graphics settings (shadows, bloom, glare, resolution, AA, post, particles); safe to call any time */
+  applyGfx(g: Gfx): void;
+  /** the current map's bloom look (glare / bloom settings scale it) */
+  setBloom(b: BloomLook): void;
   setScene(scene: THREE.Scene, camera: THREE.Camera): void;
   resize(w: number, h: number): void;
   render(dt: number): void;
@@ -147,6 +160,26 @@ export function createRenderer(host: HTMLElement, quality: Quality): Look {
   composer.addPass(grade);
   composer.addPass(smaa);
 
+  let gfx: Gfx | null = null;
+  let bloomBase: BloomLook = { ...DEFAULT_BLOOM };
+  let scene: THREE.Scene | null = null;
+  let camera: THREE.Camera | null = null;
+  /** no pass enabled but the output transform: skip the composer and draw straight to the canvas */
+  let direct = false;
+  const applyBloom = () => {
+    const g = gfx;
+    const mode = g ? (g.bloom === 'off' ? 0 : g.bloom === 'low' ? 0.55 : 1) : 1;
+    // glare slider: 0 = no bloom at all, 50 = the map's tuned look, 100 = 1.8x
+    const glare = g ? (g.glare <= 0.5 ? g.glare * 2 : 1 + (g.glare - 0.5) * 1.6) : 1;
+    const k = mode * glare;
+    bloom.enabled = k > 0.01;
+    bloom.strength = bloomBase.strength * k;
+    // more glare also lets slightly dimmer emitters bloom; less glare keeps it to the hottest lamps
+    bloom.threshold = bloomBase.threshold * (g ? 1.25 - g.glare * 0.4 : 1);
+    bloom.radius = bloomBase.radius;
+  };
+  const applyShadows = (root: THREE.Object3D | null) => applyShadowMode(renderer, root, gfx?.shadows ?? 'high');
+
   const fx = { speed: 0, damage: 0, heal: 0, lines: 0, dmgDirAmt: 0, dmgDir: new THREE.Vector2(0, 1) };
   const cur = { speed: 0, damage: 0, heal: 0, lines: 0, dmgDirAmt: 0 };
   let time = 0;
@@ -158,6 +191,8 @@ export function createRenderer(host: HTMLElement, quality: Quality): Look {
     grade,
     fx,
     setQuality(q) {
+      // legacy entry point: only used until applyGfx() has been called once
+      if (gfx) return;
       const dpr = window.devicePixelRatio || 1;
       renderer.setPixelRatio(q === 'high' ? Math.min(dpr, 2) : q === 'medium' ? Math.min(dpr, 1.25) : 0.85);
       renderer.shadowMap.enabled = q !== 'low';
@@ -166,9 +201,28 @@ export function createRenderer(host: HTMLElement, quality: Quality): Look {
       grade.uniforms.uGrain.value = q === 'low' ? 0 : 0.035;
       look.resize(window.innerWidth, window.innerHeight);
     },
-    setScene(scene, camera) {
-      renderPass.scene = scene;
-      renderPass.camera = camera;
+    applyGfx(g) {
+      gfx = g;
+      renderer.setPixelRatio(gfxPixelRatio(g));
+      applyShadows(scene);
+      applyBloom();
+      smaa.enabled = g.aa;
+      grade.enabled = g.post;
+      grade.uniforms.uGrain.value = g.tier === 'low' ? 0 : 0.035;
+      direct = !bloom.enabled && !g.post && !g.aa;
+      look.resize(window.innerWidth, window.innerHeight);
+    },
+    setBloom(b) {
+      bloomBase = { ...b };
+      applyBloom();
+      if (gfx) direct = !bloom.enabled && !gfx.post && !gfx.aa;
+    },
+    setScene(sc, cam) {
+      scene = sc;
+      camera = cam;
+      renderPass.scene = sc;
+      renderPass.camera = cam;
+      applyShadows(sc);
     },
     resize(w, h) {
       renderer.setSize(w, h);
@@ -195,7 +249,8 @@ export function createRenderer(host: HTMLElement, quality: Quality): Look {
       u.uLines.value = cur.lines;
       u.uDmgDirAmt.value = cur.dmgDirAmt;
       u.uDmgDir.value.copy(fx.dmgDir);
-      composer.render(dt);
+      if (direct && scene && camera) renderer.render(scene, camera);
+      else composer.render(dt);
     },
   };
   look.setQuality(quality);

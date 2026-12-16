@@ -1,3 +1,5 @@
+import './ui/viewport'; // first: sets --app-h / --ui-scale before any layer lays out
+import { ITEMS, type ItemId } from './game/items';
 import { openTeamLobby } from './ui/lobby';
 import { bootDone, bootProgress, bootTrack } from './ui/boot';
 import { showMatchIntro } from './ui/intro';
@@ -19,8 +21,14 @@ import { toastChallenges } from './ui/challengeToast';
 import { loadSettings, lookFromSettings, saveSettings, type Settings } from './settings';
 import { NetClient, RemoteKartSync, type RoomConfig, type VersusModeId } from './net/client';
 import type { Controls } from './input';
+import { flushInvites, hasPendingInvites, initAccount } from './net/account';
+import { showMatchmaking, type MatchmakingHandle } from './ui/matchmaking';
+import { attachLobbyInvite, toastInvitesSent } from './ui/friends';
+import { applyGfx, countFrame, gfx, initGfx, onGfx, probeAutoFps } from './gfx';
+import { FX } from './game/fx';
 
 let settings = sanitizeSettings(loadSettings());
+initGfx(settings);
 const host = document.getElementById('game')!;
 const ui = document.getElementById('ui')!;
 
@@ -28,6 +36,11 @@ const look = createRenderer(host, settings.quality);
 const audio = new GameAudio();
 audio.setVolumes(settings.master, settings.music, settings.sfx);
 audio.setQuality(settings.quality);
+// graphics settings apply live: menu edits and Auto's step-downs push through the gfx bus
+onGfx((g) => {
+  look.applyGfx(g);
+  FX.density = g.particles === 'low' ? 0.45 : 1;
+});
 
 // browsers need a user gesture before audio can start
 const unlock = () => {
@@ -66,6 +79,7 @@ function openMenu() {
   startSeq++;
   teardown();
   audio.musicMode('menu');
+  applyGfx(settings);
   menu = showMainMenu({
     settings,
     onPlay: (mode, s) => start(mode, s),
@@ -80,6 +94,7 @@ function openMenu() {
       }),
     onJoinRoom: (code, s) => start('online', s, code.trim().toUpperCase(), undefined, { join: true }),
   });
+  probeAutoFps(3000);
 }
 
 /** keepNet: back to a versus room lobby on the same connection (rematch) */
@@ -129,7 +144,7 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
   settings = s;
   saveSettings(s);
   audio.setVolumes(s.master, s.music, s.sfx);
-  look.setQuality(s.quality);
+  applyGfx(s);
   lastMode = mode;
   lastRoom = room;
   lastCreate = create;
@@ -147,24 +162,47 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
     const n = new NetClient();
     const sync = new RemoteKartSync(n);
     const explicit = room !== undefined || !!create;
-    if (!explicit) toastGlobal('Connecting…');
+    // quick play: matchmaking queue (real pilots first, bots after the server's 10 s wait) with its own screen
+    let mm: MatchmakingHandle | null = null;
+    let cancelled = false;
+    if (!explicit) {
+      mm = showMatchmaking({
+        me: s.name || 'Pilot',
+        onCancel: () => {
+          cancelled = true;
+          n.disconnect(); // rejects the pending connect
+        },
+      });
+      const m = mm;
+      n.on('queue', (q) => m.update(q));
+    }
     try {
       const look = lookFromSettings(s); // equipped body merged with its own saved look
-      const res = await n.connect(s.name || 'Pilot', look, room || undefined, { create, join: opts.join });
+      // the queue wait (10 s) plus a sleeping free-tier server waking up
+      const res = await n.connect(s.name || 'Pilot', look, room || undefined, { create, join: opts.join, queue: !explicit, timeoutMs: explicit ? 8000 : 45000 });
+      if (mm && seq === startSeq) await mm.done();
       if (seq !== startSeq) {
+        mm?.close();
         n.disconnect();
         sync.dispose();
         return null;
       }
       if (fromMenu) teardown();
+      // friends invited from the menu (FRIENDS > Invite) get their invite now that the room exists
+      if (explicit && hasPendingInvites()) void flushInvites().then(toastInvitesSent);
       net = n;
       online = { net: n, sync, versus: !!n.room };
       if (res.roomCode && explicit) lastRoom = res.roomCode; // "Race again" returns to the same room
       if (res.roomCode && !n.room && explicit) toastGlobal(`ROOM ${res.roomCode}`);
     } catch (e) {
+      mm?.close();
       n.disconnect();
       sync.dispose();
       if (seq !== startSeq) return null;
+      if (cancelled) {
+        openMenu();
+        return null;
+      }
       if (explicit) {
         // explicit Create / Join: say what went wrong (never a surprise solo match). From the menu the popup
         // shows the returned line inline; elsewhere (rematch from results) toast it and go to the menu.
@@ -203,6 +241,7 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
         playerName: ss.name || 'Pilot',
         playerLook: { paint: ss.paint, number: ss.number, helmet: ss.helmet, look: lookFromSettings(ss) },
         sfx: (n) => audio.play(n),
+        scene3d: !gfx().lobbyLite && gfx().shadows !== 'off',
         duration: ss.duration,
         mapId: mapDef.id,
         modeId: ss.mode,
@@ -251,6 +290,7 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
     roster: online ? undefined : roster,
     onEnd: (m) => finish(m),
   });
+  probeAutoFps(4000);
   intro.setProgress(1);
   // reveal once the first frame of the match has been drawn
   requestAnimationFrame(() => requestAnimationFrame(() => void intro.done()));
@@ -396,6 +436,7 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
       playerName: s.name || 'Pilot',
       playerLook: { paint: s.paint, number: s.number, helmet: s.helmet, look: lookFromSettings(s) },
       sfx: (n) => audio.play(n),
+      scene3d: !gfx().lobbyLite && gfx().shadows !== 'off',
       duration: n.room!.duration,
       mapId: n.room!.map,
       modeId: n.room!.mode,
@@ -411,9 +452,11 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
         addBot: (t) => n.addBot(t),
         fillBots: () => n.fillBots(),
         removeBot: (id) => n.removeBot(id),
+        chat: (q, as) => n.sendChat(q, as),
       },
     });
     lobby.setRoom(n.room!, n.id);
+    offs.push(attachLobbyInvite()); // INVITE next to COPY / LINK: online friends get a Join toast
     const reconnect = async () => {
       reconnecting = true;
       for (let i = 0; i < 3 && !done; i++) {
@@ -445,6 +488,7 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
       }),
       n.on('match', (m) => m.match.phase === 'playing' && end(true)),
       n.on('notice', (m) => toastGlobal(m.msg)),
+      n.on('chat', (m) => lobby.chat(m.from, m.q)),
       n.on('error', (m) => {
         if (m.msg === 'kicked' || m.msg === 'room idle') kicked = m.msg;
         else toastGlobal(m.msg === 'team full' ? 'That side is full (8 max)' : m.msg);
@@ -461,6 +505,17 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
     closeOverlay = abort; // teardown() / openMenu() closes the lobby
   });
 }
+
+// FRIENDS > Join / an invite toast's Join: into that friend's private room (leaves a running match)
+window.addEventListener('bka:join-room', (e) => {
+  const code = String((e as CustomEvent).detail ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (!code) return;
+  if (net?.connected && net.roomCode === code) return toastGlobal('Already in that room');
+  const fromMenu = !!menu;
+  void start('online', settings, code, undefined, { join: true }).then((line) => {
+    if (line && fromMenu) toastGlobal(line); // elsewhere start() already said it and went to the menu
+  });
+});
 
 function toastGlobal(text: string) {
   const t = document.createElement('div');
@@ -525,6 +580,14 @@ window.addEventListener('resize', () => {
     return net;
   },
   setControls: (c: Controls | null) => match && (match.override = c),
+  /** dev: hand the player (or kart `who`) any item instantly, e.g. __game.give('drone') */
+  give: (id: ItemId, who?: number) => {
+    if (!match || !(id in ITEMS)) return false;
+    const k = who === undefined ? match.player : match.karts.find((o) => o.id === who);
+    if (!k) return false;
+    match.weapons.giveItem(k, id, false);
+    return true;
+  },
   /** plays victory animation `id` (default: equipped) on the current match; resolves when it ends */
   victory: (id?: string) => match?.playVictory(id ?? equippedVictory()),
 };
@@ -533,16 +596,21 @@ let last = performance.now();
 function frame(now: number) {
   // schedule first: one exception in a frame must not kill the loop for the rest of the session
   requestAnimationFrame(frame);
+  // Max FPS: skip rAF ticks until a frame's worth of time has passed (2 ms slack so 60 on a 60 Hz screen never drops ticks)
+  const cap = gfx().maxFps;
+  if (cap && now - last < 1000 / cap - 2) return;
   const dt = Math.min(Math.max(0, (now - last) / 1000), 1 / 20);
   last = now;
   if (match) {
     match.update(dt);
     look.render(dt);
+    countFrame();
   }
 }
 requestAnimationFrame(frame);
 
 openMenu();
+initAccount(); // stored account: verify it, open the friends / invites socket
 // boot splash: count the brand fonts, then lights out once the menu has had a frame to paint
 bootProgress(1, 3);
 void Promise.all([

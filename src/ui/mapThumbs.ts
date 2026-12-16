@@ -10,7 +10,7 @@ import { MAPS } from '../game/maps';
 export type MapImageKind = 'hero' | 'card' | 'top' | 'tall';
 
 /** arena.half per map (the drivable square); the top render covers half + TOP_MARGIN so the walls sit on the edges. */
-const HALF: Record<string, number> = { proving: 76.2, stadium: 78, foundry: 76, harbor: 78, desert: 76 };
+const HALF: Record<string, number> = { proving: 76.2, stadium: 78, foundry: 76, harbor: 78, desert: 76, sluice: 112, tidebreak: 108, junction: 110 };
 /** Keep in sync with dev/render-maps.mjs. */
 export const TOP_MARGIN = 1.5;
 /** Half-extent (metres) of the world square the `top` image covers. */
@@ -30,12 +30,16 @@ const url = (id: string, kind: MapImageKind) => {
  *  a missing 'tall' falls back to 'card', a missing 'card' to 'hero'. */
 export function mapImage(id: string, kind: MapImageKind): string {
   const known = MAPS.some((m) => m.id === id) ? id : FALLBACK;
-  return url(known, kind) ?? (kind === 'tall' ? url(known, 'card') : undefined) ?? url(known, 'hero') ?? url(FALLBACK, kind) ?? '';
+  // a real map without renders yet gets a neutral plate, never another map's picture
+  return url(known, kind) ?? (kind === 'tall' ? url(known, 'card') : undefined) ?? url(known, 'hero') ?? PLACEHOLDER;
 }
+
+/** Neutral dark plate (solid fill) for maps whose renders are missing. */
+const PLACEHOLDER = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><rect width="16" height="9" fill="#1a1f27"/></svg>')}`;
 
 /** True when there is a real render for this id (false for 'random' / unknown ids). */
 export function hasMapImage(id: string): boolean {
-  return MAPS.some((m) => m.id === id);
+  return MAPS.some((m) => m.id === id) && !!url(id, 'hero');
 }
 
 /**

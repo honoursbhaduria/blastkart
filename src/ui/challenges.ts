@@ -9,8 +9,11 @@ import { esc } from './dom';
 import { coinBurst } from './collection';
 import { rewardPop, reducedMotion, uiSfx } from './rewardFx';
 import {
+  CHALLENGE_BONUS,
   canReroll,
+  challengeBonusState,
   challengeResets,
+  claimChallengeBonus,
   claimChallenge,
   getChallenges,
   onProfileChange,
@@ -92,8 +95,51 @@ export interface ChallengeListOpts {
   resetEl?: HTMLElement | null;
   /** total progress strip target */
   totalEl?: HTMLElement | null;
+  /** bonus chest block target (opens when all dailies are claimed) */
+  bonusEl?: HTMLElement | null;
   /** called after each redraw (badge counts etc.) */
   onDraw?(list: ChallengeView[]): void;
+}
+
+/** Flat bonus chest (solid fills). state: '' locked, 'ready' lid ajar with light, 'taken' open and empty. */
+function chestSvg(state: string) {
+  const lid =
+    state === 'taken'
+      ? '<g transform="translate(14 -26) rotate(-16 60 40)">'
+      : state === 'ready'
+        ? '<g transform="translate(0 -8) rotate(-5 20 40)">'
+        : '<g>';
+  return `<svg viewBox="0 0 120 100" aria-hidden="true">
+    <ellipse cx="60" cy="94" rx="50" ry="5" fill="#000" opacity=".45"/>
+    ${state ? `<path d="M16 46 L22 38 H98 L104 46 Z" fill="${state === 'ready' ? 'var(--gold, #ffc83d)' : '#0b0d11'}"/>` : ''}
+    <rect x="12" y="44" width="96" height="46" rx="6" fill="#2b3340" stroke="#55627a" stroke-width="2"/>
+    <rect x="12" y="70" width="96" height="20" fill="#232a35"/>
+    <rect x="36" y="44" width="9" height="46" fill="#ff5a14"/><rect x="75" y="44" width="9" height="46" fill="#ff5a14"/>
+    <rect x="50" y="56" width="20" height="18" rx="3" fill="#0d1118" stroke="#8592a6" stroke-width="1.5"/>
+    ${lid}<path d="M10 30 L18 18 H102 L110 30 Z" fill="#4a5568" stroke="#6d7b91" stroke-width="2" stroke-linejoin="round"/>
+    <rect x="8" y="28" width="104" height="18" rx="6" fill="#3a4454" stroke="#6d7b91" stroke-width="2"/>
+    <rect x="36" y="28" width="9" height="18" fill="#ff5a14"/><rect x="75" y="28" width="9" height="18" fill="#ff5a14"/></g>
+  </svg>`;
+}
+
+function bonusHtml() {
+  const b = challengeBonusState();
+  const state = b.taken ? 'taken' : b.ready ? 'ready' : '';
+  const segs = Array.from({ length: b.total }, (_, i) => `<i class="${i < b.claimed ? 'c' : ''}"></i>`).join('');
+  const act = b.taken
+    ? `<span class="ch-ok">${I.check}<span>Opened</span></span>`
+    : b.ready
+      ? `<button class="ch-claim" data-bonus>Open</button>`
+      : `<span class="ch-bonus-n"><span class="ch-segs">${segs}</span><b>${b.claimed}<small> / ${b.total}</small></b></span>`;
+  return `<div class="ch-bonus ${state}">
+    <span class="ch-chest">${chestSvg(state)}</span>
+    <div class="ch-bonus-m">
+      <small>Daily bonus</small>
+      <b>${b.taken ? 'Chest opened' : b.ready ? 'Chest unlocked' : 'Clear all dailies'}</b>
+      <span class="ch-bonus-rw"><span class="ch-coin">${I.coin}<b>${fmt(CHALLENGE_BONUS.coins)}</b></span><span class="ch-core">${I.core}<b>+${CHALLENGE_BONUS.cores}</b></span></span>
+    </div>
+    <div class="ch-bonus-a">${act}</div>
+  </div>`;
 }
 
 /** Renders the live challenge cards into `host` and keeps them in sync with the profile. */
@@ -112,6 +158,7 @@ export function mountChallengeList(host: HTMLElement, o: ChallengeListOpts = {})
         .map((c) => `<i class="${c.claimed ? 'c' : c.done ? 'r' : ''}" style="--p:${Math.min(100, (c.progress / c.def.target) * 100).toFixed(0)}%"></i>`)
         .join('')}</span><b>${claimed}<small> / ${list.length}</small></b>`;
     }
+    if (o.bonusEl) o.bonusEl.innerHTML = bonusHtml();
     o.onDraw?.(list);
   };
   const tick = () => {
@@ -157,6 +204,30 @@ export function mountChallengeList(host: HTMLElement, o: ChallengeListOpts = {})
       }
       draw();
     }
+  });
+  o.bonusEl?.addEventListener('click', async (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bonus]');
+    if (!btn || claiming) return;
+    e.stopPropagation();
+    claiming = true;
+    btn.disabled = true;
+    const r = btn.getBoundingClientRect();
+    const ghost = document.createElement('div');
+    ghost.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none`;
+    document.body.appendChild(ghost);
+    o.hold?.();
+    const got = claimChallengeBonus();
+    uiSfx('crate_break');
+    const pop = got ? rewardPop(ghost, { coins: got.coins }) : Promise.resolve();
+    const wEl = o.walletEl?.();
+    if (got && wEl && !reducedMotion()) {
+      await new Promise((res) => setTimeout(res, 380));
+      await coinBurst(ghost, wEl, got.coins, { fast: true });
+    }
+    o.release?.();
+    claiming = false;
+    void pop.then(() => ghost.remove());
+    draw();
   });
   draw();
   tick();

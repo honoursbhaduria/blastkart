@@ -2,11 +2,17 @@
  * Real 3D item thumbnails: the actual kart (buildKartMesh) with the item applied, rendered once into one shared
  * offscreen WebGLRenderer and cached as a PNG data URL per (item, look). Lazy queue, a couple of renders per tick,
  * so menus never stall. Callers show an SVG fallback until the image is ready (see whenThumb / requestThumb).
+ *
+ * Catalogue items are pre-rendered at build time (npm run thumbs:build -> public/thumbs/, see THUMBS.md): requestThumb
+ * answers those with the static file's URL straight away and only renders live what the manifest lacks (the pilot
+ * portrait, the lobby helmet, items added since the last bake). Live renders: one per idle slot, newest request first.
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildKartMesh, type KartLook } from '../game/kart';
-import { importedPending } from '../game/modelLoader';
+import { importedPending, importedReady } from '../game/modelLoader';
+import { staticReady, staticThumb, whenStatic } from './thumbStatic';
+import { staticIdOf } from './thumbIds';
 
 export type ThumbFrame = 'kart' | 'rear' | 'helmet' | 'suit' | 'rim' | 'pilot';
 
@@ -194,8 +200,8 @@ const studioFor = (frame: ThumbFrame) => {
   helmetKey.visible = helmetRim.visible = frame === 'helmet' || frame === 'rim' || frame === 'pilot';
 };
 
-function renderOne(key: string, look: KartLook, frame: ThumbFrame) {
-  if (!init()) return;
+/** Render `look` in `frame` and return it as a data URL (the one pipeline for live thumbs and the build-time bake). */
+function draw(look: KartLook, frame: ThumbFrame, type: string, quality?: number): string {
   const m = buildKartMesh(look);
   // rest pose: hands on the wheel, no animation
   scene.add(m.root);
@@ -207,10 +213,16 @@ function renderOne(key: string, look: KartLook, frame: ThumbFrame) {
   fitBox(box, new THREE.Vector3(...VIEW[frame]).normalize(), FILL[frame]);
   renderer!.render(scene, camera);
   scene.remove(shadow);
-  // webp keeps alpha at a fraction of PNG's size (so a session's worth fits in sessionStorage)
-  const url = renderer!.domElement.toDataURL('image/webp', 0.9);
+  const url = renderer!.domElement.toDataURL(type, quality);
   scene.remove(m.root);
   disposeTree(m.root);
+  return url;
+}
+
+function renderOne(key: string, look: KartLook, frame: ThumbFrame) {
+  if (!init()) return;
+  // webp keeps alpha at a fraction of PNG's size (so a session's worth fits in sessionStorage)
+  const url = draw(look, frame, 'image/webp', 0.9);
   cache.set(key, url);
   persist(key, url);
   for (const l of listeners) l(key, url);
@@ -335,16 +347,23 @@ function restore(key: string): string | null {
 }
 
 /** Render cost stats (ms) for perf checks: window.__bkThumbStats in dev. */
-const stats = { renders: 0, totalMs: 0, maxMs: 0, sessionHits: 0 };
+const stats = { renders: 0, totalMs: 0, maxMs: 0, sessionHits: 0, staticHits: 0 };
 if (import.meta.env?.DEV) (window as unknown as { __bkThumbStats: typeof stats }).__bkThumbStats = stats;
 
 // one render per idle slot, so opening a rack never stalls input or the menu's own frame
 let scheduled = false;
 function pump() {
   scheduled = false;
-  const next = pending.entries().next();
-  if (!next.done) {
-    const [key, job] = next.value;
+  // background tab: wait until it is visible again (no point rendering what nobody sees)
+  if (typeof document !== 'undefined' && document.hidden) {
+    document.addEventListener('visibilitychange', schedule, { once: true });
+    return;
+  }
+  // newest request first: the page / tab the player is looking at now renders before ones they paged past
+  let last: [string, { look: KartLook; frame: ThumbFrame }] | undefined;
+  for (const e of pending) last = e;
+  if (last) {
+    const [key, job] = last;
     pending.delete(key);
     // imported GLB models load lazily: render once they're in (a thumb taken earlier would cache the fallback body)
     const wait = importedPending(job.look);
@@ -384,10 +403,44 @@ export function thumbKey(itemKey: string, look: KartLook, frame: ThumbFrame) {
   return `${itemKey}|${frame}|${JSON.stringify(look)}`;
 }
 
-/** Cached data URL, or null (and the render is queued). */
+// requests made before the manifest arrived: answered (static URL or a queued live render) once it settles
+const early = new Map<string, { look: KartLook; frame: ThumbFrame }>();
+function settleEarly() {
+  for (const [key, job] of early) {
+    early.delete(key);
+    if (cache.has(key)) continue;
+    const id = staticIdOf(key);
+    const url = id && staticThumb(id);
+    if (url) {
+      cache.set(key, url);
+      stats.staticHits++;
+      for (const l of listeners) l(key, url);
+    } else if (!failed && !pending.has(key)) {
+      pending.set(key, job);
+      schedule();
+    }
+  }
+}
+
+/** Cached / pre-rendered image URL, or null (and the render is queued; onThumbReady fires when it lands). */
 export function requestThumb(key: string, look: KartLook, frame: ThumbFrame): string | null {
   const hit = cache.get(key);
   if (hit) return hit;
+  const id = staticIdOf(key);
+  if (id) {
+    if (!staticReady()) {
+      // manifest still loading (first ~100 ms after boot): park the request instead of starting a live render
+      if (!early.size) whenStatic().then(settleEarly);
+      early.set(key, { look, frame });
+      return null;
+    }
+    const url = staticThumb(id);
+    if (url) {
+      cache.set(key, url);
+      stats.staticHits++;
+      return url;
+    }
+  }
   const saved = restore(key);
   if (saved) {
     cache.set(key, saved);
@@ -411,4 +464,11 @@ export function onThumbReady(cb: (key: string, url: string) => void) {
 /** Drop queued renders that are no longer on screen (e.g. tab switched). */
 export function cancelPendingThumbs() {
   pending.clear();
+}
+
+/** Build-time bake (dev/thumbs/): render `look` in `frame` now, as a PNG data URL, bypassing every cache. */
+export async function renderThumbForBuild(look: KartLook, frame: ThumbFrame): Promise<string> {
+  await importedReady(look);
+  if (!init()) throw new Error('WebGL unavailable');
+  return draw(look, frame, 'image/png');
 }

@@ -138,6 +138,18 @@ export const HELMET_DESIGNS: HelmetItem[] = [
   { id: 'talon', name: 'Talon', rarity: 'epic', price: 1700, shell: 'talon', visor: 'emerald', blurb: 'Twin tail fins, crown camera pod, shard-cut flames.' },
   { id: 'shard', name: 'Shard GT', rarity: 'epic', price: 1800, shell: 'shard', visor: 'fire', finish: 'satin', blurb: 'Faceted shell cut like a gem, broken-glass paint.' },
   { id: 'sovereign', name: 'Sovereign', rarity: 'legendary', price: 3200, shell: 'sovereign', visor: 'gold', blurb: 'Low long shell, wrap gold visor, gold pinlines on black.' },
+  // archetype set: original takes on generic helmet types (no product, franchise or person's design copied)
+  { id: 'grid88', name: "Grid '88", rarity: 'rare', price: 800, shell: 'grid88', visor: 'smoke', blurb: 'Late-80s full-face: round shell, small visor, white with a brow band.' },
+  { id: 'alpine', name: 'Alpine', rarity: 'rare', price: 750, shell: 'alpine', visor: 'fire', finish: 'satin', blurb: 'Ski-style lid with one wide goggle on a strap.' },
+  { id: 'breacher', name: 'Breacher', rarity: 'rare', price: 850, shell: 'breacher', visor: 'clear', finish: 'satin', blurb: 'High-cut lid, side rails, front mount, flip-down shield.' },
+  { id: 'jetstream', name: 'Jetstream', rarity: 'epic', price: 1500, shell: 'jetstream', visor: 'smoke', blurb: 'Jet-pilot lid: visor housing and an oxygen mask with hose.' },
+  { id: 'sentinel', name: 'Sentinel', rarity: 'epic', price: 1500, shell: 'sentinel', visor: 'smoke', blurb: 'Knightly lid: one eye slit, vented breath plate, low crest.' },
+  { id: 'tilthelm', name: 'Tilt Helm', rarity: 'epic', price: 1600, shell: 'tilthelm', visor: 'smoke', blurb: 'Tilting-helm silhouette: the brow juts over a narrow sight slit.' },
+  { id: 'lupine', name: 'Lupine', rarity: 'epic', price: 1700, shell: 'lupine', visor: 'emerald', blurb: 'Beast-snout lid with swept ear fins.' },
+  { id: 'plateback', name: 'Plateback', rarity: 'epic', price: 1700, shell: 'plateback', visor: 'ice', blurb: 'Segmented sci-fi shell, banded back plates.' },
+  { id: 'halcyon', name: 'Halcyon', rarity: 'epic', price: 1800, shell: 'halcyon', visor: 'ice', blurb: 'Smooth sci-fi teardrop with a T-visor.' },
+  { id: 'vanguard', name: 'Vanguard', rarity: 'legendary', price: 3000, shell: 'vanguard', visor: 'gold', blurb: 'Faceted armour plates, one wide gold visor.' },
+  { id: 'orbit', name: 'Orbit', rarity: 'legendary', price: 3400, shell: 'orbit', visor: 'clear', blurb: 'Space lid: dome visor, gold sun shield, wide neck ring.' },
   // first-season paint-only designs (retired from the shop; they paint the HELMET_SHELLS shapes)
   { id: 'stripe', name: 'Crown Stripe', rarity: 'common', price: 0, retired: true },
   { id: 'solid', name: 'Plain Shell', rarity: 'common', price: 0, retired: true },

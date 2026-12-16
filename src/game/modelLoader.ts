@@ -134,18 +134,18 @@ export function applyPaint(root: THREE.Object3D, key: string, paintable: string[
   });
 }
 
-/** Attaches a clone of `file` to `parent` now if cached, else when it loads. */
+/** Attaches a clone of `file` to `parent` now if cached, else when it loads; `setup` runs once it is parented. */
 export function attachModel(file: string, parent: THREE.Object3D, setup: (o: THREE.Object3D) => void) {
   const now = cloneModel(file);
   if (now) {
-    setup(now);
     parent.add(now);
+    setup(now);
     return;
   }
   loadModel(file).then((s) => {
     const o = s && cloneModel(file);
     if (!o) return;
-    setup(o);
     parent.add(o);
+    setup(o);
   });
 }

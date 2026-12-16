@@ -3,6 +3,9 @@ import { BODIES, DEFAULT_VICTORY, RIM_COLORS, VICTORIES, bodyShopIds, bodyOfShop
 import { shopBodyOf } from './game/bodies/catalog';
 
 export type Quality = 'low' | 'medium' | 'high';
+/** Graphics preset. 'auto' picks a tier from the device and steps down if the frame rate is poor; 'custom' = hand-tuned toggles. */
+export type GfxPreset = 'auto' | 'low' | 'medium' | 'high' | 'ultra' | 'custom';
+export type GfxTier = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface Settings {
   name: string;
@@ -43,6 +46,25 @@ export interface Settings {
   /** Equipped imported kart id ('' for a procedural body). Not stored: a live accessor over `body` added by
    *  sanitizeSettings, so the generic shop/inventory equip path (`s[field] = id`) selects the body. */
   kartBody?: string;
+  // --- graphics (src/gfx.ts). `quality` above is kept in step with gfxTier for older code paths.
+  gfxPreset: GfxPreset;
+  /** tier the current toggle values came from (auto's detected / stepped-down tier, or the last preset picked) */
+  gfxTier: GfxTier;
+  shadows: 'off' | 'low' | 'high';
+  bloom: 'off' | 'low' | 'normal';
+  /** 0..100: bloom / glow strength on bright light sources */
+  glare: number;
+  /** 50..100: render resolution in percent */
+  resScale: number;
+  aa: boolean;
+  /** colour grade, vignette, speed blur, damage flashes */
+  post: boolean;
+  /** lobby / garage backdrop: full scene, or lite (no shadows, fewer lights and props, lower resolution) */
+  lobby3d: 'full' | 'lite';
+  /** 0 = unlimited */
+  maxFps: number;
+  particles: 'low' | 'high';
+  showFps: boolean;
 }
 
 /** Fields that belong to a kart (saved per body). Pilot gear (helmet colour/design, suit, visor, shell, number, name) stays global. */
@@ -93,12 +115,33 @@ const DEFAULTS: Settings = {
   victory: DEFAULT_VICTORY,
   bodyLooks: {},
   driverModel: '',
+  gfxPreset: 'auto',
+  gfxTier: 'high',
+  shadows: 'high',
+  bloom: 'normal',
+  glare: 50,
+  resScale: 100,
+  aa: true,
+  post: true,
+  lobby3d: 'full',
+  maxFps: 0,
+  particles: 'high',
+  showFps: false,
 };
 
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return sanitizeSettings({ ...DEFAULTS, bodyLooks: {}, ...JSON.parse(raw) });
+    if (raw) {
+      const saved = JSON.parse(raw);
+      const s = { ...DEFAULTS, bodyLooks: {}, ...saved } as Settings;
+      // saves from before the graphics section: an explicit Low / Medium choice becomes that preset; the old default goes Auto
+      if (saved && saved.gfxPreset === undefined && (saved.quality === 'low' || saved.quality === 'medium')) {
+        s.gfxPreset = saved.quality;
+        applyGfxTier(s, saved.quality);
+      }
+      return sanitizeSettings(s);
+    }
   } catch {
     /* ignore */
   }
@@ -113,6 +156,11 @@ export function loadSettings(): Settings {
 
 /** Clamps values that index tables, so stale or hand-edited saves can't break rendering. */
 export function sanitizeSettings(s: Settings): Settings {
+  // wrong-typed fields from old / hand-edited saves (e.g. name: null, bots: "7", master: NaN) fall back to the default
+  const rec = s as unknown as Record<string, unknown>;
+  for (const [k, d] of Object.entries(DEFAULTS)) {
+    if (typeof d === 'number' ? typeof rec[k] !== 'number' || !Number.isFinite(rec[k]) : typeof d === 'string' && typeof rec[k] !== 'string') rec[k] = d;
+  }
   if (!Number.isInteger(s.body) || s.body < 0 || s.body >= BODIES.length) s.body = 0;
   // per-body looks: migrate once by seeding every body from the current (global) kart look
   if (!s.bodyLooks || typeof s.bodyLooks !== 'object') s.bodyLooks = {};
@@ -120,6 +168,10 @@ export function sanitizeSettings(s: Settings): Settings {
   for (const b of BODIES) if (!s.bodyLooks[b.id]) s.bodyLooks[b.id] = { ...cur };
   for (const id of Object.keys(s.bodyLooks)) {
     const bl = s.bodyLooks[id];
+    if (!bl || typeof bl !== 'object') {
+      s.bodyLooks[id] = { ...cur };
+      continue;
+    }
     if (bl.rimColor && !/^#[0-9a-f]{6}$/i.test(bl.rimColor) && !RIM_COLORS.some((c) => c.id === bl.rimColor)) bl.rimColor = '';
   }
   if (typeof s.driverModel !== 'string') s.driverModel = '';
@@ -144,8 +196,42 @@ export function sanitizeSettings(s: Settings): Settings {
       },
     });
   if (typeof s.victory !== 'string' || !VICTORIES.some((v) => v.id === s.victory)) s.victory = DEFAULT_VICTORY;
+  sanitizeGfx(s);
   if (typeof s.rimColor !== 'string' || (s.rimColor && !/^#[0-9a-f]{6}$/i.test(s.rimColor) && !RIM_COLORS.some((c) => c.id === s.rimColor))) s.rimColor = '';
   return s;
+}
+
+const oneOf = <T extends string>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
+function sanitizeGfx(s: Settings) {
+  const rec = s as unknown as Record<string, unknown>;
+  s.gfxPreset = oneOf(s.gfxPreset, ['auto', 'low', 'medium', 'high', 'ultra', 'custom'] as const, 'auto');
+  s.gfxTier = oneOf(s.gfxTier, ['low', 'medium', 'high', 'ultra'] as const, 'high');
+  s.shadows = oneOf(s.shadows, ['off', 'low', 'high'] as const, 'high');
+  s.bloom = oneOf(s.bloom, ['off', 'low', 'normal'] as const, 'normal');
+  s.lobby3d = oneOf(s.lobby3d, ['full', 'lite'] as const, 'full');
+  s.particles = oneOf(s.particles, ['low', 'high'] as const, 'high');
+  s.glare = Math.round(Math.min(100, Math.max(0, s.glare)));
+  s.resScale = Math.round(Math.min(100, Math.max(50, s.resScale)));
+  s.maxFps = [0, 30, 60].includes(s.maxFps) ? s.maxFps : 0;
+  if (typeof s.aa !== 'boolean') s.aa = true;
+  if (typeof s.post !== 'boolean') s.post = true;
+  if (typeof s.showFps !== 'boolean') s.showFps = false;
+  s.quality = s.gfxTier === 'ultra' ? 'high' : s.gfxTier;
+}
+
+/** Toggle values of each tier (glare, max FPS and the FPS readout are personal and never touched by a preset). */
+export const GFX_PRESETS: Record<GfxTier, Pick<Settings, 'shadows' | 'bloom' | 'resScale' | 'aa' | 'post' | 'lobby3d' | 'particles'>> = {
+  low: { shadows: 'off', bloom: 'off', resScale: 75, aa: false, post: false, lobby3d: 'lite', particles: 'low' },
+  medium: { shadows: 'low', bloom: 'low', resScale: 90, aa: true, post: true, lobby3d: 'lite', particles: 'high' },
+  high: { shadows: 'high', bloom: 'normal', resScale: 100, aa: true, post: true, lobby3d: 'full', particles: 'high' },
+  ultra: { shadows: 'high', bloom: 'normal', resScale: 100, aa: true, post: true, lobby3d: 'full', particles: 'high' },
+};
+
+/** Picks preset `p` (a concrete tier): copies its toggle values in. */
+export function applyGfxTier(s: Settings, tier: GfxTier) {
+  Object.assign(s, GFX_PRESETS[tier]);
+  s.gfxTier = tier;
+  s.quality = tier === 'ultra' ? 'high' : tier;
 }
 
 const pickKart = (s: Settings): BodyLook => {

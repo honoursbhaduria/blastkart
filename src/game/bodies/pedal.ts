@@ -25,22 +25,31 @@ export const buildPedal: BodyBuilder = (P, exhausts, K) => {
   const cz = 0.56;
   const cy = 0.24;
   P.add('metal', K.strut([0, 0.13, 0.66], [0, cy, cz], 0.014, 6));
-  P.add('alu', new THREE.TorusGeometry(0.09, 0.008, 4, 20), [0.06, cy, cz], [0, Math.PI / 2, 0]);
+  // chainring sits outboard on the right (visible past the driver's legs), toothed ring + 5 spider arms
+  const rx = 0.24;
+  P.add('chrome', new THREE.TorusGeometry(0.12, 0.012, 4, 24), [rx, cy, cz], [0, Math.PI / 2, 0]);
+  for (let k = 0; k < 24; k++) {
+    const a = (k / 24) * Math.PI * 2;
+    P.add('black', new THREE.BoxGeometry(0.012, 0.02, 0.02), [rx, cy + Math.sin(a) * 0.135, cz + Math.cos(a) * 0.135], [a, 0, 0]);
+  }
   for (let k = 0; k < 5; k++) {
     const a = (k / 5) * Math.PI * 2;
-    P.add('alu', K.strut([0.06, cy, cz], [0.06, cy + Math.sin(a) * 0.085, cz + Math.cos(a) * 0.085], 0.006, 4));
+    P.add('chrome', K.strut([rx, cy, cz], [rx, cy + Math.sin(a) * 0.115, cz + Math.cos(a) * 0.115], 0.01, 4));
   }
-  P.add('alu', K.strut([-0.1, cy, cz], [0.1, cy, cz], 0.012, 6));
+  P.add('pop', new THREE.CylinderGeometry(0.03, 0.03, 0.03, 12), [rx + 0.01, cy, cz], [0, 0, Math.PI / 2]);
+  // bottom bracket axle through to cranks + pedals on both sides
+  P.add('alu', K.strut([-rx - 0.02, cy, cz], [rx + 0.02, cy, cz], 0.014, 6));
   for (const s of [-1, 1]) {
-    const py = cy + s * 0.07;
+    const py = cy + s * 0.11;
     const pz = cz + s * 0.06;
-    P.add('alu', K.strut([s * 0.1, cy, cz], [s * 0.1, py, pz], 0.01, 5));
-    P.add('black', rbox(0.08, 0.018, 0.06, 0.006), [s * 0.15, py, pz]);
+    P.add('pop', K.strut([s * (rx + 0.03), cy, cz], [s * (rx + 0.03), py, pz], 0.014, 5));
+    P.add('black', rbox(0.1, 0.022, 0.07, 0.006), [s * (rx + 0.09), py, pz]);
+    P.add('accent', rbox(0.104, 0.008, 0.074, 0.003), [s * (rx + 0.09), py + 0.014, pz]);
   }
-  // chain down the spine to the rear sprocket
-  P.add('black', tube([[0.06, cy + 0.09, cz], [0.07, 0.2, 0.0], [0.07, 0.2, -0.52]], 0.006, 10, 4));
-  P.add('black', tube([[0.06, cy - 0.09, cz], [0.07, 0.12, 0.0], [0.07, 0.12, -0.52]], 0.006, 10, 4));
-  P.add('alu', new THREE.CylinderGeometry(0.05, 0.05, 0.008, 14), [0.07, 0.16, -0.52], [0, 0, Math.PI / 2]);
+  // chain runs back along the right side to the rear sprocket
+  P.add('black', tube([[rx, cy + 0.13, cz], [rx, 0.26, 0.0], [rx, 0.22, -0.52]], 0.008, 10, 4));
+  P.add('black', tube([[rx, cy - 0.13, cz], [rx, 0.12, 0.0], [rx, 0.1, -0.52]], 0.008, 10, 4));
+  P.add('chrome', new THREE.CylinderGeometry(0.06, 0.06, 0.01, 16), [rx, 0.16, -0.52], [0, 0, Math.PI / 2]);
   // number board on a stalk (tub rect) + mini front fairing
   P.begin('nose');
   P.add('livery', loft([

@@ -68,8 +68,11 @@ export const KART_TUNING = {
   chargeBase: 0.7,
   chargeInto: 0.5,
   tiers: [0.7, 1.45, 2.2] as const, // drift charge for blue / orange / purple
-  turboTime: [0.55, 1.0, 1.5] as const,
-  turboKick: [1.5, 2.5, 3.5] as const, // instant m/s on release (capped by boost max speed next step)
+  turboTime: [0.35, 0.6, 0.85] as const,
+  turboKick: [0.6, 1.1, 1.6] as const, // instant m/s on release (capped by the drift-turbo top speed)
+  /** drift mini-turbo top speed as a multiple of maxSpeed (items like nitro keep the bigger 1.3x) */
+  turboCap: 1.1,
+  turboPush: 12, // m/s² while a drift mini-turbo is active (nitro: 24)
   // visual
   hopV: 2.6,
   hopGrav: 30,
@@ -109,6 +112,8 @@ export class Kart {
   driftDir = 0;
   driftCharge = 0;
   boostTime = 0;
+  /** true while the active boost came from a drift mini-turbo (smaller cap and push than items) */
+  driftBoost = false;
   /** 0 none, 1 blue, 2 orange, 3 purple (mini-turbo tier reached in the current drift) */
   driftTier = 0;
   /** one-frame events for FX/audio (set by physics, cleared by the consumer): tier reached / mini-turbo fired */
@@ -225,6 +230,7 @@ export class Kart {
       const tier = this.driftTier;
       if (tier > 0) {
         // tiered mini-turbo: blue / orange / purple
+        if (this.boostTime <= 0) this.driftBoost = true;
         this.boostTime = Math.max(this.boostTime, T.turboTime[tier - 1]);
         fwd += T.turboKick[tier - 1];
         this.evBoost = tier;
@@ -244,13 +250,14 @@ export class Kart {
 
     // longitudinal: punchy launch, same terminal speed (the launch bonus fades to 0 before top speed)
     const boosting = this.boostTime > 0;
-    const maxF = s.maxSpeed * (boosting ? 1.3 : 1);
+    if (!boosting) this.driftBoost = false;
+    const maxF = s.maxSpeed * (boosting ? (this.driftBoost ? T.turboCap : 1.3) : 1);
     const fwd0 = fwd;
     if (c.throttle > 0) {
       const u = Math.max(0, fwd) / maxF;
       const ut = s.accel / (s.accel + 0.12 * s.maxSpeed); // terminal fraction of maxSpeed under air drag
       const launch = 1 + T.launch * Math.pow(Math.max(0, 1 - u / ut), 2);
-      const a = s.accel * (1 - u) * launch * (boosting ? 1.8 : 1);
+      const a = s.accel * (1 - u) * launch * (boosting ? (this.driftBoost ? 1.3 : 1.8) : 1);
       fwd += a * c.throttle * dt;
     } else if (c.throttle < 0) {
       if (fwd > 0.5) fwd -= 38 * dt; // brake
@@ -259,7 +266,7 @@ export class Kart {
       fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), 6 * dt); // engine braking
     }
     if (boosting) {
-      fwd = Math.max(fwd, Math.min(maxF, fwd + 24 * dt));
+      fwd = Math.max(fwd, Math.min(maxF, fwd + (this.driftBoost ? T.turboPush : 24) * dt));
       this.boostTime -= dt;
     }
     fwd -= fwd * 0.12 * dt; // air drag

@@ -1,10 +1,12 @@
 import '../brand/fonts';
 import './ui.css';
 import './garage.css';
-import { BODY_DESC, BODY_NAMES, DIFFICULTY_NAMES, PAINTS, lookForBody, lookFromSettings, saveSettings, selectBody, type Quality, type Settings } from '../settings';
+import { BODY_DESC, BODY_NAMES, DIFFICULTY_NAMES, PAINTS, applyGfxTier, lookForBody, lookFromSettings, saveSettings, selectBody, type GfxPreset, type GfxTier, type Settings } from '../settings';
+import { applyGfx, detectTier, probeAutoFps } from '../gfx';
+import './gfxSettings.css';
 import { BODIES, DEFAULT_RIM_FOR_BODY, RIM_COLORS, bodyShopIds } from '../game/cosmetics';
 import { CATEGORIES, collectionProgress, findCatalogItem, getProfile, itemKey, onProfileChange, owns, priceOf, type Category, type CategoryDef } from './profile';
-import { onThumbReady, requestThumb, thumbKey } from './thumbs3d';
+import { cancelPendingThumbs, onThumbReady, requestThumb, thumbKey } from './thumbs3d';
 import { BODY_SPECS } from '../game/kart';
 import { KartPreview } from './preview';
 import { el, esc, stopKeys } from './dom';
@@ -67,7 +69,7 @@ const GX_ICONS = {
 };
 
 /** Last garage tab / sub-tab / page, so re-opening the garage lands where the player left it. */
-const gxMemory: { tab: string; sub: Record<string, string>; page: Record<string, number> } = { tab: 'paint', sub: {}, page: {} };
+const gxMemory: { tab: string; sub: Record<string, string>; page: Record<string, number>; filter: Record<string, 'all' | 'owned' | 'locked'> } = { tab: 'paint', sub: {}, page: {}, filter: {} };
 
 /** Title screen + garage + settings. Returns a handle; call destroy() when leaving the menu. */
 export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
@@ -163,7 +165,7 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
     const gx = el('div', 'bk-gx');
     gx.innerHTML = `
       <div class="gx-head"><div class="bk-label">Lobby<i>/</i><b>Garage</b></div><h1>Garage</h1></div>
-      <aside class="gx-rail"><div class="gx-bodies" role="listbox" aria-label="Kart body"></div><div class="gx-stats"></div></aside>
+      <aside class="gx-rail"><div class="gx-bodies" role="listbox" aria-label="Kart body"></div><div class="gx-rpager"></div><div class="gx-stats"></div></aside>
       <div class="gx-stage"><span class="gx-hint">Drag to rotate</span></div>
       <section class="gx-panel"><nav class="gx-tabs" role="tablist"></nav><div class="gx-sub" role="tablist"></div><div class="gx-pane"></div><div class="gx-pager"></div></section>
       <footer class="gx-bar">
@@ -245,16 +247,51 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
         if (ph) ph.innerHTML = `<img src="${url}" alt="" draggable="false">`;
       }),
     );
+    // Body rail: owned bodies first, then locked shop bodies; a whole number of rows that fit, paged with ‹ › / wheel.
+    const railPager = q('.gx-rpager');
+    let railPage = -1; // -1 = open on the page holding the equipped body
+    const bodyPrice = (i: number) => {
+      const ps = bodyShopIds(i).map((id) => priceOf(itemKey('kart', id))).filter((n) => n > 0);
+      return ps.length ? Math.min(...ps) : 0;
+    };
+    const railOrder = () => {
+      const all = Array.from({ length: bodyCount() }, (_, i) => i);
+      return [...all.filter((i) => !bodyLocked(i)), ...all.filter((i) => bodyLocked(i))];
+    };
+    const railRows = () => {
+      // rows of >= 64px (>= 56px on short screens) in the space between the head and the stats block
+      const h = bodiesEl.clientHeight || 400;
+      const minRow = window.innerHeight <= 800 ? 56 : 64;
+      return Math.max(3, Math.min(8, Math.floor((h + 6) / (minRow + 6))));
+    };
     const drawBodies = () => {
       pendingThumb.clear();
-      bodiesEl.innerHTML = Array.from({ length: bodyCount() }, (_, i) => {
+      const order = railOrder();
+      railPager.hidden = false; // measure with the pager row present
+      const per = railRows();
+      const pages = Math.max(1, Math.ceil(order.length / per));
+      if (railPage < 0) railPage = Math.max(0, Math.floor(Math.max(0, order.indexOf(s.body)) / per));
+      railPage = Math.min(pages - 1, Math.max(0, railPage));
+      const slice = order.slice(railPage * per, railPage * per + per);
+      bodiesEl.style.setProperty('--rows', String(per));
+      bodiesEl.innerHTML = slice.map((i) => {
         const lk = lookForBody(s, i);
         const tk = thumbKey(`garage-body:${i}`, lk, 'kart');
-        const url = requestThumb(tk, lk, 'kart');
+        const url = requestThumb(tk, lk, 'kart'); // only the visible page is rendered; thumbs3d caches the rest
         if (!url) pendingThumb.set(tk, i);
-        return `<button class="gx-body ${i === s.body ? 'on' : ''}" role="option" data-b="${i}" aria-selected="${i === s.body}" data-tip="${esc(bodyDesc(i))}" data-tip-h="${esc(bodyName(i))}">
-          <span class="shot">${url ? `<img src="${url}" alt="" draggable="false">` : '<i class="ph"></i>'}</span><span class="nm">${bodyName(i)}</span>${bodyLocked(i) ? '<span class="gx-lock" style="font-size:10px;letter-spacing:.08em;opacity:.7" aria-label="Locked: buy in the shop">LOCKED</span>' : ''}</button>`;
+        const locked = bodyLocked(i);
+        const price = locked ? bodyPrice(i) : 0;
+        return `<button class="gx-body ${i === s.body ? 'on' : ''} ${locked ? 'locked' : ''}" role="option" data-b="${i}" aria-selected="${i === s.body}" data-tip="${esc(locked ? `${bodyDesc(i)} · buy in the shop` : bodyDesc(i))}" data-tip-h="${esc(bodyName(i))}">
+          <span class="shot">${url ? `<img src="${url}" alt="" draggable="false">` : '<i class="ph"></i>'}</span><span class="meta"><span class="nm">${bodyName(i)}</span>${locked ? `<span class="pr" aria-label="Locked">${GX_ICONS.lock}${price ? `<b>${price.toLocaleString('en-US')}</b>` : ''}</span>` : ''}</span></button>`;
       }).join('');
+      railPager.hidden = pages <= 1;
+      railPager.innerHTML = pages <= 1 ? '' : `<button data-rp="-1" aria-label="Previous karts" ${railPage <= 0 ? 'disabled' : ''}>${UI_ICONS.back}</button><span><b>${railPage * per + 1}–${railPage * per + slice.length}</b> / ${order.length}</span><button data-rp="1" aria-label="More karts" ${railPage >= pages - 1 ? 'disabled' : ''}>${UI_ICONS.next}</button>`;
+      railPager.querySelectorAll<HTMLButtonElement>('[data-rp]').forEach((b) =>
+        b.addEventListener('click', () => {
+          railPage += Number(b.dataset.rp);
+          drawBodies();
+        }),
+      );
       bodiesEl.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((b) => {
         const i = Number(b.dataset.b);
         b.addEventListener('click', () => {
@@ -362,24 +399,47 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
       pager.querySelectorAll<HTMLButtonElement>('[data-p]').forEach((b) => b.addEventListener('click', () => onGo(page + Number(b.dataset.p))));
     };
 
+    const filterOf: Record<string, 'all' | 'owned' | 'locked'> = gxMemory.filter;
     const drawItems = (cat: CategoryDef) => {
-      const items = cat.items;
-      // fit a whole number of rows into the pane: never a scroll bar, page with the arrows instead
+      // only the visible page is rendered; drop queued renders from the page / tab we just left
+      cancelPendingThumbs();
+      const fkey = cat.id;
+      const ownedAll = cat.items.filter((it) => owns(itemKey(cat.id, it.id)));
+      const lockedAll = cat.items.filter((it) => !owns(itemKey(cat.id, it.id)));
+      // filter chips once a category is bigger than one small page
+      let chipsH = 0;
+      if (cat.items.length > 8) {
+        const f = filterOf[fkey] ?? 'all';
+        const chips = el('div', 'gx-filt');
+        chips.setAttribute('role', 'tablist');
+        chips.innerHTML = ([['all', 'All', cat.items.length], ['owned', 'Owned', ownedAll.length], ['locked', 'Locked', lockedAll.length]] as const)
+          .map(([id, label, n]) => `<button role="tab" data-f="${id}" class="${f === id ? 'on' : ''}" aria-selected="${f === id}">${label}<em>${n}</em></button>`)
+          .join('');
+        pane.appendChild(chips);
+        chipsH = chips.offsetHeight + 8;
+        chips.querySelectorAll<HTMLButtonElement>('[data-f]').forEach((b) =>
+          b.addEventListener('click', () => {
+            filterOf[fkey] = b.dataset.f as 'all' | 'owned' | 'locked';
+            delete pageOf[`${fkey}:${filterOf[fkey]}`];
+            drawPane();
+          }),
+        );
+      }
+      const filt = cat.items.length > 8 ? (filterOf[fkey] ?? 'all') : 'all';
+      // owned first, then locked (catalog order inside each group)
+      const items = filt === 'owned' ? ownedAll : filt === 'locked' ? lockedAll : [...ownedAll, ...lockedAll];
+      // fixed-size cells: a whole number of rows that fit the pane; never a scroll bar, page with ‹ › / wheel instead
       const w = pane.clientWidth || 360;
-      const h = pane.clientHeight || 400;
-      const cols = w >= 420 ? 3 : w >= 250 ? 2 : 1;
+      const h = Math.max(100, (pane.clientHeight || 400) - chipsH);
+      const cols = w >= 330 ? 3 : w >= 220 ? 2 : 1;
       const gap = 8;
       const tileW = (w - gap * (cols - 1)) / cols;
-      const minH = Math.max(92, Math.min(150, tileW * 0.62 + 30));
-      let rows = Math.max(1, Math.floor((h + gap) / (minH + gap)));
-      let per = cols * rows;
-      if (items.length <= per) {
-        // everything fits: let the pager collapse and use only the rows we need
-        rows = Math.ceil(items.length / cols);
-        per = items.length;
-      }
+      const minH = Math.max(96, Math.min(150, tileW * 0.62 + 30));
+      const rows = Math.max(1, Math.floor((h + gap) / (minH + gap)));
+      const cellH = Math.floor(Math.min(minH * 1.3, (h - gap * (rows - 1)) / rows));
+      const per = cols * rows;
       const pages = Math.max(1, Math.ceil(items.length / per));
-      const pkey = cat.id;
+      const pkey = `${fkey}:${filt}`;
       let page = Math.min(pages - 1, Math.max(0, pageOf[pkey] ?? -1));
       if (pageOf[pkey] === undefined) {
         // open on the page holding the equipped item
@@ -391,20 +451,21 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
       const slice = items.slice(page * per, page * per + per);
       const g = el('div', 'gx-items');
       g.style.setProperty('--cols', String(cols));
-      g.style.setProperty('--rows', String(Math.max(rows, Math.ceil(slice.length / cols))));
-      g.style.setProperty('--tile-max', `${Math.round(minH * 1.5)}px`);
-      g.innerHTML = slice
-        .map((it, i) => {
-          const key = itemKey(cat.id, it.id);
-          const own = owns(key);
-          const on = tryKey ? tryKey === key : eq === it.id;
-          return `<button class="gx-item r-${it.rarity} ${on ? 'on' : ''} ${own ? '' : 'locked'}" data-k="${key}" style="--i:${i}" aria-pressed="${on}" data-tip="${esc(own ? it.name : `${it.name} · locked`)}">
-            <span class="th">${itemThumb(key)}</span>
+      g.style.setProperty('--cell', `${cellH}px`);
+      g.innerHTML = slice.length
+        ? slice
+            .map((it, i) => {
+              const key = itemKey(cat.id, it.id);
+              const own = owns(key);
+              const on = tryKey ? tryKey === key : eq === it.id;
+              return `<button class="gx-item r-${it.rarity} ${on ? 'on' : ''} ${own ? '' : 'locked'}" data-k="${key}" style="--i:${i}" aria-pressed="${on}" data-tip="${esc(own ? it.name : `${it.name} · locked`)}">
+            <span class="th">${itemThumb(key, { skeleton: true })}</span>
             <span class="nm">${esc(it.name)}</span>
             ${own ? '' : `<span class="lk">${GX_ICONS.lock}<b>${priceOf(key).toLocaleString('en-US')}</b></span>`}
           </button>`;
-        })
-        .join('');
+            })
+            .join('')
+        : `<p class="gx-empty">${filt === 'owned' ? 'None owned yet' : 'All owned'}</p>`;
       pane.appendChild(g);
       g.querySelectorAll<HTMLButtonElement>('[data-k]').forEach((b) =>
         b.addEventListener('click', () => {
@@ -428,6 +489,8 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
         pageOf[pkey] = p;
         drawPane();
       });
+      // the cancel above also dropped queued body-rail renders: queue those again
+      if (pendingThumb.size) drawBodies();
     };
 
     const drawRimColors = () => {
@@ -492,9 +555,22 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
       });
       inp.addEventListener('blur', () => (inp.value = String(s.number)));
       const nm = pane.querySelector('.gx-name') as HTMLInputElement;
+      // same rule as the landing's pilot sheet: 2-14 chars, letters/digits/_.- and single spaces; an invalid or
+      // blank entry is never saved (a whitespace name used to show as an empty nameplate) and reverts on blur
+      const cleanName = (raw: string) => {
+        const v = raw.replace(/\s+/g, ' ').trim();
+        return v.length >= 2 && v.length <= 14 && /^[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)*$/.test(v) ? v : null;
+      };
       nm.addEventListener('input', () => {
-        s.name = nm.value.replace(/[<>]/g, '').slice(0, 14);
+        const v = cleanName(nm.value);
+        nm.classList.toggle('bad', !v);
+        if (!v) return;
+        s.name = v;
         saveSettings(s);
+      });
+      nm.addEventListener('blur', () => {
+        nm.classList.remove('bad');
+        nm.value = s.name;
       });
     };
 
@@ -601,6 +677,35 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
       if (curCat()) drawPane();
     });
     ro.observe(pane);
+    let paneWheelAt = 0;
+    pane.addEventListener('wheel', (e) => {
+      if (!curCat() || pager.classList.contains('idle') || Math.abs(e.deltaY) < 4) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - paneWheelAt < 250) return;
+      paneWheelAt = now;
+      const btn = pager.querySelector<HTMLButtonElement>(`[data-p="${e.deltaY > 0 ? 1 : -1}"]`);
+      if (btn && !btn.disabled) btn.click();
+    }, { passive: false });
+    let wheelAt = 0;
+    bodiesEl.addEventListener('wheel', (e) => {
+      if (railPager.hidden || Math.abs(e.deltaY) < 4) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - wheelAt < 250) return;
+      wheelAt = now;
+      const btn = railPager.querySelector<HTMLButtonElement>(`[data-rp="${e.deltaY > 0 ? 1 : -1}"]`);
+      if (btn && !btn.disabled) btn.click();
+    }, { passive: false });
+    let railH = 0;
+    const railRo = new ResizeObserver(() => {
+      const h = q('.gx-rail').clientHeight;
+      if (Math.abs(h - railH) < 2) return;
+      railH = h;
+      drawBodies();
+    });
+    railRo.observe(q('.gx-rail'));
+    unsubs.push(() => railRo.disconnect());
     unsubs.push(() => ro.disconnect());
     unsubs.push(onProfileChange(() => content.contains(gx) && drawBar()));
 
@@ -625,6 +730,73 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
   }
 
   // ---------------------------------------------------------------- settings
+  type SegFn = <T>(label: string, items: [T, string][], get: () => T, set: (v: T) => void, into?: HTMLElement) => void;
+  /** Graphics: preset + individual toggles, applied live (gfx bus). Touching a toggle switches the preset to Custom. */
+  function renderGraphics(body: HTMLElement, seg: SegFn) {
+    const sec = el('div', 'bk-section bk-glass bk-gfx');
+    body.appendChild(sec);
+    const tierName: Record<GfxTier, string> = { low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' };
+    const draw = () => {
+      sec.innerHTML = '';
+      const note = s.gfxPreset === 'auto' ? `Auto · ${tierName[s.gfxTier]}` : s.gfxPreset === 'custom' ? 'Custom' : '';
+      sec.insertAdjacentHTML('beforeend', `<div class="bk-label"><span>Graphics</span><b>${note}</b></div>`);
+      const commit = () => {
+        saveSettings(s);
+        applyGfx(s);
+        draw();
+      };
+      // a preset copies its values in; Auto re-detects the device
+      seg<GfxPreset>(
+        'Preset',
+        [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Med'], ['high', 'High'], ['ultra', 'Ultra']],
+        () => s.gfxPreset,
+        (v) => {
+          s.gfxPreset = v;
+          applyGfxTier(s, v === 'auto' || v === 'custom' ? detectTier() : v);
+          commit();
+          if (v === 'auto') probeAutoFps();
+        },
+        sec,
+      );
+      const custom = <K extends keyof Settings>(k: K) => (v: Settings[K]) => {
+        s[k] = v;
+        s.gfxPreset = 'custom';
+        commit();
+      };
+      const onOff: [boolean, string][] = [[true, 'On'], [false, 'Off']];
+      seg<Settings['shadows']>('Shadows', [['off', 'Off'], ['low', 'Low'], ['high', 'High']], () => s.shadows, custom('shadows'), sec);
+      seg<Settings['bloom']>('Bloom', [['off', 'Off'], ['low', 'Low'], ['normal', 'Normal']], () => s.bloom, custom('bloom'), sec);
+      sec.append(gfxSlider('Glare', () => s.glare, (v) => { s.glare = v; saveSettings(s); applyGfx(s); }, 0, 100, 1, (v) => String(v)));
+      sec.append(gfxSlider('Resolution', () => s.resScale, (v) => { s.resScale = v; s.gfxPreset = 'custom'; saveSettings(s); applyGfx(s); }, 50, 100, 5, (v) => `${v}%`));
+      seg<boolean>('Anti-alias', onOff, () => s.aa, custom('aa'), sec);
+      seg<boolean>('Post FX', onOff, () => s.post, custom('post'), sec);
+      seg<Settings['particles']>('Particles', [['low', 'Low'], ['high', 'High']], () => s.particles, custom('particles'), sec);
+      seg<Settings['lobby3d']>('Lobby 3D', [['full', 'Full'], ['lite', 'Lite']], () => s.lobby3d, custom('lobby3d'), sec);
+      // personal: never changed by a preset
+      seg<number>('Max FPS', [[30, '30'], [60, '60'], [0, 'Max']], () => s.maxFps, (v) => { s.maxFps = v; commit(); }, sec);
+      seg<boolean>('Show FPS', onOff, () => s.showFps, (v) => { s.showFps = v; commit(); }, sec);
+    };
+    draw();
+  }
+  function gfxSlider(label: string, get: () => number, set: (v: number) => void, min: number, max: number, step: number, fmt: (v: number) => string) {
+    const row = el('label', 'bk-slider');
+    row.innerHTML = `<span>${label}</span><input type="range" class="bk-range" min="${min}" max="${max}" step="${step}"/><output></output>`;
+    const inp = row.querySelector('input')!;
+    const out = row.querySelector('output')!;
+    inp.value = String(get());
+    const paint = () => {
+      const v = Number(inp.value);
+      out.textContent = fmt(v);
+      inp.style.setProperty('--p', `${((v - min) / (max - min)) * 100}%`);
+    };
+    inp.addEventListener('input', () => {
+      set(Number(inp.value));
+      paint();
+    });
+    paint();
+    return row;
+  }
+
   function renderSettings() {
     previewHost.style.display = 'none';
     const body = pageShell('Settings', '');
@@ -649,7 +821,7 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
       };
       draw();
     };
-    seg<Quality>('Graphics quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], () => s.quality, (v) => (s.quality = v));
+    renderGraphics(body, seg);
 
     const audio = section(body, 'Audio');
     const slider = (label: string, get: () => number, set: (v: number) => void, min: number, max: number, step: number, fmt: (v: number) => string) => {

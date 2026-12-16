@@ -88,17 +88,61 @@
 .ch-segs i.r::before { width: 100%; background: var(--volt, #36e08a); }
 .ch-segs i.c::before { width: 100%; background: #f2efe8; }
 
-.ch-panel .ch-list { flex: 1; min-height: 0; overflow: auto; padding: 8px 4px 4px; }
-.ch-panel .ch-card { min-height: min(420px, 100%); }
-.ch-panel .ch-title { font-size: clamp(32px, 2.5vw, 48px); }
-.ch-panel .ch-ic { width: 72px; height: 64px; }
-.ch-panel .ch-ic svg { width: 38px; height: 38px; }
+/* ------------------------------------------------------------------ CHALLENGES sheet: side "today" column + 2x2 cards, fills the sheet, never scrolls */
+.ch-panel .ld-panel-h { margin-bottom: clamp(8px, 1.4vh, 16px); }
+.ch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 30%) minmax(0, 1fr); gap: clamp(12px, 1.6vh, 20px); }
+.ch-side { min-height: 0; display: flex; flex-direction: column; gap: clamp(10px, 1.4vh, 16px); }
+.ch-side small { display: block; font: 700 clamp(11px, 1.3vh, 14px)/1 var(--font-label); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-mute, #6c6b66); }
+.ch-today, .ch-prog-all { padding: clamp(12px, 2vh, 22px) clamp(14px, 1.4vw, 24px); background: #12151b; border: 1.5px solid #262d38; border-radius: 4px; }
+.ch-clock { display: block; margin-top: 8px; font: 900 italic clamp(38px, 7.2vh, 84px)/0.9 var(--font-display); color: #f2efe8; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; white-space: nowrap; }
+.ch-prog-all .ch-total { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 10px; }
+.ch-prog-all .ch-segs { flex: 1; gap: 6px; }
+.ch-prog-all .ch-segs i { flex: 1; width: auto; height: clamp(12px, 1.8vh, 18px); clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); }
+.ch-prog-all .ch-total b { font-size: clamp(28px, 4.4vh, 46px); }
+
+/* bonus chest: fills the rest of the side column */
+.ch-bonus-host { flex: 1; min-height: 0; display: flex; }
+.ch-bonus { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(8px, 1.4vh, 16px); text-align: center;
+  padding: clamp(12px, 2vh, 24px) 18px; background: #171b22; border: 1.5px solid #262d38; border-radius: 4px; }
+.ch-bonus.ready { background: #252b35; }
+.ch-chest { display: block; width: clamp(110px, 17vh, 200px); flex: none; }
+.ch-chest svg { display: block; width: 100%; height: auto; }
+.ch-bonus.ready .ch-chest { animation: ch-chest 2.4s ease-in-out infinite; transform-origin: 50% 90%; }
+@keyframes ch-chest { 0%, 70%, 100% { transform: none; } 76% { transform: translateY(-6px) rotate(-3deg); } 82% { transform: rotate(2deg); } 88% { transform: none; } }
+.ch-bonus.taken .ch-chest { opacity: 0.5; }
+.ch-bonus-m { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.ch-bonus-m > b { font: 900 italic clamp(22px, 3.4vh, 36px)/0.95 var(--font-display); text-transform: uppercase; color: #f2efe8; }
+.ch-bonus-rw { display: flex; align-items: center; gap: 16px; margin-top: 4px; padding: 7px 20px 7px 16px; background: #0d1118; clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); }
+.ch-core { display: flex; align-items: center; gap: 6px; color: var(--ion, #3cc4f0); }
+.ch-core svg { width: 22px; height: 22px; }
+.ch-core b { font: 900 italic 24px/1 var(--font-display); }
+.ch-bonus.taken .ch-bonus-rw { opacity: 0.45; }
+.ch-bonus-a { min-height: 48px; display: flex; align-items: center; justify-content: center; }
+.ch-bonus-n { display: flex; align-items: center; gap: 12px; }
+.ch-bonus-n b { font: 900 italic 26px/1 var(--font-display); color: #f2efe8; font-variant-numeric: tabular-nums; }
+.ch-bonus-n b small { display: inline; font-size: 0.6em; letter-spacing: 0; }
+.ch-bonus-n .ch-segs i { width: 28px; }
+
+/* 2x2 cards that stretch to the sheet */
+.ch-panel .ch-list { min-height: 0; height: 100%; overflow: hidden; padding: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 1.6vh, 20px); }
+.ch-panel .ch-card { min-height: 0; overflow: hidden; justify-content: space-between; gap: clamp(6px, 1.2vh, 16px); padding: clamp(14px, 2.2vh, 28px) clamp(16px, 1.6vw, 30px); }
+.ch-panel .ch-card.ready { transform: none; }
+.ch-panel .ch-card.ready:hover { transform: translateY(-3px); }
+.ch-panel .ch-top { min-height: 0; }
+.ch-panel .ch-ic { width: clamp(48px, 7.4vh, 84px); height: clamp(44px, 6.8vh, 76px); }
+.ch-panel .ch-ic svg { width: 55%; height: 55%; }
+.ch-panel .ch-title { min-height: 0; font-size: clamp(26px, 4.6vh, 56px); }
+.ch-panel .ch-bar { height: clamp(14px, 2.2vh, 24px); }
+.ch-panel .ch-num { font-size: clamp(26px, 4.2vh, 46px); }
+.ch-panel .ch-foot { min-height: 0; margin-top: 0; }
+.ch-panel .ch-claim { height: clamp(44px, 6vh, 60px); font-size: clamp(20px, 2.8vh, 28px); }
 
 @media (max-width: 1400px) {
   .ch-list:not(.compact) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ch-body { grid-template-columns: minmax(240px, 28%) minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ch-card, .ch-card.fresh, .ch-claim { animation: none !important; }
+  .ch-card, .ch-card.fresh, .ch-claim, .ch-bonus.ready .ch-chest { animation: none !important; }
   .ch-card, .ch-card:hover, .ch-card.ready, .ch-card.ready:hover { transform: none !important; }
   .ch-bar i { transition: none !important; }
 }

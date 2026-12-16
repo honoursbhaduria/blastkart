@@ -1,4 +1,5 @@
 import '../brand/fonts';
+import { mountTouch, unmountTouch } from './touch';
 import './ui.css';
 import './hud.css';
 import * as THREE from 'three';
@@ -144,6 +145,7 @@ export class Hud {
     this.bigEl = q('.bk-mapbig');
     this.bigCv = q('.bk-mapbig canvas') as HTMLCanvasElement;
     window.addEventListener('keydown', this.onKey, true);
+    mountTouch(this.el);
     this.itemEl = q('.bk-item');
     this.hpEl = q('.bk-hp');
     this.hpFill = q('.bk-hp .fill');
@@ -557,6 +559,7 @@ export class Hud {
 
   destroy() {
     window.removeEventListener('keydown', this.onKey, true);
+    unmountTouch();
     this.death.destroy();
     this.el.remove();
     this.tags.clear();

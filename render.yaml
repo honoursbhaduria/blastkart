@@ -13,3 +13,9 @@ services:
         value: "1"
       - key: NODE_VERSION
         value: "22"
+      # accounts / friends (server/db.js): Neon pooled connection string, set in the Render dashboard
+      - key: DATABASE_URL
+        sync: false
+      # optional email login codes (server/email.js): resend + RESEND_API_KEY + EMAIL_FROM; unset = "coming soon"
+      - key: EMAIL_PROVIDER
+        sync: false

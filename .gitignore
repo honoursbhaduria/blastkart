@@ -20,3 +20,6 @@ dist
 # local runtime files
 *.pid
 .ux-go
+
+# local review screenshots
+/showcase/

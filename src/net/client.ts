@@ -16,6 +16,7 @@ import {
   type RoomInfo,
   type ServerMsg,
   type ServerMsgType,
+  type QuickChatId,
   type SWelcome,
 } from './protocol';
 
@@ -30,6 +31,23 @@ export function defaultWsUrl() {
   if (env) return env;
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 }
+
+/**
+ * A game server on a free host sleeps when idle and takes ~30-60 s to wake, longer than a connect timeout.
+ * Wake it once at boot (the menu is up for a while before anyone presses Play). Only for a separate host (VITE_WS_URL).
+ */
+export function warmServer() {
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL;
+    if (!env) return;
+    const u = new URL(env.replace(/^ws/, 'http'));
+    u.pathname = '/health';
+    void fetch(u.href, { mode: 'no-cors', cache: 'no-store' }).catch(() => undefined);
+  } catch {
+    /* best effort */
+  }
+}
+warmServer();
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -80,6 +98,15 @@ export class NetClient {
   matchAt = 0;
   /** last finished versus match: winner 0 | 1 (-1 draw), reason, team scores */
   result: { winner: number; reason: string; teams: [number, number] } | null = null;
+  /** quick-play rooms: who drives the bot seats (versus rooms use room.hostId) */
+  hostId = 0;
+  /**
+   * Account hook (set by src/net/account.ts): hello carries token() as `auth`; a refused token calls invalid()
+   * and the connect is retried once as a guest.
+   */
+  static auth: { token(): string | undefined; invalid(): void } | null = null;
+  /** rejects the connect() in flight (disconnect() during a connect / matchmaking cancel) */
+  private abortConnect: ((err: Error) => void) | null = null;
   private handlers = new Map<string, Set<(m: any) => void>>();
   private lastStateSent = 0;
   private pingTimer = 0;
@@ -92,10 +119,22 @@ export class NetClient {
    * found' if it doesn't exist). A seat token saved from an earlier connection to `room` is sent automatically.
    * Rejects with the server's error text: 'room not found' | 'room full' | 'server busy' | 'connect timeout' | ...
    */
-  connect(name: string, look: KartLook, room?: string, opts: number | { create?: RoomConfig; join?: boolean; timeoutMs?: number } = 8000): Promise<{ id: number; roomCode: string }> {
+  async connect(name: string, look: KartLook, room?: string, opts: number | { create?: RoomConfig; join?: boolean; timeoutMs?: number; queue?: boolean } = 8000): Promise<{ id: number; roomCode: string }> {
+    const auth = NetClient.auth?.token();
+    try {
+      return await this.connectOnce(name, look, room, opts, auth);
+    } catch (e) {
+      if ((e as Error).message !== 'auth failed' || !auth) throw e;
+      NetClient.auth?.invalid(); // stale / revoked token: play on as a guest
+      return this.connectOnce(name, look, room, opts, undefined);
+    }
+  }
+
+  private connectOnce(name: string, look: KartLook, room: string | undefined, opts: number | { create?: RoomConfig; join?: boolean; timeoutMs?: number; queue?: boolean }, auth: string | undefined): Promise<{ id: number; roomCode: string }> {
     const timeoutMs = typeof opts === 'number' ? opts : (opts.timeoutMs ?? 8000);
     const create = typeof opts === 'number' ? undefined : opts.create;
     const join = typeof opts === 'number' ? undefined : opts.join;
+    const queue = typeof opts === 'number' ? undefined : opts.queue;
     const code = room ? room.toUpperCase() : undefined;
     const token = code ? seatToken(code) : undefined;
     this.disconnect();
@@ -107,12 +146,14 @@ export class NetClient {
       const fail = (err: Error) => {
         if (settled) return;
         settled = true;
+        this.abortConnect = null;
         clearTimeout(timer);
         ws.close();
         reject(err);
       };
+      this.abortConnect = fail;
       ws.onopen = () => {
-        this.raw({ t: 'hello', v: PROTOCOL_VERSION, name, look, room: code || undefined, create, join, token });
+        this.raw({ t: 'hello', v: PROTOCOL_VERSION, name, look, room: code || undefined, create, join, token, auth, queue: queue && !code && !create ? true : undefined });
       };
       ws.onerror = () => fail(new Error('connection failed'));
       ws.onclose = (e) => {
@@ -133,6 +174,7 @@ export class NetClient {
           this.roomCode = m.room;
           this.welcome = m;
           this.room = m.versus ?? null;
+          this.hostId = m.host ?? 0;
           if (m.token) saveSeatToken(m.room, m.token);
           this.match = m.match;
           this.matchAt = performance.now();
@@ -142,11 +184,19 @@ export class NetClient {
           this.pingTimer = window.setInterval(() => this.sendPing(), 2000);
           if (!settled) {
             settled = true;
+            this.abortConnect = null;
             clearTimeout(timer);
             resolve({ id: m.id, roomCode: m.room });
           }
         } else if (m.t === 'room') {
           this.room = m.room;
+        } else if (m.t === 'host') {
+          this.hostId = m.id;
+        } else if (m.t === 'join' && this.welcome) {
+          // keep the roster current: a match built after a short await still sees who came in meanwhile
+          if (!this.welcome.players.some((p) => p.id === m.p.id)) this.welcome.players.push(m.p);
+        } else if (m.t === 'leave' && this.welcome) {
+          this.welcome.players = this.welcome.players.filter((p) => p.id !== m.id);
         } else if (m.t === 'match') {
           this.match = m.match;
           this.matchAt = performance.now();
@@ -202,6 +252,10 @@ export class NetClient {
   kick(id: number) {
     this.raw({ t: 'lobby', a: 'kick', id });
   }
+  /** quick chat line to the room (`as`: host speaking for a bot) */
+  sendChat(q: QuickChatId, as?: number) {
+    this.raw(as === undefined ? { t: 'chat', q } : { t: 'chat', q, as });
+  }
   /** versus lobby (host): one bot (default side: the smaller one) */
   addBot(team?: 0 | 1) {
     this.raw(team === undefined ? { t: 'lobby', a: 'addBot' } : { t: 'lobby', a: 'addBot', team });
@@ -216,7 +270,8 @@ export class NetClient {
   }
   /** versus room: am I the host (drives the room's bots) */
   get isHost() {
-    return !!this.room && this.room.hostId === this.id;
+    if (this.room) return this.room.hostId === this.id;
+    return this.hostId > 0 && this.hostId === this.id; // quick-play room with bot seats
   }
   /** versus lobby (host): start the lights */
   startRoom() {
@@ -240,6 +295,9 @@ export class NetClient {
 
   disconnect() {
     clearInterval(this.pingTimer);
+    const abort = this.abortConnect;
+    this.abortConnect = null;
+    abort?.(new Error('cancelled'));
     if (this.ws) {
       this.ws.onclose = null;
       this.ws.onmessage = null;
@@ -251,6 +309,7 @@ export class NetClient {
     this.offsetSamples = 0;
     this.ping = 0;
     this.room = null;
+    this.hostId = 0;
   }
 
   private sendPing() {

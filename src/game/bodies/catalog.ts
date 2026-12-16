@@ -94,7 +94,7 @@ export const SHOP_BODIES: ShopBody[] = [
     anchor: { wingZ: -0.78, deckY: 0.7, noseZ: 1.04, noseY: 0.4, exZ: -0.92, exY: 0.6 },
   },
   {
-    id: 'vortex', name: 'Vortex', tagline: 'Modern winged kart, low and sharp', archetype: 'Gokart (modern, winged)',
+    id: 'vortex', name: 'Downforce', tagline: 'Modern winged kart, low and sharp', archetype: 'Gokart (modern, winged)',
     brand: 'VELOX', tyreBand: '#ff2d3a', defaultRim: 'aero', rarity: 'epic', price: 2000, blurb: 'Two wings, one line through every corner.',
     spec: { length: 1.1, width: 0.98, accel: 18.5, maxSpeed: 23, turn: 2.4, grip: 9.5, mass: 0.9 },
     anchor: { wingZ: -0.86, deckY: 0.42, noseZ: 1.26, noseY: 0.16, exZ: -1.0, exY: 0.36 },

@@ -27,6 +27,15 @@ const SLICK = { radius: 3.4, life: 14, ownerGrace: 1.2, spin: 0.9, slow: 0.6, cd
 const LANCE = { min: 0.25, auto: 0.6, full: 1.0, gap: 0.75, dmgMin: 22, dmgMax: 70, range: 80, drag: 1.1 };
 const MORTAR = { flight: 1.3, cone: Math.cos(35 * DEG), range: 48, dmg: 55, edgeDmg: 18, radius: 6, fallback: 24 };
 const RAM = { time: 5, minClose: 4, knock: 24, cd: 0.6, front: 0.5 };
+// ---- weapons wave 3 (see GAME-IDEAS.md "Weapons wave 3")
+/** CAROM ricochet saw: harder after every wall bounce; can clip its owner after the first bounce */
+const CAROM = { speed: 30, life: 2.4, bounces: 3, dmg: 26, perBounce: 10, knock: 9, hitR: KART_RADIUS + 0.35, y: 0.55, max: 12 };
+/** GADFLY hunter drone: slower than every kart's top speed, dies to any shot / blast / STATIC */
+const DRONE = { speed: 17, turn: 2.6, life: 8, arm: 0.5, range: 60, dmg: 42, splash: 3.5, splashDmg: 18, knock: 12, hitR: KART_RADIUS + 0.45, y: 1.45, shotR: 0.8, max: 8 };
+/** STATIC jammer burst */
+const EMP = { windup: 0.35, radius: 13, dmg: 10, jam: 3.5 };
+/** MAGPIE grab claw: steals the held item, knocks a carried core loose */
+const MAGNET = { range: 16, cone: Math.cos(28 * DEG), dmg: 12, pull: 11, spin: 0.5, out: 0.14, back: 0.3 };
 /**
  * AUTO-FIRE: one press commits a multi-shot item; the rest of the ammo goes out on its own at
  * this cadence (s between shots). Items not listed (mine, single-use items) fire once per press.
@@ -46,7 +55,7 @@ const BIG_HIT = 40; // damage at or above this spins the victim out
 const TRAIL0 = new THREE.Color(0.7, 0.68, 0.65);
 const TRAIL1 = new THREE.Color(0.55, 0.54, 0.52);
 
-export type ThreatKind = 'rocket' | 'mortar' | 'lance';
+export type ThreatKind = 'rocket' | 'mortar' | 'lance' | 'drone';
 
 export interface Pickup {
   pos: THREE.Vector3;
@@ -107,6 +116,38 @@ export interface Shell {
   warn: number;
   mesh: THREE.Group;
   marker: THREE.Mesh;
+}
+
+interface Disc {
+  owner: Kart;
+  pos: THREE.Vector3;
+  dir: THREE.Vector2;
+  t: number;
+  bounces: number;
+  mesh: THREE.Group;
+}
+
+export interface Drone {
+  owner: Kart;
+  pos: THREE.Vector3;
+  dir: THREE.Vector2;
+  t: number;
+  target: Kart | null;
+  retarget: number;
+  warn: number;
+  mesh: THREE.Group;
+  lamp: THREE.Mesh;
+  rotors: THREE.Object3D[];
+}
+
+interface Claw {
+  owner: Kart;
+  victim: Kart | null;
+  to: THREE.Vector3;
+  t: number;
+  done: boolean;
+  head: THREE.Group;
+  cable: THREE.Mesh;
 }
 
 /** HUD helper: what the kart is holding. */
@@ -284,6 +325,9 @@ export class WeaponSystem {
   readonly slicks: Slick[] = [];
   readonly shells: Shell[] = [];
   readonly hooks: Hook[] = [];
+  readonly discs: Disc[] = [];
+  readonly drones: Drone[] = [];
+  readonly claws: Claw[] = [];
   /** Kart that gets local-only aim aids (ground ghost, landing preview, aim line). Usually the player. */
   aimKart: Kart | null = null;
 
@@ -308,6 +352,12 @@ export class WeaponSystem {
   onIncoming?: (victim: Kart, threatPos: THREE.Vector3, kind: ThreatKind) => void;
   /** LANCE charge started */
   onCharge?: (k: Kart, item: ItemId) => void;
+  /** STATIC jammed this kart for `dur` s */
+  onJam?: (k: Kart, dur: number) => void;
+  /** MAGPIE took `item` off `victim` (item null = nothing to take) */
+  onSteal?: (thief: Kart, victim: Kart, item: ItemId | null) => void;
+  /** MAGPIE knocked something loose from `victim` (Capture the Core: a carried core drops) */
+  onKnockLoose?: (attacker: Kart, victim: Kart) => void;
   /** world sound cue for the new weapons (reel_hit, ignite, ram_hit, mount_click, ...); source = kart that caused it */
   onSfx?: (name: SfxName, pos: THREE.Vector3, source: Kart | null) => void;
   /**
@@ -336,6 +386,10 @@ export class WeaponSystem {
   private slickHitAt = new Map<Kart, number>();
   private lock = new Map<Kart, Kart | null>();
   private pendingPulse: { k: Kart; t: number }[] = [];
+  private pendingEmp: { k: Kart; t: number }[] = [];
+  /** STATIC: seconds of item jam left per kart */
+  private jam = new Map<Kart, number>();
+  private jamFx = new Map<Kart, number>();
   private lastItem = new Map<Kart, ItemId | null>();
   private assistCur: Kart | null = null;
   private assistCand: Kart | null = null;
@@ -357,6 +411,10 @@ export class WeaponSystem {
   private markerTex = ringTex('#ffffff');
   private shellParts: { geo: THREE.BufferGeometry; mat: THREE.Material }[];
   private hookParts: { geo: THREE.BufferGeometry; mat: THREE.Material }[];
+  private discParts: { geo: THREE.BufferGeometry; mat: THREE.Material }[];
+  private droneParts: { geo: THREE.BufferGeometry; mat: THREE.Material; rotor?: boolean }[];
+  private droneLampGeo = new THREE.SphereGeometry(0.07, 10, 8);
+  private clawParts: { geo: THREE.BufferGeometry; mat: THREE.Material }[];
   private cableGeo = new THREE.CylinderGeometry(0.018, 0.018, 1, 6).translate(0, 0.5, 0).rotateX(Math.PI / 2);
   private cableMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 1, roughness: 0.3 });
   private lineGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
@@ -436,6 +494,60 @@ export class WeaponSystem {
       { geo: new THREE.BoxGeometry(0.34, 0.03, 0.06).translate(0, 0, -0.02), mat: teal },
       { geo: new THREE.BoxGeometry(0.03, 0.34, 0.06).translate(0, 0, -0.02), mat: teal },
     ];
+
+    // CAROM saw: flat toothed steel disc (lies in XZ), coloured hub
+    {
+      const sh = new THREE.Shape();
+      const N = 18;
+      for (let i = 0; i < N * 2; i++) {
+        const a = (i / (N * 2)) * Math.PI * 2;
+        const r = i % 2 ? 0.29 : 0.37;
+        const a2 = a + (i % 2 ? 0 : 0.06); // raked teeth
+        if (i === 0) sh.moveTo(Math.cos(a2) * r, Math.sin(a2) * r);
+        else sh.lineTo(Math.cos(a2) * r, Math.sin(a2) * r);
+      }
+      const blade = new THREE.ExtrudeGeometry(sh, { depth: 0.035, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, -0.017, 0);
+      const orange = new THREE.MeshStandardMaterial({ color: ITEMS.carom.color, roughness: 0.4, emissive: ITEMS.carom.color, emissiveIntensity: 0.35 });
+      this.discParts = [
+        { geo: blade, mat: steel },
+        { geo: new THREE.CylinderGeometry(0.12, 0.12, 0.07, 16), mat: orange },
+        { geo: new THREE.CylinderGeometry(0.04, 0.04, 0.09, 8), mat: dark },
+        { geo: new THREE.TorusGeometry(0.22, 0.012, 4, 28).rotateX(Math.PI / 2).translate(0, 0.02, 0), mat: orange },
+      ];
+    }
+
+    // GADFLY drone (forward = +Z): dark pod, X arms, four rotors, lime stripe; lamp added per drone
+    {
+      const lime = new THREE.MeshStandardMaterial({ color: ITEMS.drone.color, roughness: 0.45, emissive: ITEMS.drone.color, emissiveIntensity: 0.3 });
+      const rotorMat = new THREE.MeshBasicMaterial({ color: 0x1a1d22, transparent: true, opacity: 0.35, depthWrite: false });
+      this.droneParts = [
+        { geo: new RoundedBoxGeometry(0.44, 0.15, 0.52, 2, 0.05), mat: dark },
+        { geo: new THREE.BoxGeometry(0.2, 0.02, 0.5).translate(0, 0.085, 0), mat: lime },
+        { geo: new THREE.BoxGeometry(1.0, 0.035, 0.06).rotateY(Math.PI / 4), mat: dark },
+        { geo: new THREE.BoxGeometry(1.0, 0.035, 0.06).rotateY(-Math.PI / 4), mat: dark },
+        { geo: new THREE.BoxGeometry(0.16, 0.08, 0.1).translate(0, -0.1, 0.18), mat: steel }, // sensor chin
+      ];
+      for (const [x, z] of [[0.35, 0.35], [-0.35, 0.35], [0.35, -0.35], [-0.35, -0.35]]) {
+        this.droneParts.push({ geo: new THREE.CylinderGeometry(0.035, 0.035, 0.08, 8).translate(x, 0.04, z), mat: steel });
+        this.droneParts.push({ geo: new THREE.CircleGeometry(0.22, 20).rotateX(-Math.PI / 2).translate(x, 0.085, z), mat: rotorMat });
+        this.droneParts.push({ geo: new THREE.BoxGeometry(0.42, 0.012, 0.05), mat: lime, rotor: true });
+      }
+    }
+
+    // MAGPIE claw head (forward = +Z): palm block + three hooked fingers
+    {
+      const pink = new THREE.MeshStandardMaterial({ color: ITEMS.magnet.color, roughness: 0.4, emissive: ITEMS.magnet.color, emissiveIntensity: 0.35 });
+      this.clawParts = [
+        { geo: new THREE.CylinderGeometry(0.14, 0.14, 0.12, 16).rotateX(Math.PI / 2), mat: pink }, // magnet pad
+        { geo: new THREE.BoxGeometry(0.16, 0.16, 0.14).translate(0, 0, -0.12), mat: dark },
+      ];
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const g = new THREE.BoxGeometry(0.035, 0.035, 0.3).translate(0, 0.14, 0.14).rotateZ(a);
+        const tip = new THREE.ConeGeometry(0.03, 0.1, 4).rotateX(-Math.PI / 2 - 0.9).translate(0, 0.11, 0.31).rotateZ(a);
+        this.clawParts.push({ geo: g, mat: steel }, { geo: tip, mat: steel });
+      }
+    }
 
     // oil: near-black, glossy, with an iridescent film sheen
     this.oilMat = new THREE.MeshPhysicalMaterial({
@@ -630,13 +742,14 @@ export class WeaponSystem {
     // the player's reticle shows the aim-assist pick first (what the shot will actually bend toward)
     if (k === this.aimKart && k.item !== 'mortar') {
       const a = this.assistTarget(k);
-      if (a && (k.item === 'blaster' || k.item === 'rocket' || k.item === 'harpoon' || k.item === 'lance')) return a;
+      if (a && (k.item === 'blaster' || k.item === 'rocket' || k.item === 'harpoon' || k.item === 'lance' || k.item === 'carom')) return a;
     }
     switch (k.item) {
       case 'rocket': return this.findTarget(k, f, ROCKET.cone, ROCKET.range * 0.75);
       case 'harpoon': return this.findTarget(k, f, HARPOON.assist, HARPOON.range);
       case 'mortar': return this.findTarget(k, f, MORTAR.cone, MORTAR.range);
       case 'blaster': return this.findTarget(k, f, BLASTER.assist, BLASTER.range * 0.6);
+      case 'magnet': return this.clawTarget(k);
       default: return null;
     }
   }
@@ -661,6 +774,7 @@ export class WeaponSystem {
         break;
       case 'nitro':
         k.boostTime = NITRO_TIME;
+        k.driftBoost = false; // full item boost, not the smaller drift mini-turbo
         k.pitch -= 0.06; // nose lifts on the kick
         this.fx.ring(k.pos, 0.5, 3, 0.35, 0x3cff9e, 2);
         break;
@@ -671,8 +785,17 @@ export class WeaponSystem {
       case 'ram':
         this.ramTime.set(k, RAM.time);
         k.boostTime = Math.max(k.boostTime, 0.6);
+        k.driftBoost = false;
         this.fx.sparks(this.local(k, 0, 0.3, 1.2), 14, 6);
         break;
+      case 'carom': this.fireCarom(k); break;
+      case 'drone': this.launchDrone(k); break;
+      case 'emp':
+        this.pendingEmp.push({ k, t: EMP.windup });
+        this.fx.implode(k.pos, 6, ITEMS.emp.color, EMP.windup);
+        this.fx.ring(k.pos, EMP.radius, EMP.radius * 0.35, EMP.windup, ITEMS.emp.color, 1.4); // the reach, collapsing: a tell for everyone inside
+        break;
+      case 'magnet': this.fireClaw(k); break;
     }
     k.ammo--;
     if (k.ammo <= 0) {
@@ -840,8 +963,10 @@ export class WeaponSystem {
       const ax = t.pos.x - muzzle.x;
       const az = t.pos.z - muzzle.z;
       const d = Math.hypot(ax, az);
-      dx = ax / d;
-      dz = az / d;
+      if (d > 1e-3) {
+        dx = ax / d;
+        dz = az / d;
+      }
     }
     const sa = (Math.random() - 0.5) * 2 * BLASTER.spread;
     const c = Math.cos(sa);
@@ -849,6 +974,7 @@ export class WeaponSystem {
     [dx, dz] = [dx * c + dz * s, -dx * s + dz * c];
 
     const hit = this.raycast(muzzle.x, muzzle.z, dx, dz, BLASTER.range, k);
+    this.shootDronesAlong(k, muzzle.x, muzzle.z, dx, dz, hit.t);
     const end = new THREE.Vector3(muzzle.x + dx * hit.t, muzzle.y - 0.1 * (hit.t / BLASTER.range), muzzle.z + dz * hit.t);
     if (hit.kart) end.y = 0.6;
     this.fx.muzzleFlash(muzzle, new THREE.Vector3(dx, 0, dz));
@@ -976,6 +1102,7 @@ export class WeaponSystem {
     this.fx.shockwave(c, PULSE.radius, ITEMS.pulse.color);
     this.onExplode?.(c, 1.2);
     this.igniteNear(c, PULSE.radius, k);
+    this.killDronesNear(c, PULSE.radius, k);
     for (const o of this.karts) {
       if (o === k || !o.alive) continue;
       const dx = o.pos.x - c.x;
@@ -999,7 +1126,7 @@ export class WeaponSystem {
     const as = this.assistAim(k, pos, HARPOON.speed);
     const t = as ? null : this.findTarget(k, f, HARPOON.assist, HARPOON.range);
     if (as) dir = as.dir;
-    else if (t) dir = new THREE.Vector2(t.pos.x - pos.x, t.pos.z - pos.z).normalize();
+    else if (t && Math.hypot(t.pos.x - pos.x, t.pos.z - pos.z) > 1e-3) dir = new THREE.Vector2(t.pos.x - pos.x, t.pos.z - pos.z).normalize();
     const head = new THREE.Group();
     for (const p of this.hookParts) head.add(new THREE.Mesh(p.geo, p.mat));
     head.position.copy(pos);
@@ -1058,6 +1185,7 @@ export class WeaponSystem {
     this.fx.explosion(pos, scale);
     this.onExplode?.(pos.clone(), scale);
     this.igniteNear(pos, SLICK.igniteR * scale, by);
+    this.killDronesNear(pos, 2.5 * scale, by);
   }
 
   private fireLance(k: Kart, chargeSec: number) {
@@ -1089,6 +1217,7 @@ export class WeaponSystem {
         this.fx.sparks(hp, 16, 9, new THREE.Color(ITEMS.lance.color).multiplyScalar(5));
         this.damage(k, o, dmg, 'lance', dx * (6 + 12 * c), dz * (6 + 12 * c));
       }
+      this.shootDronesAlong(k, ox, oz, dx, dz, w.t);
       const b = new THREE.Vector3(ox + dx * w.t, 0.68, oz + dz * w.t);
       this.fx.beam(a, b, ITEMS.lance.color, c);
       if (w.t >= remaining - 1e-3) break;
@@ -1139,6 +1268,446 @@ export class WeaponSystem {
     this.fx.muzzleFlash(from, new THREE.Vector3(f.x * 0.3, 1, f.y * 0.3).normalize());
     for (let i = 0; i < 5; i++) this.fx.tireSmoke(from);
     this.recoil(k, -0.05, 0); // tail squats
+  }
+
+  // ---------------- weapons wave 3: CAROM / GADFLY / STATIC / MAGPIE ----------------
+  private fireCarom(k: Kart) {
+    while (this.discs.length >= CAROM.max) this.removeDisc(this.discs[0]);
+    const f = k.forward();
+    const pos = this.local(k, 0, CAROM.y, 1.3);
+    const as = this.assistAim(k, pos, CAROM.speed);
+    const mesh = new THREE.Group();
+    for (const p of this.discParts) {
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.castShadow = true;
+      mesh.add(m);
+    }
+    mesh.position.copy(pos);
+    mesh.scale.setScalar(1.6); // reads at chase-cam distance
+    this.root.add(mesh);
+    this.discs.push({ owner: k, pos, dir: as ? as.dir : f.clone(), t: 0, bounces: 0, mesh });
+    this.fx.sparks(pos, 10, 7);
+    this.fx.flash(pos, 90, 0.12, ITEMS.carom.color);
+    this.recoil(k, 0.03, 1.2);
+  }
+
+  private removeDisc(d: Disc) {
+    const i = this.discs.indexOf(d);
+    if (i >= 0) this.discs.splice(i, 1);
+    this.root.remove(d.mesh);
+  }
+
+  private updateDiscs(dt: number) {
+    for (let i = this.discs.length - 1; i >= 0; i--) {
+      const d = this.discs[i];
+      d.t += dt;
+      let step = CAROM.speed * dt;
+      let dead = d.t > CAROM.life;
+      // walls: reflect (up to CAROM.bounces), each bounce makes it hit harder
+      for (let n = 0; n < 2 && !dead && step > 1e-4; n++) {
+        const w = this.traceWalls(d.pos.x, d.pos.z, d.dir.x, d.dir.y, step);
+        // karts along this leg (the owner only after the first bounce)
+        let hit: Kart | null = null;
+        let hitT = w.t + 1e-3;
+        for (const o of this.karts) {
+          if (!o.alive || (o === d.owner && d.bounces === 0)) continue;
+          const px = o.pos.x - d.pos.x;
+          const pz = o.pos.z - d.pos.z;
+          const tc = px * d.dir.x + pz * d.dir.y;
+          if (tc < -CAROM.hitR || tc > w.t + CAROM.hitR) continue;
+          if (px * px + pz * pz - tc * tc > CAROM.hitR * CAROM.hitR) continue;
+          const t = Math.max(0, tc);
+          if (t < hitT) {
+            hitT = t;
+            hit = o;
+          }
+        }
+        // drones in the way get sawn out of the air
+        this.shootDronesAlong(d.owner, d.pos.x, d.pos.z, d.dir.x, d.dir.y, Math.min(w.t, hitT));
+        if (hit) {
+          d.pos.x += d.dir.x * hitT;
+          d.pos.z += d.dir.y * hitT;
+          const dmg = CAROM.dmg + CAROM.perBounce * d.bounces;
+          const hp = new THREE.Vector3(hit.pos.x, 0.6, hit.pos.z);
+          this.fx.sparks(hp, 22, 10, new THREE.Color(ITEMS.carom.color).multiplyScalar(4));
+          this.fx.flash(hp, 110, 0.15, ITEMS.carom.color);
+          this.damage(d.owner, hit, dmg, 'carom', d.dir.x * CAROM.knock, d.dir.y * CAROM.knock);
+          dead = true;
+          break;
+        }
+        if (w.t < step) {
+          d.pos.x += d.dir.x * w.t;
+          d.pos.z += d.dir.y * w.t;
+          step -= w.t;
+          d.bounces++;
+          const hp = new THREE.Vector3(d.pos.x, CAROM.y, d.pos.z);
+          this.fx.sparks(hp, 14, 8);
+          this.onSfx?.('carom_bounce', hp, d.owner);
+          if (d.bounces > CAROM.bounces) {
+            dead = true;
+            break;
+          }
+          const dot = d.dir.x * w.nx + d.dir.y * w.nz;
+          d.dir.x -= 2 * dot * w.nx;
+          d.dir.y -= 2 * dot * w.nz;
+          d.pos.x += d.dir.x * 0.05;
+          d.pos.z += d.dir.y * 0.05;
+          this.fx.ring(hp, 0.2, 1.2, 0.25, ITEMS.carom.color, 1.5);
+        } else {
+          d.pos.x += d.dir.x * step;
+          d.pos.z += d.dir.y * step;
+          step = 0;
+        }
+      }
+      if (dead) {
+        this.fx.sparks(new THREE.Vector3(d.pos.x, CAROM.y, d.pos.z), 10, 6);
+        this.removeDisc(d);
+        continue;
+      }
+      d.pos.y = CAROM.y;
+      d.mesh.position.copy(d.pos);
+      d.mesh.rotation.set(0, d.t * -38, 0); // saw spin; read as a blur, not a strobe
+      // a thin hot trail that brightens with every bounce
+      this.fx.trail(d.pos, ITEMS.carom.color, false);
+      if (d.bounces > 0 && Math.random() < 0.5) this.fx.sparks(d.pos, 1, 3);
+    }
+  }
+
+  /** Nearest valid drone target from `from` (enemy of owner, alive, in range). Keeps `cur` unless clearly worse. */
+  private droneTarget(from: THREE.Vector3, owner: Kart, cur: Kart | null): Kart | null {
+    let best: Kart | null = null;
+    let bestD = DRONE.range;
+    for (const o of this.karts) {
+      if (o === owner || !o.alive || o.invulnTime > 0 || !isEnemy(owner, o)) continue;
+      let d = Math.hypot(o.pos.x - from.x, o.pos.z - from.z);
+      if (o === cur) d *= 0.75; // stick to the current mark
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  private launchDrone(k: Kart) {
+    while (this.drones.length >= DRONE.max) this.destroyDrone(this.drones[0], null);
+    const f = k.forward();
+    const pos = this.local(k, 0, 1.0, -0.6);
+    const mesh = new THREE.Group();
+    const rotors: THREE.Object3D[] = [];
+    for (const p of this.droneParts) {
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.castShadow = !p.rotor;
+      if (p.rotor) rotors.push(m);
+      mesh.add(m);
+    }
+    // rotor blades sit on the hubs (the shared geo is centred)
+    [[0.35, 0.35], [-0.35, 0.35], [0.35, -0.35], [-0.35, -0.35]].forEach(([x, z], i) => rotors[i].position.set(x, 0.09, z));
+    const lamp = new THREE.Mesh(this.droneLampGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    lamp.position.set(0, -0.1, 0.26);
+    mesh.add(lamp);
+    mesh.position.copy(pos);
+    mesh.scale.setScalar(1.5); // reads at chase-cam distance
+    this.root.add(mesh);
+    this.drones.push({ owner: k, pos, dir: f.clone(), t: 0, target: null, retarget: 0, warn: 0, mesh, lamp, rotors });
+    for (let i = 0; i < 4; i++) this.fx.tireSmoke(this.local(k, 0, 0.6, -0.8));
+    this.fx.ring(pos, 0.3, 1.6, 0.3, ITEMS.drone.color, 1.5);
+  }
+
+  private destroyDrone(dr: Drone, by: Kart | null, explode = false) {
+    const i = this.drones.indexOf(dr);
+    if (i < 0) return;
+    this.drones.splice(i, 1);
+    this.root.remove(dr.mesh);
+    (dr.lamp.material as THREE.Material).dispose();
+    if (explode) return; // caller does the blast
+    // shot down / fizzled: small pop + falling scrap, no damage
+    this.fx.sparks(dr.pos, 18, 8, new THREE.Color(ITEMS.drone.color).multiplyScalar(3));
+    this.fx.crateBreak(dr.pos, ITEMS.drone.color);
+    this.fx.flash(dr.pos, 80, 0.12, ITEMS.drone.color);
+    this.onSfx?.('drone_down', dr.pos.clone(), by);
+  }
+
+  /** Hitscan / sweep vs drones: kills enemy drones within DRONE.shotR of the segment. */
+  private shootDronesAlong(shooter: Kart | null, ox: number, oz: number, dx: number, dz: number, len: number) {
+    for (let i = this.drones.length - 1; i >= 0; i--) {
+      const dr = this.drones[i];
+      if (shooter && !isEnemy(shooter, dr.owner)) continue;
+      const px = dr.pos.x - ox;
+      const pz = dr.pos.z - oz;
+      const tc = px * dx + pz * dz;
+      if (tc < 0 || tc > len) continue;
+      if (px * px + pz * pz - tc * tc < DRONE.shotR * DRONE.shotR) this.destroyDrone(dr, shooter);
+    }
+  }
+
+  /** Blasts / pulses / STATIC: enemy drones inside `radius` go down. */
+  private killDronesNear(pos: THREE.Vector3, radius: number, by: Kart | null) {
+    for (let i = this.drones.length - 1; i >= 0; i--) {
+      const dr = this.drones[i];
+      if (dr.t < 0.15 || (by && !isEnemy(by, dr.owner))) continue;
+      if (Math.hypot(dr.pos.x - pos.x, dr.pos.z - pos.z) < radius) this.destroyDrone(dr, by);
+    }
+  }
+
+  private droneFree(x: number, z: number) {
+    const h = this.arena.half - 0.6;
+    if (Math.abs(x) > h || Math.abs(z) > h) return false;
+    for (const b of this.arena.boxes) if (x > b.minX - 0.4 && x < b.maxX + 0.4 && z > b.minZ - 0.4 && z < b.maxZ + 0.4) return false;
+    return true;
+  }
+
+  private updateDrones(dt: number) {
+    for (let i = this.drones.length - 1; i >= 0; i--) {
+      const dr = this.drones[i];
+      if (!dr) continue; // a drone blast this frame took out others further down the list
+      dr.t += dt;
+      if (!dr.owner.alive && dr.t > DRONE.arm) dr.t = Math.max(dr.t, DRONE.life - 1.2); // pilot gone: wind down fast
+      if (dr.t > DRONE.life) {
+        this.destroyDrone(dr, null);
+        continue;
+      }
+      // hunt: retarget twice a second, sticky
+      dr.retarget -= dt;
+      if (dr.target && (!dr.target.alive || dr.target.invulnTime > 0)) dr.target = null;
+      if (dr.t > DRONE.arm && dr.retarget <= 0) {
+        dr.retarget = 0.5;
+        dr.target = this.droneTarget(dr.pos, dr.owner, dr.target);
+      }
+      const tg = dr.target;
+      if (tg && dr.t > DRONE.arm) {
+        const want = Math.atan2(tg.pos.x - dr.pos.x, tg.pos.z - dr.pos.z);
+        const cur = Math.atan2(dr.dir.x, dr.dir.y);
+        let diff = want - cur;
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        const na = cur + THREE.MathUtils.clamp(diff, -DRONE.turn * dt, DRONE.turn * dt);
+        dr.dir.set(Math.sin(na), Math.cos(na));
+        dr.warn -= dt;
+        if (dr.warn <= 0) {
+          dr.warn = 0.45;
+          this.onIncoming?.(tg, dr.pos.clone(), 'drone');
+        }
+      }
+      // fly; slide along cover instead of dying on it (it is slow, it should still be a threat)
+      const sp = DRONE.speed * Math.min(1, 0.4 + dr.t * 1.5);
+      const nx = dr.pos.x + dr.dir.x * sp * dt;
+      const nz = dr.pos.z + dr.dir.y * sp * dt;
+      if (this.droneFree(nx, nz)) {
+        dr.pos.x = nx;
+        dr.pos.z = nz;
+      } else if (this.droneFree(nx, dr.pos.z)) dr.pos.x = nx;
+      else if (this.droneFree(dr.pos.x, nz)) dr.pos.z = nz;
+      // dive at the end: drops from cruise height onto the mark
+      const dist = tg ? Math.hypot(tg.pos.x - dr.pos.x, tg.pos.z - dr.pos.z) : 99;
+      const wantY = dr.t < DRONE.arm ? 1.0 + dr.t : dist < 5 ? 0.7 + dist * 0.15 : DRONE.y;
+      dr.pos.y += (wantY + Math.sin(dr.t * 5) * 0.06 - dr.pos.y) * Math.min(1, dt * 6);
+      dr.mesh.position.copy(dr.pos);
+      dr.mesh.rotation.set(0.25, Math.atan2(dr.dir.x, dr.dir.y), 0); // nose-down cruise attitude
+      for (const r of dr.rotors) r.rotation.y += dt * 55;
+      const lm = dr.lamp.material as THREE.MeshBasicMaterial;
+      const rate = tg ? 4 + Math.max(0, 20 - dist) : 2;
+      const on = Math.sin(dr.t * rate * Math.PI) > 0;
+      lm.color.setRGB(on ? 6 : 0.3, on ? 1.2 : 0.05, on ? 0.6 : 0.05);
+      // contact: any enemy kart
+      if (dr.t < DRONE.arm) continue;
+      let hit: Kart | null = null;
+      for (const o of this.karts) {
+        if (o === dr.owner || !o.alive || !isEnemy(dr.owner, o)) continue;
+        if (Math.hypot(o.pos.x - dr.pos.x, o.pos.z - dr.pos.z) < DRONE.hitR) {
+          hit = o;
+          break;
+        }
+      }
+      if (hit) {
+        this.destroyDrone(dr, dr.owner, true);
+        const p = new THREE.Vector3(dr.pos.x, 0.7, dr.pos.z);
+        this.boom(p, 0.85, dr.owner);
+        this.damage(dr.owner, hit, DRONE.dmg, 'drone', dr.dir.x * DRONE.knock, dr.dir.y * DRONE.knock);
+        this.splash(p, DRONE.splash, DRONE.splashDmg, dr.owner, 'drone', hit, 8);
+      }
+    }
+  }
+
+  /** STATIC burst (after the windup). */
+  private fireEmp(k: Kart) {
+    if (!k.alive) return;
+    const c = k.pos.clone();
+    // solid-shape read, no bloom wash: two hard rings + a short crackle on the mast
+    this.fx.ring(c, 0.5, EMP.radius, 0.5, ITEMS.emp.color, 2.2);
+    this.fx.ring(c, 0.3, EMP.radius * 0.8, 0.35, 0xffffff, 0.9);
+    this.fx.sparks(new THREE.Vector3(c.x, 1.2, c.z), 18, 9, new THREE.Color(ITEMS.emp.color).multiplyScalar(3));
+    this.fx.flash(c, 160, 0.2, ITEMS.emp.color);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.4;
+      const r0 = 1.2;
+      const r1 = 3 + Math.random() * 2.5;
+      const p0 = new THREE.Vector3(c.x + Math.cos(a) * r0, 0.9, c.z + Math.sin(a) * r0);
+      const pm = new THREE.Vector3(c.x + Math.cos(a + 0.25) * (r0 + r1) * 0.5, 0.7, c.z + Math.sin(a + 0.25) * (r0 + r1) * 0.5);
+      const p1 = new THREE.Vector3(c.x + Math.cos(a) * r1, 0.3, c.z + Math.sin(a) * r1);
+      this.fx.tracer(p0, pm, ITEMS.emp.color, 0.16, 0.05, 3);
+      this.fx.tracer(pm, p1, ITEMS.emp.color, 0.16, 0.05, 3);
+    }
+    this.onSfx?.('emp', c.clone(), k);
+    // fizzle enemy homing hardware: HOUNDs, GADFLYs, TOWLINE heads
+    for (let i = this.rockets.length - 1; i >= 0; i--) {
+      const r = this.rockets[i];
+      if (!isEnemy(k, r.owner) || Math.hypot(r.pos.x - c.x, r.pos.z - c.z) > EMP.radius) continue;
+      this.rockets.splice(i, 1);
+      this.root.remove(r.mesh);
+      this.fx.sparks(r.pos, 14, 6, new THREE.Color(ITEMS.emp.color).multiplyScalar(4));
+      this.fx.tireSmoke(r.pos);
+    }
+    this.killDronesNear(c, EMP.radius, k);
+    for (const h of this.hooks) {
+      if (h.phase === 'fly' && isEnemy(k, h.owner) && Math.hypot(h.pos.x - c.x, h.pos.z - c.z) < EMP.radius) h.phase = 'back';
+    }
+    for (const o of this.karts) {
+      if (o === k || !o.alive || !isEnemy(k, o)) continue;
+      if (Math.hypot(o.pos.x - c.x, o.pos.z - c.z) > EMP.radius) continue;
+      if (o.invulnTime > 0) continue;
+      // the jam goes through BULWARK: it pops it first
+      if (o.shieldTime > 0 && !this.remote.has(o)) {
+        o.shieldTime = 0;
+        this.fx.shieldHit(new THREE.Vector3(o.pos.x, 0.8, o.pos.z));
+      }
+      if (!this.damage(k, o, EMP.dmg, 'emp', 0, 0)) continue;
+      this.jam.set(o, EMP.jam);
+      if (!this.remote.has(o)) {
+        o.boostTime = 0;
+        this.ramTime.delete(o);
+        this.charge.delete(o);
+        this.auto.delete(o);
+      }
+      this.onJam?.(o, EMP.jam);
+    }
+  }
+
+  /** MAGPIE: who the claw would grab right now (enemy in the cone, in reach, line of sight). */
+  private clawTarget(k: Kart): Kart | null {
+    const f = k.forward();
+    const a = this.assistTarget(k);
+    const cands = a ? [a] : [];
+    const t = this.findTarget(k, f, MAGNET.cone, MAGNET.range);
+    if (t && t !== a) cands.push(t);
+    for (const o of cands) {
+      const dx = o.pos.x - k.pos.x;
+      const dz = o.pos.z - k.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > MAGNET.range || d < 0.01) continue;
+      if ((dx * f.x + dz * f.y) / d < MAGNET.cone) continue;
+      if (this.traceWalls(k.pos.x, k.pos.z, dx / d, dz / d, d).t < d - KART_RADIUS) continue;
+      return o;
+    }
+    return null;
+  }
+
+  private fireClaw(k: Kart) {
+    const victim = this.clawTarget(k);
+    const f = k.forward();
+    const from = this.local(k, 0, 0.7, 1.2);
+    const to = victim ? new THREE.Vector3(victim.pos.x, 0.65, victim.pos.z) : (() => {
+      const w = this.traceWalls(from.x, from.z, f.x, f.y, MAGNET.range);
+      return new THREE.Vector3(from.x + f.x * w.t, 0.65, from.z + f.y * w.t);
+    })();
+    const head = new THREE.Group();
+    for (const p of this.clawParts) head.add(new THREE.Mesh(p.geo, p.mat));
+    head.position.copy(from);
+    const cable = new THREE.Mesh(this.cableGeo, this.cableMat);
+    this.root.add(head, cable);
+    this.claws.push({ owner: k, victim, to, t: 0, done: false, head, cable });
+    this.fx.muzzleFlash(from, new THREE.Vector3(f.x, 0, f.y));
+    this.recoil(k, 0.03, 0.8);
+  }
+
+  private clawGrab(c: Claw) {
+    const k = c.owner;
+    const v = c.victim;
+    if (!v || !v.alive || !k.alive) return;
+    if (Math.hypot(v.pos.x - k.pos.x, v.pos.z - k.pos.z) > MAGNET.range * 1.3) return;
+    const dx = k.pos.x - v.pos.x;
+    const dz = k.pos.z - v.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    if (!this.damage(k, v, MAGNET.dmg, 'magnet', (dx / d) * MAGNET.pull, (dz / d) * MAGNET.pull)) return;
+    const hp = new THREE.Vector3(v.pos.x, 0.7, v.pos.z);
+    this.fx.sparks(hp, 14, 7, new THREE.Color(ITEMS.magnet.color).multiplyScalar(4));
+    if (!this.remote.has(v)) v.spinTime = Math.max(v.spinTime, MAGNET.spin);
+    // the item in their slot comes back on the cable (ammo and all)
+    const stolen = v.item;
+    if (stolen) {
+      const ammo = v.ammo > 0 ? v.ammo : ITEMS[stolen].ammo;
+      if (!this.remote.has(v)) {
+        v.item = null;
+        v.ammo = 0;
+        this.roll.delete(v);
+        this.auto.delete(v);
+        this.charge.delete(v);
+      }
+      if (!k.item && !this.remote.has(k)) {
+        this.giveItem(k, stolen, false);
+        k.ammo = Math.min(ammo, ITEMS[stolen].ammo);
+      }
+      this.fx.pickupSparkle(hp, ITEMS[stolen].color);
+      this.onSfx?.('steal', hp, k);
+    }
+    this.onSteal?.(k, v, stolen);
+    this.onKnockLoose?.(k, v);
+  }
+
+  private updateClaws(dt: number) {
+    const tmp = new THREE.Vector3();
+    for (let i = this.claws.length - 1; i >= 0; i--) {
+      const c = this.claws[i];
+      c.t += dt;
+      const o = c.owner;
+      const muzzle = this.local(o, 0, 0.7, 1.1, tmp);
+      if (c.victim && c.victim.alive) c.to.set(c.victim.pos.x, 0.65, c.victim.pos.z); // the claw tracks its mark
+      if (!c.done && c.t >= MAGNET.out) {
+        c.done = true;
+        this.clawGrab(c);
+      }
+      const total = MAGNET.out + MAGNET.back;
+      if (c.t >= total || !o.alive) {
+        this.root.remove(c.head, c.cable);
+        this.claws.splice(i, 1);
+        continue;
+      }
+      const u = c.t < MAGNET.out ? c.t / MAGNET.out : 1 - (c.t - MAGNET.out) / MAGNET.back;
+      c.head.position.lerpVectors(muzzle, c.to, u);
+      c.head.rotation.set(0, Math.atan2(c.to.x - muzzle.x, c.to.z - muzzle.z), c.t * 3);
+      const len = Math.max(0.01, muzzle.distanceTo(c.head.position));
+      c.cable.position.copy(muzzle);
+      c.cable.lookAt(c.head.position);
+      c.cable.scale.set(1, 1, len);
+    }
+  }
+
+  /** STATIC jam timers + crackle on jammed karts. */
+  private updateJam(dt: number) {
+    for (const [k, t] of this.jam) {
+      const left = t - dt;
+      if (left <= 0 || !k.alive) {
+        this.jam.delete(k);
+        this.jamFx.delete(k);
+        continue;
+      }
+      this.jam.set(k, left);
+      let e = (this.jamFx.get(k) ?? 0) - dt;
+      if (e <= 0) {
+        e = 0.09;
+        // a short zig-zag arc somewhere over the kart
+        const a = new THREE.Vector3(k.pos.x + (Math.random() - 0.5) * 1.4, 0.5 + Math.random() * 0.7, k.pos.z + (Math.random() - 0.5) * 1.6);
+        const b = a.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.7));
+        const m = a.clone().lerp(b, 0.5).add(new THREE.Vector3((Math.random() - 0.5) * 0.3, 0.15, (Math.random() - 0.5) * 0.3));
+        this.fx.tracer(a, m, ITEMS.emp.color, 0.07, 0.03, 4);
+        this.fx.tracer(m, b, ITEMS.emp.color, 0.07, 0.03, 4);
+      }
+      this.jamFx.set(k, e);
+    }
+  }
+
+  /** STATIC: seconds of item jam left (0 = free). */
+  jamRemaining(k: Kart) {
+    return this.jam.get(k) ?? 0;
   }
 
   // ---------------- damage ----------------
@@ -1195,6 +1764,7 @@ export class WeaponSystem {
     this.ramTime.delete(victim);
     this.charge.delete(victim);
     this.roll.delete(victim);
+    this.jam.delete(victim);
     this.boom(new THREE.Vector3(victim.pos.x, 0.6, victim.pos.z), 1.6, killer);
     // self-kills: credit whoever damaged them recently, else nobody
     if (killer === victim) {
@@ -1212,7 +1782,7 @@ export class WeaponSystem {
   private splash(pos: THREE.Vector3, radius: number, maxDmg: number, owner: Kart | null, weapon: ItemId, skip: Kart | null, knock: number, minDmg = 0) {
     for (const o of this.karts) {
       if (o === skip || !o.alive) continue;
-      if (o === owner && (weapon === 'rocket' || weapon === 'mortar')) continue; // no self-damage from own projectiles
+      if (o === owner && (weapon === 'rocket' || weapon === 'mortar' || weapon === 'drone')) continue; // no self-damage from own projectiles
       const dx = o.pos.x - pos.x;
       const dz = o.pos.z - pos.z;
       const d = Math.hypot(dx, dz);
@@ -1275,7 +1845,7 @@ export class WeaponSystem {
         } else this.roll.set(k, r);
       }
 
-      const ready = k.alive && !!k.item && k.spinTime <= 0 && !this.roll.has(k) && !this.needRelease.has(k);
+      const ready = k.alive && !!k.item && k.spinTime <= 0 && !this.roll.has(k) && !this.needRelease.has(k) && !this.jam.has(k);
       const press = fire && !prev;
       if (ready && k.item === 'lance') {
         // tap = auto-charge to LANCE.auto then fire; hold = charge to full. Remaining ammo repeats.
@@ -1324,6 +1894,14 @@ export class WeaponSystem {
         this.firePulse(p.k);
       }
     }
+    for (let i = this.pendingEmp.length - 1; i >= 0; i--) {
+      const p = this.pendingEmp[i];
+      p.t -= dt;
+      if (p.t <= 0) {
+        this.pendingEmp.splice(i, 1);
+        this.fireEmp(p.k);
+      }
+    }
 
     this.updateCrates(dt);
     this.updateRockets(dt);
@@ -1331,6 +1909,10 @@ export class WeaponSystem {
     this.updateHooks(dt);
     this.updateSlicks(dt);
     this.updateShells(dt);
+    this.updateDiscs(dt);
+    this.updateDrones(dt);
+    this.updateClaws(dt);
+    this.updateJam(dt);
     this.updateKarts(dt);
     this.updateLocks();
     this.updateSightLines(dt);
@@ -1898,6 +2480,40 @@ export class WeaponSystem {
         line.visible = true;
         break;
       }
+      case 'carom': {
+        // first leg of the bank shot up to the wall it will kick off
+        const a = this.local(k, 0, CAROM.y, 1.3);
+        const as = this.assistAim(k, a, CAROM.speed);
+        const dir = as ? as.dir : f;
+        const w = this.traceWalls(a.x, a.z, dir.x, dir.y, CAROM.speed * CAROM.life);
+        const end = new THREE.Vector3(a.x + dir.x * w.t, CAROM.y, a.z + dir.y * w.t);
+        line.position.copy(a);
+        line.lookAt(end);
+        line.scale.set(0.025, 0.025, Math.max(0.01, w.t));
+        lm.color.copy(col).multiplyScalar(as ? 1.6 : 0.6);
+        line.visible = true;
+        break;
+      }
+      case 'magnet': {
+        const a = this.local(k, 0, 0.5, 1.2);
+        const t = this.clawTarget(k);
+        const end = t ? new THREE.Vector3(t.pos.x, 0.5, t.pos.z) : new THREE.Vector3(a.x + f.x * MAGNET.range, 0.5, a.z + f.y * MAGNET.range);
+        line.position.copy(a);
+        line.lookAt(end);
+        line.scale.set(0.035, 0.035, Math.max(0.01, a.distanceTo(end)));
+        lm.color.copy(col).multiplyScalar(t ? 2 : 0.5);
+        line.visible = true;
+        break;
+      }
+      case 'emp': {
+        ring.position.set(k.pos.x, 0.05, k.pos.z);
+        ring.scale.setScalar(EMP.radius);
+        rm.color.copy(col).multiplyScalar(0.6);
+        rm.opacity = 0.35;
+        ring.rotation.y = this.time * 0.5;
+        ring.visible = true;
+        break;
+      }
       case 'lance': {
         if (this.charge.has(k)) break; // the real sight line is showing
         const a = this.local(k, 0.4, 0.68, 1.1);
@@ -1945,6 +2561,17 @@ export class WeaponSystem {
     for (const h of this.hooks) this.root.remove(h.head, h.cable);
     this.hooks.length = 0;
     this.pendingPulse.length = 0;
+    this.pendingEmp.length = 0;
+    while (this.discs.length) this.removeDisc(this.discs[0]);
+    for (const d of this.drones) {
+      this.root.remove(d.mesh);
+      (d.lamp.material as THREE.Material).dispose();
+    }
+    this.drones.length = 0;
+    for (const c of this.claws) this.root.remove(c.head, c.cable);
+    this.claws.length = 0;
+    this.jam.clear();
+    this.jamFx.clear();
     for (const p of this.pickups) {
       p.active = true;
       p.timer = 0;

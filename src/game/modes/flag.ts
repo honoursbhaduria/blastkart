@@ -41,6 +41,9 @@ export class CaptureCore extends TeamModeBase {
   stats = { grabs: 0, captures: 0, drops: 0, returns: 0, handoffs: 0 };
   private handT = 0;
   private handFrom: Kart | null = null;
+  /** MAGPIE: a kart that just had a core yanked off can't snatch it straight back */
+  private noGrab = new Map<Kart, number>();
+  private prevKnock: ModeContext['weapons']['onKnockLoose'];
 
   private hud: ReturnType<typeof teamWidget> | null = null;
   private carryEl: HTMLElement | null = null;
@@ -53,6 +56,25 @@ export class CaptureCore extends TeamModeBase {
     this.stats = { grabs: 0, captures: 0, drops: 0, returns: 0, handoffs: 0 };
     this.handT = 0;
     this.endT = -1;
+    this.noGrab.clear();
+    // MAGPIE claw yanks a carried core loose, toward the thief (who is on the core's own team, so they can return it)
+    this.prevKnock = ctx.weapons.onKnockLoose;
+    ctx.weapons.onKnockLoose = (a, v) => {
+      this.prevKnock?.(a, v);
+      for (const c of this.cores) {
+        if (c.state !== 'carried' || c.carrier !== v) continue;
+        const dx = a.pos.x - v.pos.x;
+        const dz = a.pos.z - v.pos.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const pull = Math.min(4, d * 0.5);
+        this.drop(c, new THREE.Vector3(v.pos.x + (dx / d) * pull, 0, v.pos.z + (dz / d) * pull), ctx);
+        this.noGrab.set(v, this.time + 1.5);
+        ctx.sound('reel_hit', v.pos);
+        if (v === ctx.player) ctx.toast('CORE YANKED LOOSE!');
+        else if (a === ctx.player) ctx.toast('CORE KNOCKED LOOSE');
+        else if (c.team === teamOf(ctx.player)) ctx.toast('CORE DROPPED — RETURN IT!');
+      }
+    };
     const bases = findBases(ctx.arena);
     this.teamHome = bases;
     this.cores = bases.map((b, t) => this.buildCore(ctx, t, b));
@@ -179,7 +201,7 @@ export class CaptureCore extends TeamModeBase {
       const owner = c.team;
       if (c.state === 'home' || c.state === 'dropped') {
         for (const k of ctx.karts) {
-          if (!k.alive) continue;
+          if (!k.alive || (this.noGrab.get(k) ?? -1) > this.time) continue;
           if (Math.hypot(k.pos.x - c.pos.x, k.pos.z - c.pos.z) > GRAB_R) continue;
           if (teamOf(k) !== owner) {
             this.grab(c, k, ctx);
@@ -339,6 +361,8 @@ export class CaptureCore extends TeamModeBase {
   }
 
   dispose(ctx: ModeContext) {
+    ctx.weapons.onKnockLoose = this.prevKnock;
+    this.noGrab.clear();
     for (const c of this.cores) {
       ctx.scene.remove(c.mesh, c.beam, c.pad, c.timerRing);
       c.beamMat.dispose();

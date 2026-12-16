@@ -1,4 +1,4 @@
-// VORTEX: modern winged kart. Narrow tapering tub with a long nose, twin-element front wing, sculpted side pods
+// DOWNFORCE (internal id "vortex"): modern winged kart. Narrow tapering tub with a long nose, twin-element front wing, sculpted side pods
 // with intakes, rear wing on pylons, double-wishbone corners and mirrors.
 import * as THREE from 'three';
 import { loft, airfoil, sidePlate, rbox, topPlate, type Station } from '../meshKit';

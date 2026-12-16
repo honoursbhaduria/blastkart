@@ -1174,7 +1174,7 @@ button.ld-ev-mode.open .chev, button.ld-ev-map.open .chev { color: var(--blaze);
 /* ================================================================ notification centre (bell, top-right): right-side sheet between the bars */
 .ld .ld-inbox {
   position: absolute; z-index: 6; top: calc(var(--top-h) + 8px); right: max(14px, 1.2vw); bottom: calc(var(--bot-h) + 8px); left: auto;
-  width: min(380px, calc(100vw - 28px)); max-height: none; padding: 0; overflow: hidden;
+  width: min(380px, calc(var(--lw, 100vw) - 28px)); max-height: none; padding: 0; overflow: hidden;
   display: flex; flex-direction: column;
   background: #12151b; border: 1px solid var(--bd); border-top-color: var(--bd-top); border-radius: 10px;
   box-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.7);

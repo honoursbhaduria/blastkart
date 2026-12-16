@@ -10,7 +10,8 @@ export type SfxName =
   | 'nitro' | 'explosion' | 'hit' | 'pickup' | 'wall_hit' | 'kill_confirm' | 'eliminated' | 'respawn'
   | 'countdown_beep' | 'countdown_go' | 'ui_click' | 'ui_hover' | 'match_end' | 'win_stinger'
   | 'harpoon' | 'reel_hit' | 'slick_drop' | 'ignite' | 'lance_charge' | 'lance' | 'mortar' | 'ram_on' | 'ram_hit' | 'lock_on' | 'incoming' | 'item_roll' | 'item_slot' | 'mount_click'
-  | 'drift_tier' | 'boost_kick' | 'ko_slam' | 'heartbeat' | 'crate_break';
+  | 'drift_tier' | 'boost_kick' | 'ko_slam' | 'heartbeat' | 'crate_break'
+  | 'carom' | 'carom_bounce' | 'drone_launch' | 'drone_down' | 'emp_charge' | 'emp' | 'magnet' | 'steal';
 
 export const SFX_NAMES: SfxName[] = [
   'rocket_launch', 'blaster', 'mine_drop', 'mine_beep', 'pulse', 'shield_up', 'shield_hit', 'nitro',
@@ -18,6 +19,7 @@ export const SFX_NAMES: SfxName[] = [
   'countdown_go', 'ui_click', 'ui_hover', 'match_end', 'win_stinger',
   'harpoon', 'reel_hit', 'slick_drop', 'ignite', 'lance_charge', 'lance', 'mortar', 'ram_on', 'ram_hit', 'lock_on', 'incoming', 'item_roll', 'item_slot', 'mount_click',
   'drift_tier', 'boost_kick', 'ko_slam', 'heartbeat', 'crate_break',
+  'carom', 'carom_bounce', 'drone_launch', 'drone_down', 'emp_charge', 'emp', 'magnet', 'steal',
 ];
 
 export type MusicMode = 'menu' | 'game' | 'off';
@@ -905,6 +907,73 @@ export class GameAudio {
         const v = this.voice(pos, 0.9, 0.05, 0.05);
         this.noise(v, { type: 'bandpass', f: 3400, q: 5, dur: 0.03, g: 0.4 });
         this.noise(v, { type: 'bandpass', f: 2200, q: 5, at: 0.06, dur: 0.03, g: 0.3 });
+        return v;
+      }
+      // ---- weapons wave 3
+      case 'carom': {
+        // spring-loaded saw release: metallic twang + rising whirr
+        const v = this.voice(pos, 1.3, 0.2);
+        const d = this.shaper(v.out, 3, v);
+        this.noise(v, { type: 'bandpass', f: 3800, q: 4, dur: 0.04, g: 0.5 });
+        this.tone(v, { type: 'triangle', f: 1240, f2: 1180, dur: 0.35, g: 0.12, vib: [9, 40] }); // blade ring
+        this.tone(v, { type: 'sawtooth', f: 300, f2: 900, sweep: 0.3, a: 0.02, dur: 0.55, g: 0.07, dest: d, vib: [45, 60] }); // whirr
+        this.tone(v, { type: 'sine', f: 160, f2: 70, dur: 0.12, g: 0.4 });
+        return v;
+      }
+      case 'carom_bounce': {
+        const v = this.voice(pos, 1.6, 0.15, 0.1);
+        const d = this.shaper(v.out, 4, v);
+        this.noise(v, { type: 'bandpass', f: 2600, q: 2, dur: 0.06, g: 0.7, dest: d }); // skid on the wall
+        this.tone(v, { type: 'square', f: 1900, f2: 1500, dur: 0.12, g: 0.08 });
+        this.tone(v, { type: 'triangle', f: 2480, dur: 0.3, g: 0.07, vib: [11, 30] }); // ping
+        return v;
+      }
+      case 'drone_launch': {
+        // rotors spin up: buzzing square with fast AM, plus a launch thunk
+        const v = this.voice(pos, 1.1, 0.25);
+        this.tone(v, { type: 'sine', f: 120, f2: 60, dur: 0.15, g: 0.5 });
+        this.tone(v, { type: 'square', f: 90, f2: 210, sweep: 0.5, a: 0.05, hold: 0.3, dur: 0.9, g: 0.05, vib: [32, 18] });
+        this.tone(v, { type: 'sawtooth', f: 180, f2: 420, sweep: 0.5, a: 0.05, hold: 0.3, dur: 0.9, g: 0.04, vib: [27, 30] });
+        this.noise(v, { type: 'bandpass', f: 1200, q: 1.5, a: 0.05, dur: 0.7, g: 0.15 });
+        return v;
+      }
+      case 'drone_down': {
+        const v = this.voice(pos, 1.4, 0.2, 0.1);
+        this.tone(v, { type: 'square', f: 420, f2: 60, sweep: 0.4, dur: 0.5, g: 0.06, vib: [30, 20] }); // rotors die
+        this.noise(v, { type: 'highpass', f: 4000, dur: 0.05, g: 0.4 });
+        for (let i = 0; i < 4; i++) this.noise(v, { type: 'bandpass', f: rnd(3000, 6000), q: 4, at: rnd(0.02, 0.25), dur: 0.03, g: 0.15 });
+        return v;
+      }
+      case 'emp_charge': {
+        const v = this.voice(pos, 1.0, 0.1, 0.02);
+        this.tone(v, { type: 'sawtooth', f: 60, f2: 240, sweep: 0.35, a: 0.03, dur: 0.38, g: 0.12, vib: [50, 25] }); // capacitor whine + mains buzz
+        for (let i = 0; i < 6; i++) this.noise(v, { type: 'highpass', f: rnd(3000, 7000), at: rnd(0, 0.33), dur: 0.02, g: 0.2 });
+        return v;
+      }
+      case 'emp': {
+        // dry electrical snap, then a falling buzz: everything powers down
+        const v = this.voice(pos, 0.9, 0.3);
+        const d = this.shaper(v.out, 4, v);
+        this.noise(v, { type: 'highpass', f: 2500, dur: 0.06, g: 0.8, dest: d });
+        this.tone(v, { type: 'square', f: 220, f2: 40, sweep: 0.8, dur: 0.9, g: 0.12, dest: d, vib: [60, 30] });
+        this.tone(v, { type: 'sine', f: 3300, f2: 200, sweep: 0.6, dur: 0.7, g: 0.08 });
+        this.tone(v, { type: 'sine', f: 70, f2: 35, dur: 0.4, g: 0.5 });
+        return v;
+      }
+      case 'magnet': {
+        // claw launch: solenoid clack + humming magnet
+        const v = this.voice(pos, 1.2, 0.2);
+        this.noise(v, { type: 'bandpass', f: 1800, q: 3, dur: 0.04, g: 0.6 });
+        this.tone(v, { type: 'square', f: 100, dur: 0.35, hold: 0.15, g: 0.05, vib: [50, 6] }); // 50 Hz hum
+        this.tone(v, { type: 'sine', f: 600, f2: 1400, sweep: 0.15, dur: 0.2, g: 0.1 }); // cable zip
+        return v;
+      }
+      case 'steal': {
+        const v = this.voice(pos, 1.4, 0.15, 0.05);
+        this.noise(v, { type: 'bandpass', f: 2600, q: 3, dur: 0.04, g: 0.5 }); // clamp
+        this.tone(v, { type: 'triangle', f: midi(76), at: 0.05, dur: 0.12, g: 0.12 });
+        this.tone(v, { type: 'triangle', f: midi(83), at: 0.13, dur: 0.18, g: 0.12 }); // "got it"
+        this.tone(v, { type: 'sine', f: 180, f2: 90, dur: 0.15, g: 0.35 });
         return v;
       }
       case 'win_stinger': {

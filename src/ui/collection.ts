@@ -20,6 +20,7 @@ import { notify } from './notify';
 import { shardBurst, uiSfx } from './rewardFx';
 import { mountChallengeList } from './challenges';
 import { cancelPendingThumbs, onThumbReady, requestThumb, spinView, thumbKey, type ThumbFrame } from './thumbs3d';
+import { THUMB_FRAME } from './thumbIds';
 import {
   BUNDLES,
   CATEGORIES,
@@ -74,7 +75,12 @@ function commitLook() {
 }
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+/** Full number up to 999,999; compact above (1.2M, 25M) so big wallets never overflow their boxes. */
+const fmt = (n: number) => {
+  const v = Number.isFinite(n) ? Math.round(n) : 0;
+  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toFixed(Math.abs(v) >= 1e7 ? 0 : 1).replace(/\.0$/, '')}M`;
+  return v.toLocaleString('en-US');
+};
 const ico = (svg: string, cls = '') => `<span class="cx-ico ${cls}">${svg}</span>`;
 const lockSvg =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M6 10V7.5a6 6 0 0 1 12 0V10h1.5a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19.5 22h-15A1.5 1.5 0 0 1 3 20.5v-9A1.5 1.5 0 0 1 4.5 10zm3 0h6V7.5a3 3 0 0 0-6 0zm1.6 4.2h2.8v4.2h-2.8z"/></svg>';
@@ -530,7 +536,8 @@ export function itemThumb(key: string, opts: { skeleton?: boolean; frame?: Thumb
   const hit = findCatalogItem(key);
   if (!hit) return '';
   if (hit.cat.id === 'victory') return victoryArt(hit.item.id);
-  const frame = FRAME[hit.cat.id] && (opts.frame ?? FRAME[hit.cat.id]);
+  // THUMB_FRAME also covers karts + drivers (pre-rendered by npm run thumbs:build)
+  const frame = THUMB_FRAME[hit.cat.id] && (opts.frame ?? THUMB_FRAME[hit.cat.id]);
   if (!frame) return svgThumb(key);
   /** skeleton: shop / buy / unlock show a shimmer while the render lands, never the flat SVG */
   const art = opts.skeleton ? '<i class="cx-sk"></i>' : svgThumb(key);
@@ -538,21 +545,21 @@ export function itemThumb(key: string, opts: { skeleton?: boolean; frame?: Thumb
     thumbHooked = true;
     onThumbReady((tk, url) => {
       document.querySelectorAll(`[data-tk="${hashKey(tk)}"]`).forEach((el) => {
-        el.outerHTML = `<img class="cx-img" src="${url}" alt="" draggable="false">`;
+        el.outerHTML = `<img class="cx-img" src="${url}" alt="" draggable="false" decoding="async" loading="lazy">`;
       });
     });
   }
   const look = { ...lookFromSettings(settings()), [hit.cat.field]: hit.item.id };
   const tk = thumbKey(key, look, frame);
   const url = requestThumb(tk, look, frame);
-  return url ? `<img class="cx-img" src="${url}" alt="" draggable="false">` : `<span class="cx-3d" data-tk="${hashKey(tk)}">${art}</span>`;
+  return url ? `<img class="cx-img" src="${url}" alt="" draggable="false" decoding="async" loading="lazy">` : `<span class="cx-3d" data-tk="${hashKey(tk)}">${art}</span>`;
 }
 
 /** Victory animation poster (a real render of the pose on the player's kart, victory.ts); shimmer until it lands. */
 function victoryArt(id: string): string {
   const tag = `vp${hashKey(id + JSON.stringify(lookFromSettings(settings())))}`;
   victoryPoster(id, lookFromSettings(settings())).then(
-    (url) => document.querySelectorAll(`[data-vp="${tag}"]`).forEach((el) => (el.outerHTML = `<img class="cx-img vp" src="${url}" alt="" draggable="false">`)),
+    (url) => document.querySelectorAll(`[data-vp="${tag}"]`).forEach((el) => (el.outerHTML = `<img class="cx-img vp" src="${url}" alt="" draggable="false" decoding="async">`)),
     () => document.querySelectorAll(`[data-vp="${tag}"]`).forEach((el) => (el.innerHTML = svgThumb(`victory:${id}`))),
   );
   return `<span class="cx-3d" data-vp="${tag}"><i class="cx-sk"></i></span>`;

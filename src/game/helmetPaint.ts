@@ -223,6 +223,128 @@ export function paintSignatureHelmet(g: CanvasRenderingContext2D, design: string
       hband(c.paint, 0.86, 0.9);
       break;
     }
+    case 'vanguard': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      // armour panel lines + forehead chevron + dark lower plates
+      g.fillStyle = K;
+      for (const u of [0.1, 0.4, 0.6, 0.9]) g.fillRect(U(u) - 1.5, 0.05 * H, 3, 0.8 * H);
+      hband(K, 0.18, 0.19);
+      poly(c.paint, [[0.18, 0.08], [0.25, 0.3], [0.32, 0.08], [0.29, 0.08], [0.25, 0.22], [0.21, 0.08]]);
+      hband(c.accent, 0.72, 1);
+      hband(c.paint, 0.7, 0.72);
+      break;
+    }
+    case 'sentinel': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      // cross: a vertical crown band and a horizontal brow band, dark face below the slit
+      vband(c.paint, 0.25, 40, 0, 0.42);
+      vband(c.paint, 0.75, 40, 0, 0.9);
+      hband(c.paint, 0.34, 0.4);
+      poly(K, [[0.12, 0.47], [0.38, 0.47], [0.36, 0.86], [0.14, 0.86]]);
+      hband(c.accent, 0.86, 1);
+      break;
+    }
+    case 'tilthelm': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      // heraldic quartering: paint on two opposite quarters, gold edge lines
+      g.fillStyle = c.paint;
+      g.fillRect(U(0.25), 0, U(0.25), 0.42 * H);
+      g.fillRect(U(0.75), 0.42 * H, U(0.25), 0.58 * H);
+      g.fillRect(0, 0.42 * H, U(0.25), 0.58 * H);
+      vband(G, 0.25, 4, 0, 1);
+      vband(G, 0.75, 4, 0, 1);
+      hband(G, 0.415, 0.425);
+      break;
+    }
+    case 'lupine': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      // angular fur bands sweeping back from the snout
+      for (const [u0, dir] of [[0.25, 1], [0.25, -1], [1.25, -1]] as const)
+        for (let k = 0; k < 4; k++) {
+          const y = 0.2 + k * 0.16;
+          poly(k % 2 ? K : c.paint, [[u0 + dir * 0.06, y], [u0 + dir * (0.42 - k * 0.04), y + 0.04], [u0 + dir * 0.08, y + 0.08]]);
+        }
+      hband(K, 0.86, 1);
+      break;
+    }
+    case 'alpine': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      vband(c.paint, 0.25, 30, 0, 0.3);
+      vband(c.paint, 0.75, 30, 0, 0.8);
+      hband(c.paint, 0.74, 0.8);
+      hband(K, 0.8, 1);
+      for (const u of sides) num(u, 0.55, 44, L, K);
+      break;
+    }
+    case 'breacher': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      // subdued: hook-and-loop patches, a thin paint ID band at the back
+      for (const u of [0.0, 0.5, 1.0]) poly(K, [[u - 0.05, 0.38], [u + 0.05, 0.38], [u + 0.05, 0.5], [u - 0.05, 0.5]]);
+      vband(c.paint, 0.75, 46, 0.3, 0.42);
+      hband(c.accent, 0.84, 1);
+      break;
+    }
+    case 'orbit': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      hband(c.paint, 0.62, 0.68);
+      hband(K, 0.68, 0.7);
+      vband(c.paint, 0.75, 30, 0.1, 0.6);
+      num(0.75, 0.35, 44, L, K);
+      break;
+    }
+    case 'halcyon': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      // single fine pop line tracing the visor and running back along each side
+      hband(c.pop, 0.37, 0.38);
+      hband(c.paint, 0.6, 0.64);
+      vband(K, 0.75, 6, 0, 0.6);
+      hband(K, 0.86, 1);
+      break;
+    }
+    case 'plateback': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      // alternating plate colours down the back
+      for (let k = 0; k < 4; k++) {
+        g.fillStyle = k % 2 ? c.paint : c.accent;
+        g.fillRect(U(0.55), (0.18 + k * 0.12) * H, U(0.4), 0.12 * H);
+      }
+      vband(c.paint, 0.25, 30, 0, 0.36);
+      hband(K, 0.82, 1);
+      break;
+    }
+    case 'jetstream': {
+      g.fillStyle = c.base;
+      g.fillRect(0, 0, W, H);
+      // squadron-style side flash: a long paint bolt with a dark edge, both sides
+      for (const [u0, dir] of [[0.32, 1], [0.18, -1], [1.18, -1]] as const) {
+        poly(K, [[u0, 0.3], [u0 + dir * 0.2, 0.34], [u0 + dir * 0.14, 0.42], [u0 + dir * 0.4, 0.5], [u0 + dir * 0.18, 0.48], [u0 + dir * 0.24, 0.4], [u0, 0.42]]);
+        poly(c.paint, [[u0, 0.32], [u0 + dir * 0.18, 0.35], [u0 + dir * 0.12, 0.42], [u0 + dir * 0.36, 0.49], [u0 + dir * 0.19, 0.46], [u0 + dir * 0.22, 0.4], [u0, 0.4]]);
+      }
+      hband(c.accent, 0.8, 1);
+      break;
+    }
+    case 'grid88': {
+      // original retro scheme: white lid, a broad paint brow band edged with fine accent lines, crown disc
+      g.fillStyle = '#e8e6df';
+      g.fillRect(0, 0, W, H);
+      hband(c.paint, 0.24, 0.34);
+      hband(c.accent, 0.215, 0.23);
+      hband(c.accent, 0.345, 0.36);
+      hband(c.paint, 0.0, 0.08);
+      hband(c.accent, 0.62, 0.66);
+      for (const u of [0, 0.5, 1]) num(u, 0.5, 46, L, K);
+      swatchBase = '#e8e6df';
+      break;
+    }
     case 'sovereign': {
       swatchBase = K;
       g.fillStyle = '#121317';

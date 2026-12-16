@@ -8,7 +8,7 @@
   animation: pp-fade var(--t-med) var(--ease-out) both;
 }
 .pp-card {
-  position: relative; width: 30em; max-width: 100%; max-height: calc(100vh - 4em); display: flex; flex-direction: column;
+  position: relative; width: 30em; max-width: 100%; max-height: calc(var(--lh, 100vh) - 4em); display: flex; flex-direction: column;
   border-radius: var(--r-xl); outline: none; overflow: hidden; border: var(--bd-w-strong) solid var(--bd); border-top-color: var(--bd-top);
   background: var(--bg-1); box-shadow: var(--sh-modal);
   animation: pp-in var(--t-slow) var(--ease-out) both;

@@ -20,6 +20,8 @@ export interface MapDef {
     hemi: { sky: string; ground: string; intensity: number };
     exposure: number;
     envIntensity: number;
+    /** Optional bloom look (linear-HDR threshold, strength before the player's glare setting). Default: render.ts DEFAULT_BLOOM. */
+    bloom?: { strength: number; threshold: number; radius: number };
   };
   /** Suggested pickup crate positions (>= 10), inside the arena and clear of boxes. */
   pickups: [number, number][];

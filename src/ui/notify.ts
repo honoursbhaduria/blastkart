@@ -183,7 +183,13 @@ function load(): InboxItem[] {
     items = [];
   }
   if (!Array.isArray(items)) items = [];
-  if (!localStorage.getItem(SEEDED)) {
+  let seeded = true;
+  try {
+    seeded = !!localStorage.getItem(SEEDED);
+  } catch {
+    /* storage blocked: no seeded inbox */
+  }
+  if (!seeded) {
     const now = Date.now();
     const h = 3600e3;
     items.push(

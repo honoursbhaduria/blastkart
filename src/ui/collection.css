@@ -86,7 +86,7 @@
 .cx-rtag.r-legendary { border-color: #ffe08a; background: var(--gold); color: #2a1a02; }
 
 /* ------------------------------------------------------------------ collection */
-.cx-collection .cx-box { width: min(1680px, calc(100vw - 48px)); height: min(980px, calc(100vh - 40px)); display: flex; flex-direction: column; overflow: hidden; }
+.cx-collection .cx-box { width: min(1680px, calc(var(--lw, 100vw) - 48px)); height: min(980px, calc(var(--lh, 100vh) - 40px)); display: flex; flex-direction: column; overflow: hidden; }
 .cx-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 37%) 1fr; gap: 18px; padding: 0 18px 18px; }
 /* lit studio stage: key light from above, warm floor pool, cool rim at the edges */
 .cx-stage { position: relative; border-radius: var(--cx-r); overflow: hidden; border: 2px solid var(--bd); border-top-color: var(--bd-top);
@@ -233,7 +233,7 @@
 .cx-paint.compact .cx-sv { height: 96px; }
 
 /* ------------------------------------------------------------------ confirm */
-.cx-confirm .cx-box { width: min(460px, calc(100vw - 40px)); padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.cx-confirm .cx-box { width: min(460px, calc(var(--lw, 100vw) - 40px)); padding: 24px; display: flex; flex-direction: column; gap: 18px; }
 .cx-confirm-art { --rc: var(--r-common); --tint: rgba(125, 135, 150, 0.12); height: 156px; border-radius: var(--r-lg); display: grid; place-items: center; padding: 16px; border: 2px solid var(--rc);
   background: var(--bg-well); }
 .cx-confirm-art > svg { height: 100%; width: auto; max-width: 100%; }
@@ -256,7 +256,7 @@
 .cx-coin svg { width: 100%; height: 100%; display: block; }
 
 /* ------------------------------------------------------------------ shop */
-.cx-shop .cx-box { width: min(1240px, calc(100vw - 48px)); max-height: calc(100vh - 40px); display: flex; flex-direction: column; overflow: hidden; }
+.cx-shop .cx-box { width: min(1240px, calc(var(--lw, 100vw) - 48px)); max-height: calc(var(--lh, 100vh) - 40px); display: flex; flex-direction: column; overflow: hidden; }
 .cx-shop-body { overflow-y: auto; padding: 0 26px 26px; scrollbar-width: thin; scrollbar-color: var(--bd-hot) transparent; }
 .cx-sec { display: flex; align-items: baseline; gap: 14px; margin: 22px 2px 12px; }
 .cx-sec:first-child { margin-top: 4px; }
@@ -315,7 +315,7 @@
 .cx-pack em { position: absolute; top: 14px; right: 14px; height: 22px; padding: 0 8px; border-radius: var(--r-xs); display: inline-flex; align-items: center; border: 1.5px solid var(--bd); font: 600 12px/1 var(--font-label); font-style: normal; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-dim); }
 
 /* ------------------------------------------------------------------ daily drop */
-.cx-daily .cx-box { width: min(1120px, calc(100vw - 48px)); max-height: calc(100vh - 40px); display: flex; flex-direction: column; overflow: hidden; }
+.cx-daily .cx-box { width: min(1120px, calc(var(--lw, 100vw) - 48px)); max-height: calc(var(--lh, 100vh) - 40px); display: flex; flex-direction: column; overflow: hidden; }
 .cx-daily-body { display: grid; grid-template-columns: 1fr 330px; gap: 16px; padding: 0 20px 20px; min-height: 0; overflow-y: auto; }
 .cx-drop { border-radius: var(--r-lg); padding: 16px; display: flex; flex-direction: column; align-items: center; border: 2px solid var(--bd); border-top-color: var(--bd-top);
   background: #1a1f27; }
@@ -428,7 +428,7 @@
 @media (max-height: 800px) {
   .cx-head { padding: 14px 18px 12px 24px; }
   .cx-title h2 { font-size: 36px; }
-  .cx-collection .cx-box { height: calc(100vh - 24px); width: calc(100vw - 24px); }
+  .cx-collection .cx-box { height: calc(var(--lh, 100vh) - 24px); width: calc(var(--lw, 100vw) - 24px); }
   .cx-slot { padding: 8px 10px; }
   .cx-sv { height: 120px; }
   .cx-detail { padding: 10px 12px 10px 18px; }
@@ -538,7 +538,7 @@
 /* ====================================================================== shop v2 (step 53): a game store, not a product grid
    Slanted tabs (selected = solid blaze), a hero offer on a rarity-tinted solid backdrop with a big cropped emblem,
    daily deal cards tinted by rarity (solid), slanted number-plate prices. No gradients, pills, glow or white hover borders. */
-.sh .cx-box { width: min(1280px, calc(100vw - 48px)); height: min(900px, calc(100vh - 40px)); max-height: none; }
+.sh .cx-box { width: min(1280px, calc(var(--lw, 100vw) - 48px)); height: min(900px, calc(var(--lh, 100vh) - 40px)); max-height: none; }
 .sh-head { flex: none; display: flex; align-items: center; gap: 24px; padding: 20px 20px 12px 32px; }
 .sh-head h2 { margin: 0; font: italic 900 56px/0.9 var(--font-display); text-transform: uppercase; letter-spacing: 0.005em; }
 .sh-clock { display: flex; flex-direction: column; gap: 6px; padding-left: 24px; border-left: 1px solid var(--bd); }
@@ -673,7 +673,7 @@
 /* ====================================================================== buy modal (.bm) + UNLOCKED moment (.ul) */
 .bm .cx-scrim, .ul .cx-scrim { background: rgba(5, 6, 9, 0.78); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .bm .cx-box {
-  width: min(880px, calc(100vw - 48px)); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: stretch; overflow: hidden;
+  width: min(880px, calc(var(--lw, 100vw) - 48px)); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: stretch; overflow: hidden;
   border-radius: 10px; border-width: 1px; background: var(--bg-1);
   clip-path: polygon(0 0, calc(100% - 24px) 0, 100% 24px, 100% 100%, 24px 100%, 0 calc(100% - 24px));
 }
@@ -767,7 +767,7 @@
 .sh-card.own:not(.eq) .sh-art { opacity: 0.8; }
 .sh-card.eq .sh-plate.own b { color: var(--text); }
 
-.bm .cx-box { width: min(1040px, calc(100vw - 48px)); grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+.bm .cx-box { width: min(1040px, calc(var(--lw, 100vw) - 48px)); grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
 .bm-stage { min-height: 480px; place-items: stretch; }
 .bm-stage::before { display: none; }
 .bm-floor { position: absolute; left: 0; right: 0; bottom: 0; height: 24%; background: rgba(255, 255, 255, 0.035); border-top: 1px solid rgba(255, 255, 255, 0.06); }
@@ -818,3 +818,30 @@
 .ul.done .ul-burst { animation: none; opacity: 0.18; }
 @media (prefers-reduced-motion: reduce) { .ul-burst { animation: none; opacity: 0.18; } }
 .ul-acts { position: relative; }
+
+/* currency packs: never overflow — scale amounts with the card, keep coin art inside its box */
+.sh-packs { grid-template-columns: repeat(auto-fit, minmax(clamp(150px, 15vw, 220px), 1fr)) !important; }
+.sh-card.pack { min-width: 0; overflow: hidden; container-type: inline-size; }
+.sh-card.pack .sh-art { overflow: hidden; }
+.sh-card.pack .sh-art svg, .sh-pack-art svg { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; }
+.sh-pack-art { overflow: hidden; min-height: 0; }
+.sh-amt { font-size: clamp(24px, 17cqi, 40px) !important; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: clip; }
+.sh-card.pack .sh-plate { max-width: 100%; white-space: nowrap; }
+.sh-card.pack [class*="bonus"], .sh-card.pack .sh-tag { max-width: calc(100% - 16px); white-space: nowrap; overflow: hidden; }
+
+/* DAILY DROP: never scrolls — everything scales to fit the viewport height */
+.cx-daily .cx-box { height: min(calc(var(--lh, 100vh) - 40px), 860px); max-height: calc(var(--lh, 100vh) - 40px); }
+.cx-daily-body { flex: 1; overflow: hidden !important; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.cx-daily-body > * { min-height: 0; overflow: hidden; }
+.cx-daily .cx-drop { display: flex; flex-direction: column; min-height: 0; }
+.cx-daily .cx-cal { flex: none; }
+.cx-daily .cx-crate { width: clamp(170px, 26vh, 300px); height: clamp(150px, 23vh, 266px); }
+.cx-daily .cx-chal { display: flex; flex-direction: column; min-height: 0; }
+.cx-daily .cx-chal-list { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 8px; overflow: hidden; }
+@media (max-height: 820px) {
+  .cx-daily .cx-head { padding-top: 10px; padding-bottom: 8px; }
+  .cx-daily-body { gap: 12px; padding: 0 16px 14px; }
+  .cx-daily .cx-day { padding-top: 6px; padding-bottom: 6px; }
+  .cx-daily .cx-chal-list > * { padding-top: 8px !important; padding-bottom: 8px !important; }
+}
+@media (max-height: 700px) { .cx-daily .cx-day-ico { transform: scale(0.8); } }

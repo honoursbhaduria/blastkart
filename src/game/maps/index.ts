@@ -5,6 +5,9 @@ import { STADIUM } from './stadium';
 import { HARBOR } from './harbor';
 import { FOUNDRY } from './foundry';
 import { DESERT } from './desert';
+import { SLUICE } from './sluice';
+import { TIDEBREAK } from './tidebreak';
+import { JUNCTION } from './junction';
 
 export type { MapDef } from './types';
 
@@ -34,7 +37,7 @@ export const PROVING_GROUNDS: MapDef = {
   update: (_dt, time) => updateProvingSurrounds(time),
 };
 
-export const MAPS: MapDef[] = [PROVING_GROUNDS, STADIUM, FOUNDRY, HARBOR, DESERT];
+export const MAPS: MapDef[] = [PROVING_GROUNDS, STADIUM, FOUNDRY, HARBOR, DESERT, SLUICE, TIDEBREAK, JUNCTION];
 
 export function getMap(id: string | undefined): MapDef {
   return MAPS.find((m) => m.id === id) ?? MAPS[0];
