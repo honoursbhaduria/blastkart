@@ -282,10 +282,18 @@ export function yawToCentre(x: number, z: number) {
 export function skyDome(radius: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
   const tex = canvasTex(2048, 1024, draw, { wrap: false });
   tex.wrapS = THREE.RepeatWrapping;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false });
+  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false, depthTest: false });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 24), mat);
   mesh.renderOrder = -10;
   mesh.frustumCulled = false;
+  // The dome must never fall outside the camera's far plane (700): a 900 m dome left a round black hole
+  // straight overhead. Keep it centred on the camera and shrunk to fit; depthTest off so it always sits behind.
+  const fit = Math.min(1, 600 / radius);
+  mesh.onBeforeRender = (_r, _s, cam) => {
+    mesh.position.copy(cam.position);
+    mesh.scale.setScalar(fit);
+    mesh.updateMatrixWorld();
+  };
   return mesh;
 }
 
