@@ -287,3 +287,6 @@
   @keyframes nt-fade { from { opacity: 0; } }
   @keyframes nt-fade-out { to { opacity: 0; } }
 }
+
+/* While a modal popup is open, toasts slide under it instead of covering its content. */
+:root:has(.pp) .nt-stack { z-index: 40; opacity: 0.55; }
