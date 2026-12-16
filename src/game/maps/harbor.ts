@@ -778,10 +778,11 @@ export const HARBOR: MapDef = {
     hdr: '/assets/env/sky_1k.hdr',
     background: '#9cc3e0',
     fog: { color: '#b9cfe0', near: 150, far: 620 },
-    sun: { color: '#fff1dc', intensity: 3.3, dir: [0.42, 0.8, 0.42] },
-    hemi: { sky: '#cfe3ff', ground: '#5d5a54', intensity: 0.4 },
-    exposure: 1.0,
-    envIntensity: 0.9,
+    // glare pass: pale sunlit concrete washed out to white (sun 3.3, env 0.9, exposure 1.0)
+    sun: { color: '#fff1dc', intensity: 2.9, dir: [0.42, 0.8, 0.42] },
+    hemi: { sky: '#cfe3ff', ground: '#5d5a54', intensity: 0.38 },
+    exposure: 0.93,
+    envIntensity: 0.68,
   },
   pickups: [
     [0, 0], [0, 20], [-26, 40], [24, 45], [-52, 24], [52, 8], [-30, -24], [20, -32], [-2, -38], [-50, -48], [50, -52], [30, 10], [-22, 14], [0, 54], [-54, -2], [48, -27],

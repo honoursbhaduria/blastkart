@@ -70,14 +70,15 @@ Object.assign(S, {
     // ION bastion + the casemate tunnel mouth, sea behind
     hero: { pos: [40, 8, -46], look: [74, 4, -2], fov: 50 },
     card: { pos: [50, 4, -4], look: [32, 3, -14], fov: 42 },
-    tall: { pos: [22, 7, -40], look: [62, 8, 0], fov: 56 },
+    tall: { pos: [46, 7, -40], look: [72, 6, 0], fov: 56 }, // clear of the headland mass
     karts: [[40, -12, -1.6, 1], [46, -18, -1.4, 0], [52, -8, -1.7, 1]],
   },
   junction: {
     // lit tunnel mouth and the viaduct underpass
     hero: { pos: [50, 9, -60], look: [20, 4, -36], fov: 50 },
     card: { pos: [62, 4, -36], look: [62, 3, -14], fov: 42 },
-    tall: { pos: [26, 6, -56], look: [0, 5, -62], fov: 56 },
+    // out in the open south-east quadrant, looking up the lit chevrons into the east tunnel mouth (not under a deck)
+    tall: { pos: [72, 7, -50], look: [62, 3, -16], fov: 56 },
     karts: [[60, -26, 0, 0], [64, -30, 0.1, 1], [30, -50, -1.6, 1]],
   },
 });

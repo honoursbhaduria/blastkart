@@ -876,10 +876,11 @@ export const DESERT: MapDef = {
     hdr: '/assets/env/sky_1k.hdr',
     background: '#e7c9a0',
     fog: { color: '#e2c49c', near: 110, far: 460 },
-    sun: { color: '#ffe0b5', intensity: 3.7, dir: [0.3, 0.9, -0.32] },
-    hemi: { sky: '#ffe9c9', ground: '#a0704a', intensity: 0.45 },
-    exposure: 1.0,
-    envIntensity: 0.75,
+    // glare pass: bright sand under a 3.7 sun clipped to white; keep the heat, lose the blow-out
+    sun: { color: '#ffe0b5', intensity: 3.25, dir: [0.3, 0.9, -0.32] },
+    hemi: { sky: '#ffe9c9', ground: '#a0704a', intensity: 0.42 },
+    exposure: 0.94,
+    envIntensity: 0.62,
   },
   pickups: [
     [0, 14], [0, -16], [-22, -4], [20, 0], [-28, 18], [-52, 28], [-30, 52], [34, -21], [40, -6], [52, 18], [16, 52], [-50, -36], [2, -52], [-24, -38], [50, -16], [-6, 40],

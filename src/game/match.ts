@@ -1061,7 +1061,10 @@ export class Match {
       cause,
       place,
       teamColor: this.runner.mode.teams > 0 ? this.runner.kartColor(P) : null,
+      side: killer ? this.screenSide(killer.pos) : 0,
+      killerStreak: killer ? (this.lifeKOs.get(killer) ?? 0) : 0,
     });
+    this.o.look.fx.dmgDirAmt = 0; // the takeover replaces the edge arc (no stray red sliver in a corner)
     this.deathKiller = killer;
     this.nemesis = killer;
     if (killer) this.killedBy.add(killer);
@@ -1244,6 +1247,12 @@ export class Match {
     }
     this.modeLineTxt = t;
     return t;
+  }
+
+  /** -1 / 1: which half of the screen `p` is on (camera space). */
+  private screenSide(p: THREE.Vector3) {
+    _v.copy(p).applyMatrix4(this.chase.camera.matrixWorldInverse);
+    return _v.x < 0 ? -1 : 1;
   }
 
   private setDamageDir(from: THREE.Vector3, amount: number) {
