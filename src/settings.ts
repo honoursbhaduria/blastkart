@@ -94,7 +94,7 @@ const DEFAULTS: Settings = {
   music: 0.5,
   sfx: 0.9,
   bots: 7,
-  difficulty: 1,
+  difficulty: 2,
   duration: 720,
   map: 'random',
   mode: 'ffa',
@@ -115,8 +115,8 @@ const DEFAULTS: Settings = {
   victory: DEFAULT_VICTORY,
   bodyLooks: {},
   driverModel: '',
-  gfxPreset: 'auto',
-  gfxTier: 'high',
+  gfxPreset: 'medium',
+  gfxTier: 'medium',
   shadows: 'high',
   bloom: 'normal',
   glare: 50,
@@ -140,12 +140,21 @@ export function loadSettings(): Settings {
         s.gfxPreset = saved.quality;
         applyGfxTier(s, saved.quality);
       }
+      // one-time defaults update (2026-12): bot skill ACE (3rd level) and Medium graphics for existing saves too
+      if (saved && !saved.defaultsV2) {
+        s.difficulty = 2;
+        s.gfxPreset = 'medium';
+        applyGfxTier(s, 'medium');
+      }
+      (s as unknown as Record<string, unknown>).defaultsV2 = true;
       return sanitizeSettings(s);
     }
   } catch {
     /* ignore */
   }
   const s: Settings = { ...DEFAULTS, bodyLooks: {} };
+  applyGfxTier(s, 'medium');
+  (s as unknown as Record<string, unknown>).defaultsV2 = true;
   s.name = 'Pilot' + Math.floor(100 + Math.random() * 900);
   const p0 = Math.floor(Math.random() * 5);
   s.paint = PAINTS[p0];
