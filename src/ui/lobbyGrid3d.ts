@@ -29,8 +29,8 @@ export interface GridSeat {
 }
 
 const ROLL_S = 1.3;
-/** seats per side on camera (the rest stay on the cards): keeps 5v5+ around 150 draw calls */
-const MAX_SHOWN = 5;
+/** seats per side on camera (the rest stay on the cards): keeps 8v8 at about 140 draw calls */
+const MAX_SHOWN = 4;
 const TEAM_COL = [0xff5a14, 0x3cc4f0];
 /** face-off rows: BLAZE at -x facing +x, ION at +x facing -x, nose to nose across the centre line */
 const ROW_X = 2.75;
@@ -89,8 +89,10 @@ function bakeKart(look: KartLook) {
     const mat0 = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     const mat = head0 && mat0 === head0 ? head! : mat0;
     let g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-    for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+    for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'color') g.deleteAttribute(name);
     if (!g.attributes.normal) g.computeVertexNormals();
+    // vertex-coloured materials (the kart's AO / paint tint) read black without the attribute: default it to white
+    if ((mat as THREE.MeshStandardMaterial).vertexColors && !g.attributes.color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((g.attributes.position.count) * 2), 2));
     g.applyMatrix4(mesh.matrixWorld);
     // a mirrored transform flips the winding: keep faces pointing out
@@ -100,7 +102,7 @@ function bakeKart(look: KartLook) {
       const nor = flipped.attributes.normal;
       const uv = flipped.attributes.uv;
       for (let i = 0; i < pos.count; i += 3) {
-        for (const a of [pos, nor, uv]) {
+        for (const a of [pos, nor, uv, flipped.attributes.color].filter(Boolean)) {
           const s = a.itemSize;
           for (let k = 0; k < s; k++) {
             const t = a.array[(i + 1) * s + k];
@@ -112,7 +114,8 @@ function bakeKart(look: KartLook) {
       g.dispose();
       g = flipped;
     }
-    const key = mat.uuid;
+    // same material + same attribute set merge together (vertex-coloured parts stay apart from plain ones)
+    const key = `${mat.uuid}|${Object.keys(g.attributes).sort().join(',')}`;
     let gr = groups.get(key);
     if (!gr) groups.set(key, (gr = { mat, geos: [] }));
     gr.geos.push(g);
