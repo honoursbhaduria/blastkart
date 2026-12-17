@@ -71,6 +71,8 @@ export interface ScoreRow {
   kills: number;
   deaths: number;
   score: number;
+  /** damage dealt (server tally from victims' hit reports); absent from older servers */
+  dmg?: number;
   /** versus rooms only */
   team?: number;
 }
@@ -132,6 +134,7 @@ export type Vec3 = [number, number, number];
 
 export interface FireEvent { type: 'fire'; weapon: ItemId; origin: Vec3; dir: Vec3; targetId?: number }
 /** Sent by the attacker; the victim applies the damage locally. */
+/** sent by the VICTIM (or the host for a bot it drives): damage taken from attackerId since the last report */
 export interface HitEvent { type: 'hit'; attackerId: number; victimId: number; dmg: number; weapon?: ItemId }
 /** Sent by the VICTIM when it dies (server only accepts kill where sender == victimId). killerId -1 = self/environment. */
 export interface KillEvent { type: 'kill'; killerId: number; victimId: number; weapon: ItemId | 'wall' }

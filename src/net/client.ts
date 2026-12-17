@@ -362,6 +362,8 @@ export class RemoteKartSync {
   private out: InterpOut = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, st: 0, s: null as unknown as NetState, extrap: 0 };
   /** kill events seen ahead of the (delayed) snapshots: kart id -> performance.now() deadline */
   private dead = new Map<number, number>();
+  /** last apply() time per kart (ms): frame dt for the body-motion springs */
+  private lastApply = new Map<number, number>();
   /** dev overlay (?netdebug): rendered vs reported speed per remote */
   private dbg: { el: HTMLDivElement; rows: Map<number, { name: string; v: number; rep: number; ex: number }>; at: number } | null = null;
 
@@ -405,6 +407,7 @@ export class RemoteKartSync {
   remove(id: number) {
     this.interp.remove(id);
     this.dead.delete(id);
+    this.lastApply.delete(id);
   }
 
   /**
@@ -420,6 +423,7 @@ export class RemoteKartSync {
     for (const u of this.offUnsubs) u();
     this.interp.clear();
     this.dead.clear();
+    this.lastApply.clear();
     this.dbg?.el.remove();
     this.dbg = null;
   }
@@ -462,6 +466,10 @@ export class RemoteKartSync {
     kart.wheelSpin += Math.abs(moved) < 5 ? moved / 0.15 : 0;
     const rollT = THREE.MathUtils.clamp(-kart.steerVis * fwd * 0.012, -0.08, 0.08);
     kart.roll += (rollT - kart.roll) * Math.min(1, dt * 6);
+    // real frame time: recoil pitch and hit wobble settle at the same pace on a 30 fps phone and a 144 Hz screen
+    const last = this.lastApply.get(kart.id);
+    this.lastApply.set(kart.id, now);
+    kart.remoteVisualTick(last === undefined ? dt : Math.max(0, (now - last) / 1000));
     kart.mesh.root.visible = kart.alive;
     kart.applyVisuals();
     if (this.dbg) this.debugRow(kart, prevPosX, prevPosZ, now, o.extrap);

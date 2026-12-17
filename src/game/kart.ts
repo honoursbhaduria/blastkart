@@ -204,6 +204,8 @@ export class Kart {
   alive = true;
   respawnTimer = 0;
   kills = 0;
+  /** online: damage dealt per the server's tally (score rows); undefined offline / older server */
+  netDmg?: number;
   deaths = 0;
   score = 0;
   item: import('./items').ItemId | null = null;
@@ -417,7 +419,13 @@ export class Kart {
         this.hopV = 0;
       }
     }
-    // springs: squash and hit wobble (roll / pitch / yaw offsets)
+    this.springs(dt);
+    this.applyVisuals();
+  }
+
+  /** springs: squash and hit wobble (roll / pitch / yaw offsets) */
+  private springs(dt: number) {
+    const T = KART_TUNING;
     this.squashV += (-T.squashK * this.squash - T.squashD * this.squashV) * dt;
     this.squash += this.squashV * dt;
     this.wobR.v += (-T.wobK * this.wobR.x - T.wobD * this.wobR.v) * dt;
@@ -426,7 +434,21 @@ export class Kart {
     this.wobP.x += this.wobP.v * dt;
     this.wobY.v += (-T.wobK * 0.6 * this.wobY.x - T.wobD * this.wobY.v) * dt;
     this.wobY.x += this.wobY.v * dt;
-    this.applyVisuals();
+  }
+
+  /**
+   * Body motion for a kart that is NOT simulated here (online remotes, driven by snapshots): update() never runs
+   * for it, so nothing eased the shot-recoil / nitro pitch kicks (weapons.ts) back or stepped the hit-wobble
+   * springs. Every shot another player fired then tilted their kart a little more, for good, until it lay on its
+   * back. Call once per rendered frame before applyVisuals().
+   */
+  remoteVisualTick(dt: number) {
+    dt = Math.min(dt, 0.05);
+    this.visT += dt;
+    // no local acceleration to pitch against: recoil / nitro kicks ease back to level, and can never pile up
+    this.pitch = THREE.MathUtils.clamp(this.pitch, -0.14, 0.14);
+    this.pitch += (0 - this.pitch) * Math.min(1, dt * 6);
+    this.springs(dt);
   }
 
   /** Visual hit reaction: world-space push direction (dx,dz) and strength 0..1 -> body roll/pitch/yaw wobble + squash. */

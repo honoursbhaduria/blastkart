@@ -1,3 +1,4 @@
+import { inject as injectAnalytics } from '@vercel/analytics';
 import { openRoomWeapons } from './ui/itemPool';
 import { ITEM_LIST } from './game/items';
 import './ui/viewport'; // first: sets --app-h / --ui-scale before any layer lays out
@@ -35,6 +36,10 @@ import { prewarmMatch } from './game/prewarm';
 import { MatchStats } from './game/matchStats';
 import { findCatalogItem, getChallenges, LEVEL_ITEMS, levelCoins, xpForLevel } from './ui/profile';
 import { requestThumb, thumbKey } from './ui/thumbs3d';
+
+// Vercel Web Analytics: page views + visitors. Only reports on Vercel deployments
+// (dev builds log to the console instead of sending).
+injectAnalytics({ mode: import.meta.env.PROD ? 'production' : 'development' });
 
 let settings = sanitizeSettings(loadSettings());
 initGfx(settings);
@@ -534,7 +539,11 @@ function finish(m: Match) {
         subtitle,
         outcome: teamInfo ? (teamInfo.winner < 0 ? 'draw' : teamInfo.winner === team ? 'win' : 'defeat') : pos === 0 ? 'win' : 'place',
         team: teamInfo,
-        stats: (k) => (st ? st.of(k) : undefined),
+        // online: damage is the server's tally (victim-reported), the same on every player's results screen
+        stats: (k) => {
+          const s = st ? st.of(k) : undefined;
+          return s && k.netDmg !== undefined ? { ...s, damage: k.netDmg } : s;
+        },
         reward,
         lobby: !!vsNet?.connected,
         captures: m.runner.mode.id === 'flag',
@@ -692,6 +701,7 @@ function onlineLobby(n: NetClient, s: Settings): Promise<boolean> {
       }),
       n.on('close', (m) => {
         if (reconnecting || done) return;
+        if (m.code === 4011) return end(false); // this seat was taken over by a newer connection (another tab)
         if (kicked || m.code === 4005 || m.code === 4007) {
           toastGlobal(kicked === 'room idle' || m.code === 4007 ? 'Room closed (idle)' : 'Removed by host', 'warn');
           return end(false);

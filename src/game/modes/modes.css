@@ -58,16 +58,17 @@
 .md-teams .blaze .sc { color: var(--md-blaze); }
 .md-teams .ion .sc { color: var(--md-ion); }
 .md-teams .sc.bump { animation: md-bump 420ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-.md-teams .side.mine::after {
+.md-teams .nm { display: flex; flex-direction: column; line-height: 1.1; }
+.md-teams .blaze .nm { align-items: flex-end; }
+.md-teams .ion .nm { align-items: flex-start; }
+/* "YOU" sits under the team name, never over the score digits */
+.md-teams .side.mine .nm::after {
   content: 'YOU';
-  position: absolute;
-  top: 2px;
+  margin-top: 3px;
   font-size: 8px;
   letter-spacing: 0.2em;
   color: var(--md-dim);
 }
-.md-teams .blaze.mine::after { right: 14px; }
-.md-teams .ion.mine::after { left: 14px; }
 .md-teams .mid {
   display: grid;
   place-items: center;

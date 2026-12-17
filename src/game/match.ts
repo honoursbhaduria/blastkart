@@ -206,6 +206,16 @@ export class Match {
   readonly medals = new Map<string, number>();
   /** life streak per kart (kill feed tag); reset when that kart is knocked out */
   private lifeKOs = new Map<Kart, number>();
+  /** online: damage taken by karts this client is authoritative for, per attacker, not yet reported */
+  private dmgOut = new Map<string, { a: number; v: number; d: number }>();
+  private dmgFlushT = 0;
+  /** online: a dropped socket is being rejoined (close events of failed tries are ours) */
+  private rejoining = false;
+  /** dispose() ran: async work must not touch this match any more */
+  private gone = false;
+  private get over() {
+    return this.phase === 'ended' || this.gone;
+  }
   /** elimination modes: kart picked with "next player" (overrides the mode's spectate target) */
   private specPick: Kart | null = null;
   private skipHeld = true;
@@ -471,6 +481,13 @@ export class Match {
 
     w.onHit = (attacker, victim, dmg, weapon) => {
       this.hud.recordDamage(attacker, victim, dmg, weapon);
+      // online: the victim's client reports the damage it took (batched); the server credits the attacker
+      if (this.o.online && attacker && attacker !== victim && dmg > 0 && (victim === P || this.isLocalNetBot(victim))) {
+        const key = `${victim.id}:${attacker.id}`;
+        const e = this.dmgOut.get(key);
+        if (e) e.d += dmg;
+        else this.dmgOut.set(key, { a: attacker.id, v: victim.id, d: dmg });
+      }
       victim.mesh.driver?.flinch(Math.min(1, dmg / 50));
       // push direction: attacker -> victim (random for self / environment damage)
       let hx = 0;
@@ -606,7 +623,11 @@ export class Match {
       sync.remove(id);
     };
     // versus: the live room roster (the welcome list is stale after a lobby: people came and went)
-    (net.room?.players ?? net.welcome?.players ?? []).forEach(add);
+    const roster = net.room?.players ?? net.welcome?.players ?? [];
+    roster.forEach(add);
+    // the server may rename a guest to keep names unique ("Pilot 2"): show the name everyone else sees
+    const self = roster.find((p) => p.id === net.id);
+    if (self?.name) this.player.name = self.name;
     this.syncBotAuthority();
     if (net.match) this.timeLeft = net.phaseTimeLeft();
     this.unsub.push(
@@ -669,22 +690,70 @@ export class Match {
           k.kills = s.kills;
           k.deaths = s.deaths;
           k.score = s.score;
+          if (typeof s.dmg === 'number') k.netDmg = s.dmg;
         }
       }),
-      net.on('close', () => {
+      net.on('close', (m) => {
+        if (this.phase === 'ended' || this.rejoining || this.gone) return;
+        // versus rooms keep a dropped seat for 15 s: a short network blip rejoins the same seat instead of ending
+        // the match. Kicked / idle room / rate limit / seat taken by a newer tab / room gone: there is no way back.
+        const final = [4002, 4004, 4005, 4007, 4008, 4011].includes(m.code);
+        if (!final && this.o.online?.versus && net.roomCode) return void this.rejoin(net.roomCode, net.id);
         // server went away mid-match: say so and wrap up instead of driving alone forever
-        if (this.phase === 'ended') return;
         this.hud.toast('CONNECTION LOST');
         this.end();
       }),
       net.on('match', (m) => {
         this.timeLeft = m.match.timeLeft;
+        // final score rows (KO / score / damage) so every results screen agrees
+        for (const s of m.results ?? []) {
+          const k = this.kartById(s.id);
+          if (!k) continue;
+          k.kills = s.kills;
+          k.deaths = s.deaths;
+          k.score = s.score;
+          if (typeof s.dmg === 'number') k.netDmg = s.dmg;
+        }
         const tm = this.runner?.mode as { setNetScore?(s: readonly number[]): void; netWinner?: number } | undefined;
         if (m.teams) tm?.setNetScore?.(m.teams);
         if (tm?.setNetScore && m.winner !== undefined) tm.netWinner = m.winner;
         if ((m.match.phase === 'results' || m.match.phase === 'ended') && this.phase === 'playing') this.end();
       }),
     );
+  }
+
+  /** mid-match drop: up to 3 tries to take the held seat back (same id, side and score); otherwise the match ends */
+  private async rejoin(code: string, myId: number) {
+    const net = this.o.online!.net;
+    this.rejoining = true;
+    this.hud.toast('RECONNECTING…', { size: 'normal', tone: 'warn' });
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => setTimeout(r, 500 + i * 1500));
+      if (this.over) return;
+      try {
+        await net.connect(this.player.name || 'Pilot', this.player.look, code, { join: true, timeoutMs: 5000 });
+        if (this.over) return;
+        if (net.id !== myId || net.match?.phase !== 'playing') break; // seat lost / the match ended meanwhile
+        this.rejoining = false;
+        this.timeLeft = net.phaseTimeLeft();
+        for (const s of net.welcome?.scores ?? []) {
+          const k = this.kartById(s.id);
+          if (!k) continue;
+          k.kills = s.kills;
+          k.deaths = s.deaths;
+          k.score = s.score;
+          if (typeof s.dmg === 'number') k.netDmg = s.dmg;
+        }
+        this.hud.toast('RECONNECTED', { size: 'normal', tone: 'good' });
+        return;
+      } catch (e) {
+        if ((e as Error).message === 'room not found') break;
+      }
+    }
+    this.rejoining = false;
+    if (this.over) return;
+    this.hud.toast('CONNECTION LOST');
+    this.end();
   }
 
   private kartById(id: number): Kart | null {
@@ -794,6 +863,14 @@ export class Match {
       // remote respawn (snapshot alive false -> true) hands the mesh back from any wreck, then the drop-in
       driveRemotes(this.remotes.values(), this.o.online.sync, this.wreck, now);
       this.o.online.net.sendState(P, false, this.brains.length ? this.brains.map((b) => b.kart) : undefined);
+      this.dmgFlushT += dt;
+      if (this.dmgFlushT >= 0.25 && this.dmgOut.size) {
+        this.dmgFlushT = 0;
+        for (const e of this.dmgOut.values()) {
+          this.o.online.net.sendEvent({ type: 'hit', attackerId: e.a, victimId: e.v, dmg: Math.round(e.d) }, e.v === P.id ? undefined : e.v);
+        }
+        this.dmgOut.clear();
+      }
     }
     this.collideKarts();
     this.unstick(dt, myControls);
@@ -1353,6 +1430,7 @@ export class Match {
   }
 
   dispose() {
+    this.gone = true;
     window.removeEventListener('keydown', this.onResetKey);
     this.victory?.skip();
     this.victory = null;

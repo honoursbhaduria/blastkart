@@ -418,5 +418,42 @@ if (!only || 'team'.includes(only)) {
   ok(!w.isWrecked(b), 'leave: a wreck in progress is dropped with the kart');
 }
 
+// ---------------------------------------------------------------- 8. remote karts shed shot recoil / hit wobble (no stuck tilt)
+// Every replayed shot nudges kart.pitch (weapons.recoil); local karts ease it back in Kart.update, remote karts never
+// ran that, so each shot another player fired added tilt for good: the kart ended up on its back mid-match.
+if (!only || 'tilt'.includes(only)) {
+  const net = new FakeNet();
+  const sync = new RemoteKartSync(net as any);
+  const k = new Kart({ body: 0 } as any);
+  k.id = 7;
+  const up = () => {
+    k.mesh.root.updateMatrixWorld(true);
+    const e = k.mesh.body.matrixWorld.elements;
+    return e[5] / Math.hypot(e[4], e[5], e[6]);
+  };
+  let t = 0;
+  const frames = (n: number, each?: (i: number) => void) => {
+    for (let i = 0; i < n; i++) {
+      t += 1000 / 60;
+      net.now = t;
+      if (i % 3 === 0) net.emit('snap', { t: 'snap', st: t, k: [{ id: 7, t, s: { ...kartToState(k, t), x: 5, z: 5, alive: true, hp: 100 } }] });
+      each?.(i);
+      sync.apply(k, t);
+    }
+  };
+  frames(30);
+  // 24 blaster rounds + a nitro kick + three hits taken, spread over 2 s
+  frames(120, (i) => {
+    if (i % 5 === 0) k.pitch -= 0.05;
+    if (i === 60) k.pitch -= 0.06;
+    if (i % 40 === 0) k.hitReact(1, 0, 1);
+  });
+  const during = up();
+  frames(120); // 2 s of driving without firing
+  ok(Math.abs(k.pitch) < 0.01, `remote: shot recoil pitch eases back to level (pitch ${k.pitch.toFixed(3)})`);
+  ok(up() > 0.995, `remote: body upright again 2 s after the last shot (up ${up().toFixed(3)}, was ${during.toFixed(3)} under fire)`);
+  ok(during > 0.9, `remote: sustained fire never tips the kart over (up ${during.toFixed(3)})`);
+}
+
 console.log(`${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

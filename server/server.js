@@ -184,7 +184,7 @@ class Room {
     this.crates.clear();
     this.teamScore = [0, 0];
     for (const p of this.players.values()) {
-      p.kills = p.deaths = p.score = 0;
+      p.kills = p.deaths = p.score = p.dmg = 0;
       p.lastDeath = 0;
       p.lastCap = 0;
       p.state = null;
@@ -197,7 +197,7 @@ class Room {
   }
   scores() {
     return [...this.players.values()]
-      .map((p) => ({ id: p.id, name: p.name, kills: p.kills, deaths: p.deaths, score: p.score, ...(this.versus ? { team: p.team } : {}) }))
+      .map((p) => ({ id: p.id, name: p.name, kills: p.kills, deaths: p.deaths, score: p.score, dmg: Math.round(p.dmg || 0), ...(this.versus ? { team: p.team } : {}) }))
       .sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
   }
   scoreMsg() {
@@ -321,7 +321,7 @@ class Room {
   hold(c) {
     if (!this.versus || c.kicked || (this.phase !== 'lobby' && this.phase !== 'countdown' && this.phase !== 'playing')) return;
     this.held.set(c.token, {
-      id: c.id, name: c.name, paint: c.look?.paint, team: c.team, kills: c.kills, deaths: c.deaths, score: c.score,
+      id: c.id, name: c.name, paint: c.look?.paint, team: c.team, kills: c.kills, deaths: c.deaths, score: c.score, dmg: c.dmg,
       wasHost: this.hostId === c.id, expires: now() + SEAT_GRACE_MS, accountId: c.player?.id ?? null,
     });
   }
@@ -343,6 +343,7 @@ class Room {
     c.kills = h.kills;
     c.deaths = h.deaths;
     c.score = h.score;
+    c.dmg = h.dmg ?? 0;
     c.ready = false;
     c.team = this.teamCounts()[h.team] < MAX_TEAM ? h.team : 1 - h.team;
     if (h.wasHost || !this.humans) this.hostId = c.id;
@@ -503,6 +504,7 @@ class Client {
     this.kills = 0;
     this.deaths = 0;
     this.score = 0;
+    this.dmg = 0;
     this.lastDeath = 0;
     this.lastCap = 0;
     /** versus: 0 = BLAZE, 1 = ION (-1 in free-for-all) */
@@ -550,6 +552,7 @@ class BotMember {
     this.kills = 0;
     this.deaths = 0;
     this.score = 0;
+    this.dmg = 0;
     this.lastDeath = 0;
     this.lastCap = 0;
     this.team = 0;
@@ -608,7 +611,9 @@ function findRoom(code, create, ip = '') {
 
 function sanitizeLook(l) {
   if (!l || typeof l !== 'object') return null;
-  const body = Number.isInteger(l.body) ? clamp(l.body, 0, 5) : 0; // 6 chassis (BODIES)
+  // 6 base chassis + the shop bodies after them (cosmetics.ts BODIES); a client that doesn't know an index falls back
+  // to body 0 itself. Clamping to 0..5 turned every shop kart into a Comet with the wrong parts for everyone else.
+  const body = Number.isInteger(l.body) ? clamp(l.body, 0, 63) : 0;
   const paint = typeof l.paint === 'string' && HEX.test(l.paint) ? l.paint : '#e8402a';
   const helmet = typeof l.helmet === 'string' && HEX.test(l.helmet) ? l.helmet : '#f2f2f2';
   const number = Number.isInteger(l.number) ? clamp(l.number, 0, 99) : 7;
@@ -617,7 +622,7 @@ function sanitizeLook(l) {
   for (const k of LOOK_IDS) if (typeof l[k] === 'string' && (ID_RE.test(l[k]) || HEX.test(l[k]))) out[k] = l[k];
   return out;
 }
-const LOOK_IDS = ['accent', 'livery', 'finish', 'wheel', 'rimColor', 'trail', 'helmetDesign', 'driverSuit', 'visor', 'helmetShell', 'wing', 'nose', 'exhaust'];
+const LOOK_IDS = ['accent', 'livery', 'finish', 'wheel', 'rimColor', 'trail', 'helmetDesign', 'driverSuit', 'visor', 'helmetShell', 'wing', 'nose', 'exhaust', 'kartBody', 'driverModel'];
 const ID_RE = /^[a-z0-9_-]{1,24}$/;
 
 function sanitizeState(s) {
@@ -655,13 +660,13 @@ function handleEvent(c, e, sender = c) {
       return;
     }
     case 'hit': {
-      if (room.phase !== 'playing') return;
-      if (!Number.isInteger(e.victimId) || !room.players.has(e.victimId) || e.victimId === c.id) return;
-      if (!isNum(e.dmg)) return;
-      if (room.versus && room.players.get(e.victimId).team === c.team) return; // no friendly fire
-      const out = { type: 'hit', attackerId: c.id, victimId: e.victimId, dmg: clamp(Math.round(e.dmg), 0, 100) };
-      if (ITEMS.has(e.weapon)) out.weapon = e.weapon;
-      room.broadcast({ t: 'ev', from: c.id, e: out });
+      // the VICTIM reports damage it took (hit detection is victim-side): credit the attacker's damage tally, which
+      // goes to every client in the score rows so all results screens show the same DMG column
+      if (room.phase !== 'playing' || e.victimId !== c.id) return;
+      if (!Number.isInteger(e.attackerId) || e.attackerId === c.id || !isNum(e.dmg)) return;
+      const attacker = room.players.get(e.attackerId);
+      if (!attacker || (room.versus && attacker.team === c.team)) return; // no friendly fire
+      attacker.dmg = (attacker.dmg || 0) + clamp(Math.round(e.dmg), 0, 1000);
       return;
     }
     case 'kill': {
@@ -871,12 +876,48 @@ function sendWelcome(c) {
 }
 
 /** joins one client to a room (seat reclaim, bot hand-over, welcome, join broadcasts) */
+/**
+ * Reconnect while the old socket still looks alive (the network dropped without a close frame, so the server only
+ * notices at the next heartbeat): the same seat token (guest) or the same account takes that seat over instead of
+ * entering as a second player. Before this, the reconnect came in as "Name 2" with a fresh id and the stale seat
+ * stayed in the room, so the roster, scoreboard and results disagreed between players.
+ */
+function takeOver(c, room, token) {
+  const acct = c.player?.id ?? null;
+  for (const p of room.players.values()) {
+    if (p.bot || p === c) continue;
+    const same = acct ? p.player?.id === acct : room.versus && !p.player && typeof token === 'string' && p.token === token;
+    if (!same) continue;
+    room.players.delete(p.id);
+    p.room = null; // its close event must not hold / free the seat
+    accounts.detach(p);
+    try {
+      p.ws.close(4011, 'replaced');
+    } catch {
+      /* already gone */
+    }
+    c.id = p.id;
+    if (!acct) c.name = p.name;
+    c.token = p.token;
+    c.team = p.team;
+    c.kills = p.kills;
+    c.deaths = p.deaths;
+    c.score = p.score;
+    c.dmg = p.dmg;
+    c.ready = p.ready;
+    log(`takeover ${c.name}#${c.id} (stale socket replaced)`);
+    return true;
+  }
+  return false;
+}
+
 function enterRoom(c, room, token) {
   c.queued = false;
-  if (!c.player) c.name = freeName(room, c.name);
+  const took = takeOver(c, room, token);
+  if (!took && !c.player) c.name = freeName(room, c.name);
   c.room = room;
-  room.makeRoomFor(); // full of bots: one steps aside
-  if (!(room.versus && room.claim(c, token))) {
+  if (!took) room.makeRoomFor(); // full of bots: one steps aside
+  if (!took && !(room.versus && room.claim(c, token))) {
     c.id = room.nextId++;
     if (room.versus) room.vsJoin(c);
   }

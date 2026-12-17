@@ -93,9 +93,11 @@ async function main() {
   const fe = await b.wait((m) => m.t === 'ev' && m.e.type === 'fire', 2000, 'fire');
   ok(fe.from === a.id && fe.e.targetId === b.id, 'fire event relayed to others');
   ok(!a.msgs.some((m) => m.t === 'ev' && m.e.type === 'fire'), 'fire not echoed to sender');
-  a.send({ t: 'ev', e: { type: 'hit', attackerId: 999, victimId: b.id, dmg: 35, weapon: 'rocket' } });
-  const he = await b.wait((m) => m.t === 'ev' && m.e.type === 'hit', 2000, 'hit');
-  ok(he.e.attackerId === a.id && he.e.dmg === 35, 'hit relayed, attackerId forced to sender');
+  // hits: the victim reports damage taken; the server tallies it on the attacker (score rows `dmg`), no relay
+  b.send({ t: 'ev', e: { type: 'hit', attackerId: a.id, victimId: b.id, dmg: 35, weapon: 'rocket' } });
+  a.send({ t: 'ev', e: { type: 'hit', attackerId: a.id, victimId: b.id, dmg: 500 } }); // spoof (not the victim): ignored
+  await sleep(200);
+  ok(!c.msgs.some((m) => m.t === 'ev' && m.e.type === 'hit'), 'hit reports are not relayed');
 
   // ---- crate claim exclusivity
   for (const f of [a, b, c]) f.clear();
@@ -122,6 +124,7 @@ async function main() {
   ok(ke.e.killerId === a.id && ke.e.victimId === b.id, 'kill relayed');
   await sleep(200);
   const sc = [...c.msgs].reverse().find((m) => m.t === 'score').scores;
+  ok(sc.find((r) => r.id === a.id)?.dmg === 35, 'victim-reported damage credited to the attacker in score rows');
   const ra = sc.find((r) => r.id === a.id), rb = sc.find((r) => r.id === b.id);
   ok(ra.kills === 1 && ra.score === 100 && rb.deaths === 1 && sc[0].id === a.id, `scoreboard: A kills=${ra.kills} score=${ra.score}, B deaths=${rb.deaths}`);
   ok(c.msgs.filter((m) => m.t === 'ev' && m.e.type === 'kill').length === 1, 'spoofed + duplicate kills ignored');

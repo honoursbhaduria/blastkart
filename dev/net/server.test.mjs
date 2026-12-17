@@ -133,6 +133,18 @@ try {
   await sleep(300);
   ok(!H.msgs.slice(mH).some((m) => m.t === 'ev' && m.e.type === 'kill'), 'non-host cannot report bot deaths');
 
+  // ------------------------------------------------ 3b. damage: the victim reports, the attacker is credited in the score rows
+  G.send({ t: 'ev', e: { type: 'hit', attackerId: H.id, victimId: G.id, dmg: 35, weapon: 'rocket' } });
+  H.send({ t: 'ev', e: { type: 'hit', attackerId: H.id, victimId: G.id, dmg: 900 } }); // not the victim: ignored
+  G.send({ t: 'ev', e: { type: 'hit', attackerId: bots.find((b) => b.team === tG)?.id ?? -1, victimId: G.id, dmg: 50 } }); // teammate: ignored
+  await sleep(200);
+  mG = G.mark();
+  H.send({ t: 'ev', e: { type: 'kill', killerId: G.id, victimId: bots.find((b) => b.team === tH).id, weapon: 'mine' }, as: bots.find((b) => b.team === tH).id });
+  await sleep(1100);
+  H.send({ t: 'ev', e: { type: 'kill', killerId: G.id, victimId: bots.find((b) => b.team === tH).id, weapon: 'mine' }, as: bots.find((b) => b.team === tH).id });
+  const dmgRow = (await G.wait((m) => m.t === 'score', 3000, mG))?.scores.find((r) => r.id === H.id);
+  ok(dmgRow?.dmg === 35, `victim-reported damage credited to the attacker, spoofs / friendly ignored (${dmgRow?.dmg})`);
+
   // ------------------------------------------------ 4. late joiner mid-match
   const L = await new C('Latey', '#36e08a').connect({ room: code, join: true });
   ok(L.welcome.match.phase === 'playing', 'late joiner lands in the running match');
@@ -222,6 +234,22 @@ try {
   const late = await A.wait((m) => m.t === 'match' && m.match.phase === 'ended', 6000, mb);
   ok(late?.reason === 'forfeit' && late.winner === ta, `1v1: no return within the grace -> forfeit win (${late?.reason}, winner ${late?.winner})`);
   A.close();
+
+  // ------------------------------------------------ 9. reconnect while the old socket still looks alive (no close frame yet):
+  // the new connection takes the seat over instead of joining as "Name 2" next to a ghost
+  const X = await new C('Pilot998', '#ff2d3a').connect({ create: { mode: 'team', map: 'proving', duration: 10, size: 1 } });
+  const Y = await new C('Pilot998', '#e8402a').connect({ room: X.welcome.room, join: true });
+  ok(Y.welcome.players.find((p) => p.id === Y.id)?.name === 'Pilot998 2', 'a different guest with the same name still gets a unique name');
+  const Y2 = await new C('Pilot998', '#e8402a').connect({ room: X.welcome.room, token: Y.token });
+  await sleep(300);
+  ok(Y2.id === Y.id, `stale-socket reconnect keeps the seat id (${Y2.id} vs ${Y.id})`);
+  ok(X.room.players.length === 2 && X.room.players.filter((p) => p.id === Y.id).length === 1, `no ghost seat after the takeover (${JSON.stringify(X.room.players.map((p) => p.name))})`);
+  ok(Y.closed === true, 'the replaced socket is closed');
+  // shop kart bodies (index >= 6) and the shop / driver ids survive the server's look filter
+  const S = await new C('Shoppy', '#123456').connect({ room: X.welcome.room, join: true, look: { body: 15, paint: '#e8402a', helmet: '#ffffff', number: 3, kartBody: 'vortex', driverModel: 'stock' } });
+  const sl = S.welcome.players.find((p) => p.id === S.id)?.look;
+  ok(sl?.body === 15 && sl.kartBody === 'vortex', `shop kart look kept (${JSON.stringify(sl)})`);
+  for (const c of [X, Y2, S]) c.close();
 } catch (e) {
   console.log('ERROR', e);
   fails++;
