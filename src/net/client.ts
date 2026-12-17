@@ -141,7 +141,8 @@ export class NetClient {
     const join = typeof opts === 'number' ? undefined : opts.join;
     const queue = typeof opts === 'number' ? undefined : opts.queue;
     const code = room ? room.toUpperCase() : undefined;
-    const token = code ? seatToken(code) : undefined;
+    // quick play (no code): the token of the last room this tab sat in, so Play after a refresh finds a held seat
+    const token = code ? seatToken(code) : queue && !create ? seatToken(LAST) : undefined;
     this.disconnect();
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -342,6 +343,8 @@ export class NetClient {
 
 /** reconnect tokens per room code (this tab only) */
 const TOKEN_KEY = 'bka.seat.';
+/** pseudo room code: the newest token of this tab, whatever the room */
+const LAST = '~last';
 function seatToken(code: string) {
   try {
     return sessionStorage.getItem(TOKEN_KEY + code) ?? undefined;
@@ -352,6 +355,7 @@ function seatToken(code: string) {
 function saveSeatToken(code: string, token: string) {
   try {
     sessionStorage.setItem(TOKEN_KEY + code, token);
+    sessionStorage.setItem(TOKEN_KEY + LAST, token);
   } catch {
     /* private mode: no reconnect token */
   }

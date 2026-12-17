@@ -222,7 +222,7 @@ try {
     log(`round ${round}: over`);
     await p.waitForSelector('.rs3-tr', { timeout: 30000 }).catch(() => log('no results table'));
     await sleep(3000);
-    const rows = await p.evaluate(() => [...document.querySelectorAll('.rs3-tr')].filter((r) => r.dataset.pos).map((r) => ({ name: r.textContent.replace(/\s+/g, ' ').trim().replace(/^\d+\s/, '').replace(/( You)?(\s[\d,:]+){4,5}$/, '$1'), me: r.classList.contains('me'), ...r.dataset }))).catch(() => []);
+    const rows = await p.evaluate(() => [...document.querySelectorAll('.rs3-tr')].filter((r) => r.dataset.pos).map((r) => ({ name: (r.querySelector('.nm')?.textContent ?? '').replace(/\s+/g, ' ').trim(), me: r.classList.contains('me'), ...r.dataset }))).catch(() => []);
     const head = await p.evaluate(() => ({ outcome: document.querySelector('.rs3 h1, .rs3-out, .rs3-title')?.textContent?.trim() ?? '', text: (document.querySelector('.rs3')?.textContent ?? '').replace(/\s+/g, ' ').slice(0, 400) })).catch(() => ({}));
     writeFileSync(`${DIR}/u${idx}-r${round}-results.json`, JSON.stringify({ rows, head }, null, 1));
     await p.screenshot({ path: `${DIR}/u${idx}-r${round}-results.png` }).catch(() => {});

@@ -841,12 +841,14 @@ function hello(c, m, look) {
   c.name = c.player ? c.player.name : (typeof m.name === 'string' ? m.name : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16) || 'Racer';
   c.look = look;
   if (m.queue === true && !m.room && !m.create) {
-    // pressing Play again after a refresh / drop: a signed-in pilot whose seat is still held returns to that room
-    if (c.player) {
-      for (const r of rooms.values()) {
-        if (r.versus || r.phase !== 'playing' || !r.joinable) continue;
+    // pressing Play again after a refresh / drop: a pilot whose seat is still held returns to that room
+    // (guests: by the seat token their tab kept from that room)
+    const tok = typeof m.token === 'string' ? m.token : '';
+    for (const r of rooms.values()) {
+      if (r.versus || r.phase !== 'playing' || !r.joinable) continue;
+      if (c.player) {
         for (const h of r.held.values()) if (h.accountId === c.player.id) return enterRoom(c, r, undefined);
-      }
+      } else if (tok && r.held.has(tok) && !r.held.get(tok).accountId) return enterRoom(c, r, tok);
     }
     c.queued = true;
     c.queuedAt = now();

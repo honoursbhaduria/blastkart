@@ -276,6 +276,16 @@ try {
   await sleep(3600);
   const F2d = await new C('Effo', '#19d3ff').connect({ room: F1.welcome.room, token: F2.welcome.token });
   ok(F2d.id !== f2id && (F2d.welcome.scores.find((r) => r.id === F2d.id)?.kills ?? 0) === 0, `ffa: after the grace the seat is gone (new id ${F2d.id}, fresh score)`);
+  // pressing Play (matchmaking queue) with the token of a held seat goes back to that seat, not into a new room
+  const f1tok = F1.welcome.token;
+  const Q = await new C('Quee', '#aabbcc').connect({ room: F1.welcome.room, join: true });
+  const qid = Q.id;
+  Q.close();
+  await sleep(300);
+  const Q2 = await new C('Quee', '#aabbcc').connect({ queue: true, token: Q.welcome.token });
+  ok(Q2.id === qid && Q2.welcome.room === F1.welcome.room, `queue with a held seat's token returns to it (room ${Q2.welcome.room} id ${Q2.id})`);
+  Q2.close();
+  void f1tok;
   // the last human drops and returns within the grace: the room is still there
   F2d.close();
   const f1id = F1.id;

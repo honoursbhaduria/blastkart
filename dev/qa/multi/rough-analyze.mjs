@@ -84,7 +84,7 @@ for (const round of rounds) {
   // results screens
   const R = [];
   for (let i = 0; i < N; i++) { const f = `${DIR}/u${i}-r${round}-results.json`; if (existsSync(f)) R[i] = JSON.parse(readFileSync(f, 'utf8')).rows; }
-  const norm = (rows) => rows.map((r) => `${r.name.replace(/ You$/, '')}|ko${r.ko}|dmg${r.dmg}|w${r.wrecked}|s${r.score}`).sort().join(' ; ');
+  const norm = (rows) => rows.map((r) => `${r.name.replace(/ (You|Bot)$/, '')}|ko${r.ko}|dmg${r.dmg}|w${r.wrecked}|s${r.score}`).sort().join(' ; ');
   const groups = new Map();
   R.forEach((rows, i) => { if (!rows) return; const k = norm(rows); groups.set(k, [...(groups.get(k) ?? []), i]); });
   console.log(`results screens captured: ${R.filter(Boolean).length}/${N}; distinct tables: ${groups.size}`);
