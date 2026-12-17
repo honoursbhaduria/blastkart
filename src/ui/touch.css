@@ -26,7 +26,7 @@
 .bk-touch .tc-cdrift { left: calc(100% - var(--sa-r) - 192 * var(--u)); top: calc(100% - var(--sa-b) - 58 * var(--u)); }
 .bk-touch .tc-cpause { left: calc(100% - var(--sa-r) - 34px); top: calc(var(--sa-t) + 32px); }
 
-/* ---------------- JOYSTICK: the whole lower-left becomes the stick zone; the stick jumps under the thumb */
+/* ---------------- JOYSTICK: fixed in place; the zone around it only catches a thumb that lands a little off the stick */
 .bk-touch .tc-stickzone { position: absolute; left: 0; bottom: 0; width: 46%; height: 74%; pointer-events: auto; touch-action: none; }
 .bk-touch.steer-right .tc-stickzone { left: auto; right: 0; }
 .bk-touch[data-scheme='arrows'] .tc-stickzone, .bk-touch[data-scheme='arrows'] .tc-base, .bk-touch[data-scheme='joystick'] .tc-dpad { display: none; }
@@ -58,6 +58,13 @@
 .bk-touch .tc-d.on { background: rgba(242, 239, 232, 0.94); color: #0d1118; transform: scale(0.94); }
 .bk-touch .tc-up.on { background: #2bb673; color: #06120b; }
 .bk-touch .tc-down.on { background: #e5484d; color: #1a0506; }
+.bk-touch .tc-d b { display: none; }
+/* auto accelerate (default): no forward button. LEFT / RIGHT are the two wide keys, BRAKE sits under them. */
+.bk-touch.auto-gas .tc-up { display: none; }
+.bk-touch.auto-gas .tc-left, .bk-touch.auto-gas .tc-right { top: 6%; width: 47%; height: 54%; }
+.bk-touch.auto-gas .tc-down { left: 25%; bottom: 0; width: 50%; height: 32%; grid-auto-flow: column; justify-content: center; gap: calc(6 * var(--u)); }
+.bk-touch.auto-gas .tc-down svg { width: calc(22 * var(--u)); height: calc(22 * var(--u)); }
+.bk-touch.auto-gas .tc-down b { display: block; font: 800 italic calc(14 * var(--u)) / 1 var(--font-display, sans-serif); letter-spacing: 0.06em; text-transform: uppercase; }
 
 /* ---------------- round buttons */
 .bk-touch .tc-btn {

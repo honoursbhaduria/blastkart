@@ -11,7 +11,7 @@
 //   GET  /api/friends *                   -> {friends:[{gameId,name,status,room?,mode?,level?,rank?,since}], incoming[], outgoing[]}
 //   GET  /api/players/profile?id=BK-XXXXX *  -> {player:{gameId,name,relation,status,room?,since,mutual,profile|null}}
 //   POST /api/me/profile {profile} *      public snapshot shown on profile cards (validated, capped)
-//   GET  /api/me/controls *               -> {controls: {scheme,opacity,size,haptics,layout}|null}  (private: never on cards)
+//   GET  /api/me/controls *               -> {controls: {scheme,opacity,size,haptics,autoGas,layout}|null}  (private: never on cards)
 //   POST /api/me/controls {controls} *    -> {ok} | 400 bad_controls  (touch-control settings, validated + clamped)
 //   POST /api/friends/request {gameId} *  (a pending request the other way is accepted instead)
 //   POST /api/friends/accept|decline|remove {gameId} *
@@ -93,6 +93,7 @@ export function cleanControls(raw) {
   const sz = CNUM(raw.size, 0.7, 1.6);
   if (sz !== null) out.size = Math.round(sz * 1000) / 1000;
   if (typeof raw.haptics === 'boolean') out.haptics = raw.haptics;
+  if (typeof raw.autoGas === 'boolean') out.autoGas = raw.autoGas;
   if (raw.layout && typeof raw.layout === 'object' && !Array.isArray(raw.layout)) {
     const layout = {};
     for (const id of CONTROL_IDS) {

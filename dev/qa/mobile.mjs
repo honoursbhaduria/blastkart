@@ -138,7 +138,7 @@ if (SYNC) {
     await page.reload({ waitUntil: 'commit' });
     await page.waitForFunction(() => !!window.__touch, null, { timeout: 180000 });
     const wiped = await page.evaluate(() => window.__touch.prefs());
-    check('sync', 'signed out: defaults', wiped.scheme === 'joystick' && !wiped.layout.fire, JSON.stringify(wiped));
+    check('sync', 'signed out: defaults', wiped.scheme === 'arrows' && !wiped.layout.fire, JSON.stringify(wiped));
     await page.evaluate((a) => { localStorage.setItem('bka.account.v1', JSON.stringify(a)); window.dispatchEvent(new CustomEvent('bka:account', { detail: a })); }, acct);
     await page.reload({ waitUntil: 'commit' });
     await page.waitForFunction(() => !!window.__touch, null, { timeout: 180000 });

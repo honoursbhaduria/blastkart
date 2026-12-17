@@ -25,9 +25,18 @@ export type TouchCtl = 'steer' | 'fire' | 'drift' | 'pause';
 export const TOUCH_CTLS: TouchCtl[] = ['steer', 'fire', 'drift', 'pause'];
 /** custom placement of one control: centre as a share of the screen (0..1) + size multiplier */
 export interface CtlPos { x: number; y: number; s: number; }
-export interface TouchPrefs { scheme: TouchScheme; opacity: number; size: number; haptics: boolean; layout: Partial<Record<TouchCtl, CtlPos>>; }
+export interface TouchPrefs {
+  scheme: TouchScheme;
+  opacity: number;
+  size: number;
+  haptics: boolean;
+  /** the kart drives forward by itself; the stick pulled back / the down arrow brakes and reverses */
+  autoGas: boolean;
+  layout: Partial<Record<TouchCtl, CtlPos>>;
+}
 const PREF_KEY = 'bka.touch.v1';
-const DEFAULT_PREFS: TouchPrefs = { scheme: 'joystick', opacity: 0.85, size: 1, haptics: true, layout: {} };
+// default: LEFT / RIGHT / BRAKE buttons with auto accelerate (the stick stays one tap away in Settings)
+const DEFAULT_PREFS: TouchPrefs = { scheme: 'arrows', opacity: 0.85, size: 1, haptics: true, autoGas: true, layout: {} };
 const clamp = (v: unknown, lo: number, hi: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
 
 export function cleanTouchPrefs(raw: unknown): TouchPrefs {
@@ -39,10 +48,11 @@ export function cleanTouchPrefs(raw: unknown): TouchPrefs {
     if (p && typeof p === 'object') layout[id] = { x: clamp(p.x, 0, 1, 0.5), y: clamp(p.y, 0, 1, 0.5), s: clamp(p.s, 0.6, 1.8, 1) };
   }
   return {
-    scheme: r.scheme === 'arrows' ? 'arrows' : 'joystick',
+    scheme: r.scheme === 'joystick' ? 'joystick' : 'arrows',
     opacity: clamp(r.opacity, 0.3, 1, DEFAULT_PREFS.opacity),
     size: clamp(r.size, 0.7, 1.6, 1),
     haptics: r.haptics !== false,
+    autoGas: r.autoGas !== false,
     layout,
   };
 }
@@ -51,6 +61,7 @@ export function touchPrefs(): TouchPrefs {
 }
 function writeLocal(p: TouchPrefs) {
   try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* private mode */ }
+  autoGasPref = p.autoGas;
   if (root) applyPrefs(root);
 }
 /** save (this browser + the signed-in account, debounced) */
@@ -105,7 +116,7 @@ function padHtml(): string {
       <div class="tc-base"><div class="tc-knob"></div></div>
       <div class="tc-dpad" aria-label="Arrows">
         <i class="tc-d tc-up" data-d="up">${ICON.up}</i><i class="tc-d tc-left" data-d="left">${ICON.left}</i>
-        <i class="tc-d tc-right" data-d="right">${ICON.right}</i><i class="tc-d tc-down" data-d="down">${ICON.down}</i>
+        <i class="tc-d tc-right" data-d="right">${ICON.right}</i><i class="tc-d tc-down" data-d="down">${ICON.down}<b>Brake</b></i>
       </div>
     </div>
     <div class="tc-ctl tc-cdrift" data-id="drift"><button class="tc-btn tc-drift" data-k="drift" aria-label="Drift">${ICON.drift}<span>Drift</span></button></div>
@@ -116,6 +127,8 @@ function padHtml(): string {
 /** apply scheme / opacity / size / custom positions to a pad element */
 function applyPrefs(el: HTMLElement, p = touchPrefs()) {
   el.dataset.scheme = p.scheme;
+  // auto accelerate: the arrows pad has no forward button, only LEFT / RIGHT / BRAKE
+  el.classList.toggle('auto-gas', p.autoGas);
   el.style.setProperty('--tc-op', String(p.opacity));
   el.style.setProperty('--tc-s', String(p.size));
   for (const c of el.querySelectorAll<HTMLElement>('.tc-ctl')) {
@@ -130,9 +143,19 @@ function applyPrefs(el: HTMLElement, p = touchPrefs()) {
 }
 
 /** arrows pad: which directions the fingers press (positions relative to the pad centre, in pad half-widths) */
-function padVote(fingers: { x: number; y: number }[]) {
+function padVote(fingers: { x: number; y: number }[], auto = false) {
   const h = { left: false, right: false, accel: false, brake: false };
   for (const { x, y } of fingers) {
+    if (auto) {
+      // LEFT / RIGHT / BRAKE layout (auto accelerate): two wide arrows on top, the brake under them in the middle.
+      // Under the brake's own width it is the brake alone; its outer corners are brake + that side (a braked turn).
+      if (y > 0.3) {
+        h.brake = true;
+        if (Math.abs(x) >= 0.5) x < 0 ? (h.left = true) : (h.right = true);
+      } else if (x < -0.05) h.left = true;
+      else if (x > 0.05) h.right = true;
+      continue;
+    }
     if (Math.hypot(x, y) < 0.16) continue; // centre: nothing
     if (x < -0.3) h.left = true;
     if (x > 0.3) h.right = true;
@@ -142,6 +165,8 @@ function padVote(fingers: { x: number; y: number }[]) {
   if (h.accel && h.brake) h.brake = false; // gas wins
   return h;
 }
+/** a touch this many stick radii from the fixed stick's centre still grabs it */
+const STICK_REACH = 1.7;
 /** joystick: knob offset (-1..1, y down) -> steer + throttle */
 function stickMap(dx: number, dy: number) {
   const mag = Math.min(1, Math.hypot(dx, dy));
@@ -174,6 +199,8 @@ export function mountTouch(parent: HTMLElement): void {
   parent.appendChild(el);
   parent.classList.add('bk-hud-touch');
   root = el;
+  padLive = true;
+  autoGasPref = touchPrefs().autoGas;
   applyPrefs(el);
 
   // ---- JOYSTICK: the stick appears under the thumb anywhere in the zone, knob follows, release recentres
@@ -195,13 +222,16 @@ export function mountTouch(parent: HTMLElement): void {
   };
   zone.addEventListener('pointerdown', (e) => {
     if (stickId !== -1) return;
+    // FIXED stick: it stays where it is drawn (or where the layout editor put it) and the knob is measured from
+    // its own centre. It used to jump under the thumb, so it was never in the same place twice. Touches well
+    // outside it are not the stick (the zone around it only forgives a thumb that lands a little off).
+    const br = base.getBoundingClientRect();
+    const cx = br.left + br.width / 2, cy = br.top + br.height / 2;
+    const rad = br.width / 2 || 70;
+    if (Math.hypot(e.clientX - cx, e.clientY - cy) > rad * STICK_REACH) return;
     stickId = e.pointerId;
     try { zone.setPointerCapture(e.pointerId); } catch { /* synthetic / already released */ }
-    // the stick jumps under the thumb (offset from its rest centre, in unscaled px)
-    const br = steerCtl.getBoundingClientRect();
-    const cx = br.left + br.width / 2, cy = br.top + br.height / 2;
-    steerCtl.style.translate = `${(e.clientX - cx).toFixed(1)}px ${(e.clientY - cy).toFixed(1)}px`;
-    ox = e.clientX; oy = e.clientY;
+    ox = cx; oy = cy;
     el.classList.add('stick-on');
     move(e.clientX, e.clientY);
     e.preventDefault();
@@ -227,7 +257,7 @@ export function mountTouch(parent: HTMLElement): void {
     const r = dpad.getBoundingClientRect();
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2, h = r.width / 2 || 1;
     const was = { ...held };
-    Object.assign(held, padVote([...fingers.values()].map((f) => ({ x: (f.x - cx) / h, y: (f.y - cy) / h }))));
+    Object.assign(held, padVote([...fingers.values()].map((f) => ({ x: (f.x - cx) / h, y: (f.y - cy) / h })), el.classList.contains('auto-gas')));
     for (const d of dirs) {
       const k = d.dataset.d!;
       d.classList.toggle('on', k === 'up' ? held.accel : k === 'down' ? held.brake : k === 'left' ? held.left : held.right);
@@ -309,11 +339,34 @@ export function setTouchFireItem(item: string | null, icon?: string, color?: str
   if (item && item !== had) buzz(12);
 }
 
-/** Throttle from the touch pad: ARROWS uses up / down, JOYSTICK the stick. */
+/**
+ * Auto accelerate (TouchPrefs.autoGas, on by default): on a phone the thumb should steer, not hold "forward" all
+ * match. Only while the pad is on screen and no menu covers the match (an online match keeps running under the
+ * pause menu: the kart must not drive off by itself there).
+ */
+let autoGasPref: boolean | null = null;
+let padLive = false;
+let coverAt = -1e9;
+let covered = false;
+function autoGas(): boolean {
+  if (!padLive) return false;
+  if (autoGasPref === null) autoGasPref = touchPrefs().autoGas;
+  if (!autoGasPref) return false;
+  const now = __touchTest.now();
+  if (now - coverAt > 150) {
+    coverAt = now;
+    covered = typeof document !== 'undefined' && !!document.querySelector?.('.bk-pause, .tce');
+  }
+  return !covered;
+}
+
+/** Throttle from the touch pad: ARROWS uses up / down, JOYSTICK the stick; nothing pressed = auto accelerate. */
 export function touchThrottle(): number {
   if (held.brake) return -1;
   if (held.accel) return 1;
-  return touchState.throttle;
+  // stick: pushed anywhere = drive, pulled back = brake / reverse (stickMap); centred or untouched = auto
+  if (touchState.throttle !== 0) return touchState.throttle;
+  return autoGas() ? 1 : 0;
 }
 /** Steering from the touch pad: stick, or the left / right arrows. */
 let padSteer = 0;
@@ -339,6 +392,7 @@ export function unmountTouch(): void {
   root?.parentElement?.classList.remove('bk-hud-touch');
   root?.remove();
   root = null;
+  padLive = false;
   reset();
 }
 
@@ -469,6 +523,8 @@ export const __touchTest = {
   nudge,
   stick: stickMap,
   hold: (h: Partial<typeof held>) => { held.left = !!h.left; held.right = !!h.right; held.accel = !!h.accel; held.brake = !!h.brake; },
+  /** pretend the pad is (not) mounted, and re-read the auto-accelerate setting */
+  live: (on: boolean) => { padLive = on; autoGasPref = null; coverAt = -1e9; },
 };
 
 // test / QA hooks (dev/qa/mobile.mjs)

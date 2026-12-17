@@ -7,7 +7,7 @@ const mem = new Map<string, string>();
 (globalThis as any).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, String(v)), removeItem: (k: string) => void mem.delete(k) };
 (globalThis as any).setTimeout = (globalThis as any).setTimeout ?? (() => 0);
 
-const { cleanTouchPrefs, touchPrefs, saveTouchPrefs, touchSteer, touchThrottle, __touchTest } = await import('../src/ui/touch');
+const { cleanTouchPrefs, touchPrefs, saveTouchPrefs, touchSteer, touchThrottle, touchState, __touchTest } = await import('../src/ui/touch');
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, ev = '') => { if (cond) pass++; else fail++; console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${ev ? '  — ' + ev : ''}`); };
@@ -16,15 +16,15 @@ const near = (a: number, b: number, e = 1e-6) => Math.abs(a - b) < e;
 // ---- prefs
 {
   const d = cleanTouchPrefs({});
-  ok('defaults: joystick, size 1, no custom layout', d.scheme === 'joystick' && d.size === 1 && Object.keys(d.layout).length === 0);
+  ok('defaults: buttons (arrows), size 1, no custom layout', d.scheme === 'arrows' && d.size === 1 && Object.keys(d.layout).length === 0);
   const c = cleanTouchPrefs({ scheme: 'wheel', opacity: 0.01, size: 9, haptics: 0, layout: { fire: { x: 2, y: -1, s: 5 }, hack: { x: 0.5, y: 0.5, s: 1 }, drift: 'no' } });
-  ok('bad scheme falls back to joystick', c.scheme === 'joystick');
+  ok('bad scheme falls back to the default buttons', c.scheme === 'arrows' && cleanTouchPrefs({ scheme: 'joystick' }).scheme === 'joystick');
   ok('opacity clamped to 0.3', c.opacity === 0.3);
   ok('size clamped to 1.6', c.size === 1.6);
   ok('haptics: only false turns it off', c.haptics === true && cleanTouchPrefs({ haptics: false }).haptics === false);
   ok('layout clamped', c.layout.fire?.x === 1 && c.layout.fire?.y === 0 && c.layout.fire?.s === 1.8, JSON.stringify(c.layout.fire));
   ok('unknown / malformed layout entries dropped', !('hack' in c.layout) && !('drift' in c.layout));
-  ok('null / garbage input does not throw', cleanTouchPrefs(null).scheme === 'joystick' && cleanTouchPrefs('x').scheme === 'joystick');
+  ok('null / garbage input does not throw', cleanTouchPrefs(null).scheme === 'arrows' && cleanTouchPrefs('x').scheme === 'arrows');
   // server returns only the fields it validated: missing ones get defaults
   ok('partial server copy filled with defaults', cleanTouchPrefs({ layout: { fire: { x: 0.5, y: 0.5 } } }).layout.fire?.s === 1);
 }
@@ -48,6 +48,13 @@ const near = (a: number, b: number, e = 1e-6) => Math.abs(a - b) < e;
   ok('corner up-left = gas + left', r([[-0.7, -0.7]]) === '1010');
   ok('two fingers up + right', r([[0, -0.7], [0.7, 0]]) === '1001');
   ok('gas wins over brake when both held', r([[0, -0.7], [0, 0.7]]) === '1000');
+  // auto accelerate layout: LEFT / RIGHT on top, BRAKE under them; there is no forward
+  const a = (pts: [number, number][]) => { const h = v(pts.map(([x, y]) => ({ x, y })), true); return `${+h.accel}${+h.brake}${+h.left}${+h.right}`; };
+  ok('auto pad: left / right keys', a([[-0.6, -0.2]]) === '0010' && a([[0.6, -0.2]]) === '0001');
+  ok('auto pad: top of the pad is steering, never gas', a([[-0.4, -0.8]]) === '0010' && a([[0.4, -0.8]]) === '0001');
+  ok('auto pad: brake key = brake only', a([[0, 0.7]]) === '0100' && a([[0.3, 0.6]]) === '0100');
+  ok('auto pad: brake corner = brake + that side', a([[-0.8, 0.6]]) === '0110' && a([[0.8, 0.6]]) === '0101');
+  ok('auto pad: one thumb steering + one on the brake', a([[-0.6, -0.2], [0, 0.7]]) === '0110');
 }
 
 // ---- arrow steering ramp: not a digital snap, full lock in ~0.15 s, back to 0 fast
@@ -72,6 +79,28 @@ const near = (a: number, b: number, e = 1e-6) => Math.abs(a - b) < e;
   ok('down arrow = throttle -1', touchThrottle() === -1);
   __touchTest.hold({});
   ok('nothing held = coast', touchThrottle() === 0);
+  // ---- auto accelerate (phones): the pad is on screen, nothing pressed -> the kart drives by itself
+  ok('auto accelerate is on by default', cleanTouchPrefs({}).autoGas === true && cleanTouchPrefs({ autoGas: false }).autoGas === false);
+  __touchTest.live(true);
+  ok('auto: nothing pressed = full throttle', touchThrottle() === 1);
+  __touchTest.hold({ brake: true });
+  ok('auto: down arrow still brakes / reverses', touchThrottle() === -1);
+  __touchTest.hold({});
+  touchState.throttle = -1;
+  ok('auto: stick pulled back brakes / reverses', touchThrottle() === -1);
+  touchState.throttle = 0;
+  // a menu over the match (online matches keep running under the pause menu): no driving off by itself
+  const qs = (globalThis as any).document.querySelector;
+  (globalThis as any).document.querySelector = (sel: string) => (sel.includes('.bk-pause') ? {} : null);
+  __touchTest.live(true);
+  ok('auto: paused -> the kart does not drive itself', touchThrottle() === 0);
+  (globalThis as any).document.querySelector = qs;
+  saveTouchPrefs({ autoGas: false });
+  __touchTest.live(true);
+  ok('auto accelerate off: nothing pressed = coast (old behaviour)', touchThrottle() === 0);
+  saveTouchPrefs({ autoGas: true });
+  __touchTest.live(false);
+  ok('pad not mounted (desktop): never auto accelerates', touchThrottle() === 0);
 }
 
 // ---- joystick mapping
