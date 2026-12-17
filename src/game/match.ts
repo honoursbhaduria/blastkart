@@ -614,6 +614,10 @@ export class Match {
       if (!k) return;
       this.wreck.forget(k);
       this.scene.remove(k.mesh.root);
+      // a kart that leaves is out of the scene, so dispose() at match end never reaches it: free its GPU buffers now
+      // (geometries only: materials / textures are shared per look and three re-uploads a cached geometry if reused).
+      // Online rooms add and drop karts all match (roster changes, bots stepping aside); this leaked ~25 a round.
+      k.mesh.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose?.());
       this.remotes.delete(id);
       this.netBots.delete(id);
       this.weapons.remote.delete(k);

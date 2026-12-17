@@ -294,6 +294,16 @@ const easeBack = (t: number) => {
   return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
 };
 
+/**
+ * A mount is built fresh for every pickup (build(): ~10 geometries sized to that kart). Once it is off the kart
+ * nothing else references it and the match-end sweep of the scene never sees it, so its GPU buffers must be freed
+ * here. They used to pile up for the life of the tab: hundreds per match with 8 karts cycling weapons.
+ * Geometries only: the materials are shared.
+ */
+function free(group: THREE.Object3D) {
+  group.traverse((o) => (o as THREE.Mesh).geometry?.dispose?.());
+}
+
 export class MountManager {
   private state = new Map<Kart, MountState>();
   private dims = new Map<Kart, Dims>();
@@ -361,14 +371,21 @@ export class MountManager {
       d.group.scale.setScalar(s);
       if (d.t >= 0.16) {
         d.body.remove(d.group);
+        free(d.group);
         this.dying.splice(i, 1);
       }
     }
   }
 
   clear() {
-    for (const [k, st] of this.state) k.mesh.body.remove(st.group);
-    for (const d of this.dying) d.body.remove(d.group);
+    for (const [k, st] of this.state) {
+      k.mesh.body.remove(st.group);
+      free(st.group);
+    }
+    for (const d of this.dying) {
+      d.body.remove(d.group);
+      free(d.group);
+    }
     this.state.clear();
     this.dying.length = 0;
   }

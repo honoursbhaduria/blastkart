@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { applyGfxTier, saveSettings, type GfxTier, type Settings } from './settings';
+import { applyGfxTier, lowerGfxForFps, saveSettings, type GfxTier, type Settings } from './settings';
 
 /**
  * Graphics settings at runtime: the resolved values every renderer reads, a change bus so the match
@@ -269,6 +269,63 @@ export function probeAutoFps(warmupMs = 2500, windowMs = 4000) {
     }
   };
   requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------- frame-rate floor (every device, all match long)
+/**
+ * The Auto probe above looks once, at match start, and only for the Auto preset. A phone that heats up, a laptop on
+ * battery, or the stock Medium preset on a weak desktop could sit at 15-20 fps for a whole match. This watches every
+ * drawn frame while a match is live: two 4 s windows in a row under 30 fps (not one hitch) lower the graphics one
+ * step (settings.ts lowerGfxForFps), then it waits for the change to settle and keeps watching. It never steps back
+ * up by itself (no flip-flopping); the player can raise it again in Settings.
+ */
+const FLOOR_FPS = 30;
+const floor = { t0: 0, last: 0, n: 0, gap: false, slow: 0, cool: 0 };
+let onFloor: ((what: 'tier' | 'res') => void) | null = null;
+/** main.ts: told once graphics were lowered for frame rate (shows a note) */
+export function onFpsFloor(cb: (what: 'tier' | 'res') => void) {
+  onFloor = cb;
+}
+const floorForced = () => typeof location !== 'undefined' && /[?&]fpsfloor=1\b/.test(location.search);
+/** Call once per drawn frame. `live`: a match is running and not paused. */
+export function fpsFloor(now: number, live: boolean) {
+  const s = settingsRef;
+  // automation (QA browsers render in software): only when asked for with ?fpsfloor=1
+  if (!s || !live || document.hidden || now < floor.cool || (navigator.webdriver && !floorForced())) {
+    floor.t0 = 0;
+    return;
+  }
+  if (!floor.t0) {
+    floor.t0 = floor.last = now;
+    floor.n = 0;
+    floor.gap = false;
+    return;
+  }
+  // a stall (tab switch, a level streaming in) is not the device's frame rate
+  if (now - floor.last > 1000) floor.gap = true;
+  floor.last = now;
+  floor.n++;
+  const el = now - floor.t0;
+  if (el < 4000) return;
+  const fps = (floor.n * 1000) / el;
+  const gap = floor.gap;
+  floor.t0 = 0;
+  if (gap) return;
+  // a frame cap the player set is not "slow"
+  const want = s.maxFps ? Math.min(FLOOR_FPS, s.maxFps * 0.9) : FLOOR_FPS;
+  if (fps >= want) {
+    floor.slow = 0;
+    return;
+  }
+  if (++floor.slow < 2) return;
+  floor.slow = 0;
+  const what = lowerGfxForFps(s);
+  if (!what) return;
+  localStorage.setItem(AUTO_KEY, s.gfxTier);
+  saveSettings(s);
+  applyGfx(s);
+  floor.cool = now + 5000; // shaders recompile / the new resolution settles
+  onFloor?.(what);
 }
 
 // ---------------------------------------------------------------- FPS readout

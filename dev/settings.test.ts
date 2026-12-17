@@ -6,7 +6,7 @@ import './net/domstub';
 const mem = new Map<string, string>();
 (globalThis as any).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, String(v)), removeItem: (k: string) => void mem.delete(k) };
 
-const { loadSettings, sanitizeSettings, saveSettings } = await import('../src/settings');
+const { loadSettings, sanitizeSettings, saveSettings, lowerGfxForFps, applyGfxTier } = await import('../src/settings');
 const { busGains } = await import('../src/audio/audio');
 const { cameraTuning, chaseFraming } = await import('../src/game/camera');
 const { hudPrefClasses, hudScaleOf } = await import('../src/ui/hudPrefs');
@@ -108,6 +108,27 @@ const KEY = 'bka.settings.v1';
   const off = hudPrefClasses({ ...s, showMinimap: false, showFeed: false, showTags: false, showSpeed: false, showDmg: false });
   ok('all off: five hide classes', ['bk-hide-mini', 'bk-hide-feed', 'bk-hide-tags', 'bk-hide-speed', 'bk-hide-dmg'].every((c) => off.includes(c)), off.join(' '));
   ok('HUD scale clamps', hudScaleOf({ hudScale: 2 } as any) === 1.2 && hudScaleOf({ hudScale: 0 } as any) === 0.8 && hudScaleOf({} as any) === 1);
+}
+
+// ---- frame-rate floor: what gets lowered when a device cannot hold 30 fps
+{
+  const s = sanitizeSettings({});
+  ok('floor: stock Medium steps to Low first', s.gfxTier === 'medium' && lowerGfxForFps(s) === 'tier' && s.gfxTier === 'low' && s.shadows === 'off' && s.gfxPreset === 'auto');
+  const r0 = s.resScale;
+  ok('floor: on Low the render resolution drops next', lowerGfxForFps(s) === 'res' && s.resScale < r0 && s.gfxTier === 'low');
+  for (let i = 0; i < 10; i++) lowerGfxForFps(s);
+  ok('floor: resolution never below 50 %, then nothing left to lower', s.resScale === 50 && lowerGfxForFps(s) === null);
+  ok('floor: lowered settings survive a save / load round trip', sanitizeSettings(JSON.parse(JSON.stringify(s))).resScale === 50 && sanitizeSettings(JSON.parse(JSON.stringify(s))).gfxTier === 'low');
+  const u = sanitizeSettings({});
+  applyGfxTier(u, 'ultra');
+  u.gfxPreset = 'auto';
+  ok('floor: Auto on Ultra steps one tier at a time', lowerGfxForFps(u) === 'tier' && u.gfxTier === 'high' && lowerGfxForFps(u) === 'tier' && u.gfxTier === 'medium');
+  for (const preset of ['high', 'ultra', 'custom'] as const) {
+    const h = sanitizeSettings({});
+    applyGfxTier(h, 'high');
+    h.gfxPreset = preset;
+    ok(`floor: a ${preset} preset the player picked is left alone`, lowerGfxForFps(h) === null && h.gfxTier === 'high');
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

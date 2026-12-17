@@ -1165,6 +1165,7 @@ export class WeaponSystem {
     const i = this.slicks.indexOf(s);
     if (i >= 0) this.slicks.splice(i, 1);
     this.root.remove(s.mesh);
+    s.mesh.geometry.dispose(); // one puddle shape per slick (puddleGeometry)
     (s.mesh.material as THREE.Material).dispose();
   }
 
@@ -2597,5 +2598,17 @@ export class WeaponSystem {
   dispose() {
     this.reset();
     this.scene.remove(this.root);
+    // the projectile / shield / marker geometries this system built for itself: the match-end sweep of the scene only
+    // frees what is flying at that moment, so the rest stayed on the GPU after every match (~50 buffers a match)
+    const seen = new Set<THREE.BufferGeometry>();
+    const take = (v: unknown, depth: number) => {
+      if (!v || typeof v !== 'object') return;
+      if ((v as THREE.BufferGeometry).isBufferGeometry) return void seen.add(v as THREE.BufferGeometry);
+      if (depth <= 0) return;
+      if (Array.isArray(v)) v.forEach((x) => take(x, depth - 1));
+      else if (Object.getPrototypeOf(v) === Object.prototype) Object.values(v).forEach((x) => take(x, depth - 1));
+    };
+    for (const v of Object.values(this)) take(v, 2);
+    for (const g of seen) g.dispose();
   }
 }

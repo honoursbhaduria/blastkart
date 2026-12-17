@@ -318,6 +318,29 @@ export function applyGfxTier(s: Settings, tier: GfxTier) {
   s.quality = tier === 'ultra' ? 'high' : tier;
 }
 
+/**
+ * Frame-rate floor (src/gfx.ts fpsFloor): the device could not hold 30 fps, so give up quality for smoothness.
+ * One step per call: first the graphics tier, one notch at a time, then (already on Low) the render resolution
+ * down to 50 %. Returns what changed, or null when there is nothing left / the player picked High, Ultra or
+ * Custom themselves (their choice stands).
+ */
+export function lowerGfxForFps(s: Settings): 'tier' | 'res' | null {
+  if (s.gfxPreset === 'high' || s.gfxPreset === 'ultra' || s.gfxPreset === 'custom') return null;
+  const order: GfxTier[] = ['low', 'medium', 'high', 'ultra'];
+  const i = order.indexOf(s.gfxTier);
+  if (i > 0) {
+    applyGfxTier(s, order[i - 1]);
+    s.gfxPreset = 'auto';
+    return 'tier';
+  }
+  if (s.resScale > 50) {
+    s.resScale = Math.max(50, s.resScale - 12);
+    s.gfxPreset = 'auto';
+    return 'res';
+  }
+  return null;
+}
+
 const pickKart = (s: Settings): BodyLook => {
   const o: BodyLook = {};
   for (const f of KART_FIELDS) (o as Record<string, unknown>)[f] = s[f];

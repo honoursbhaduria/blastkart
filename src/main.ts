@@ -30,7 +30,7 @@ import { flushInvites, hasPendingInvites, initAccount } from './net/account';
 import { initAppMode } from './ui/appmode';
 import { showMatchmaking, type MatchmakingHandle } from './ui/matchmaking';
 import { attachLobbyInvite, toastInvitesSent } from './ui/friends';
-import { applyGfx, countFrame, gfx, initGfx, onGfx, probeAutoFps } from './gfx';
+import { applyGfx, countFrame, fpsFloor, gfx, initGfx, onFpsFloor, onGfx, probeAutoFps } from './gfx';
 import { applyHudPrefs } from './ui/hudPrefs';
 import { FX } from './game/fx';
 import { prewarmMatch } from './game/prewarm';
@@ -879,8 +879,16 @@ function frame(now: number) {
     stats?.tick(dt);
     look.render(dt);
     countFrame();
+    // hold at least 30 fps on every device: lowers the graphics a step when a live match stays under it
+    fpsFloor(now, match.phase === 'playing' && !document.querySelector('.bk-pause'));
   }
 }
+let floorNoted = false;
+onFpsFloor(() => {
+  if (floorNoted) return;
+  floorNoted = true;
+  toastGlobal('Graphics lowered', 'info', { body: 'Keeping the game smooth. Change it in Settings > Graphics' });
+});
 requestAnimationFrame(frame);
 
 openMenu();
