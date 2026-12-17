@@ -647,6 +647,8 @@ export class Hud {
     const canvas = renderer.domElement;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
+    // phones: far tags stop shrinking at 0.78 so the 12px name never drops under ~9px (desktop keeps 0.55)
+    const minS = this.el.classList.contains('bk-hud-touch') ? 0.78 : 0.55;
     for (const t of this.tags.values()) t.seen = false;
     for (const k of karts) {
       if (k === player) continue;
@@ -672,7 +674,7 @@ export class Hud {
       t.el.style.display = '';
       const x = (this.v.x * 0.5 + 0.5) * w;
       const y = (-this.v.y * 0.5 + 0.5) * h;
-      const s = THREE.MathUtils.clamp(14 / dist, 0.55, 1.15);
+      const s = THREE.MathUtils.clamp(14 / dist, minS, 1.15);
       t.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%) scale(${s.toFixed(3)})`;
       t.el.style.opacity = String(THREE.MathUtils.clamp(1.4 - dist / 45, 0.25, 1));
       const hp = Math.max(0, k.hp);

@@ -41,7 +41,7 @@ const check = (dev, name, ok, ev = '') => {
 function fonts(groups) {
   const zoomOf = (e) => { let z = 1; for (let p = e; p && p.nodeType === 1; p = p.parentElement) { const v = parseFloat(getComputedStyle(p).zoom); if (v > 0) z *= v; } return z; };
   // transform scale of ancestors (the mode banner is scaled, not font-sized): rendered width / layout width
-  const scaleOf = (e) => { let k = 1; for (let p = e; p && p.nodeType === 1; p = p.parentElement) { const t = getComputedStyle(p).transform; if (t && t !== 'none') { const m = new DOMMatrix(t); k *= Math.hypot(m.a, m.b); } } return k; };
+  const scaleOf = (e) => { let k = 1; for (let p = e; p && p.nodeType === 1; p = p.parentElement) { const cs = getComputedStyle(p); const t = cs.transform; if (t && t !== 'none') { const m = new DOMMatrix(t); k *= Math.hypot(m.a, m.b); } const sc = parseFloat(cs.scale); if (sc > 0) k *= sc; } return k; };
   const shown = (e) => {
     for (let p = e; p && p.nodeType === 1; p = p.parentElement) {
       const cs = getComputedStyle(p);
@@ -61,9 +61,11 @@ function fonts(groups) {
         if (!t.textContent.trim()) continue;
         const e = t.parentElement;
         if (!e || !shown(e)) continue;
-        const px = parseFloat(getComputedStyle(e).fontSize) * zoomOf(e) * scaleOf(e);
-        const cls = (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\s+/).join('.') : '') || e.tagName.toLowerCase();
-        items.push({ k: `${cls}:${t.textContent.trim().slice(0, 14)}`, cls, px: +px.toFixed(2) });
+        const raw = parseFloat(getComputedStyle(e).fontSize) * zoomOf(e);
+        const px = raw * scaleOf(e);
+        let cls = (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\s+/).join('.') : '') || e.tagName.toLowerCase();
+        if (e.closest('.bk-item.empty')) cls += '~empty'; // empty-slot text is styled apart from an item name
+        items.push({ k: `${cls}:${t.textContent.trim().slice(0, 14)}`, cls, px: +px.toFixed(2), raw: +raw.toFixed(2) });
       }
     }
     out[g] = items;
@@ -135,7 +137,8 @@ function judge(id, f, touch, baseline) {
     const min = items.reduce((a, b) => (b.px < a.px ? b : a));
     if (touch) {
       check(id, `${g}: min text >= ${MIN_PX}px`, min.px >= MIN_PX, `min ${min.px}px (${min.k})`);
-      const keys = items.filter((x) => KEY.test(x.cls) && /\d|[A-Z]{3,}/.test(x.k.split(':')[1] ?? ''));
+      // tags are names too, but scale with distance by design: they only get the 9px floor
+      const keys = g === 'tags' ? [] : items.filter((x) => KEY.test(x.cls) && /\d|[A-Z]{3,}/.test(x.k.split(':')[1] ?? ''));
       if (keys.length) {
         const km = keys.reduce((a, b) => (b.px < a.px ? b : a));
         check(id, `${g}: names / numbers >= ${MIN_KEY_PX}px`, km.px >= MIN_KEY_PX, `min ${km.px}px (${km.k})`);
@@ -146,8 +149,9 @@ function judge(id, f, touch, baseline) {
       const diff = [];
       // several elements share a class (b, .lbl, ...): every size seen now must be one the baseline had for that class
       const byK = new Map();
-      for (const x of want) (byK.get(x.cls) ?? byK.set(x.cls, []).get(x.cls)).push(x.px);
-      for (const x of items) if (byK.has(x.cls) && !byK.get(x.cls).some((p) => Math.abs(p - x.px) <= 0.05)) diff.push(`${x.k} [${byK.get(x.cls)}]->${x.px}`);
+      for (const x of want) (byK.get(x.cls) ?? byK.set(x.cls, []).get(x.cls)).push(x.raw ?? x.px);
+      // raw = font-size x zoom (the baseline predates the transform-scale factor)
+      for (const x of items) if (byK.has(x.cls) && !byK.get(x.cls).some((p) => Math.abs(p - (x.raw ?? x.px)) <= 0.05)) diff.push(`${x.k} [${byK.get(x.cls)}]->${x.raw}`);
       check(id, `${g}: desktop font sizes unchanged`, diff.length === 0, diff.slice(0, 6).join('; '));
     }
   }

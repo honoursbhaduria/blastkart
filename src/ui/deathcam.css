@@ -194,6 +194,11 @@
 .bk-hud-touch .bk-death .dk-card .kos b { font-size: 1.4em; }
 .bk-hud-touch .bk-death :is(.dk-skip, .dk-hint) { font-size: 1.05em; }
 .bk-hud-touch .bk-death .dk-mode { font-size: 1.1em; }
+/* skipped: the banner tucks up at 0.55x; the killer card is counter-scaled so it keeps its readable size */
+.bk-hud-touch .bk-death .dk-card { transform-origin: 50% 0; transition: scale 420ms var(--slow); }
+.bk-hud-touch .bk-death.skipped .dk-card { scale: calc(1 / 0.55); }
+/* ...and tucks in under the touch timer instead of over it */
+.bk-hud-touch .bk-death.skipped .dk-stage { top: 3.9em; }
 @media (hover: none) and (pointer: coarse) {
   .bk-death kbd { display: none; }
   .dk-skip::before, .dk-hint::before { content: 'Tap'; }
