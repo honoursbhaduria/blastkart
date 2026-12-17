@@ -15,6 +15,37 @@ function smallScreenWeight(): number {
   return touch ? 0.5 : 0;
 }
 
+/** Player camera preferences (Settings > Camera). */
+export interface CameraTuning {
+  /** distance multiplier on top of the device framing, 0.8..1.3 */
+  dist: number;
+  /** field-of-view offset, degrees, -6..+10 */
+  fov: number;
+  /** screen shake + hit jolt strength, 0..1 */
+  shake: number;
+}
+
+/** Camera prefs from settings, clamped; missing / bad values keep the stock camera (1, 0, 1). */
+export function cameraTuning(s: { camDist?: number; camFov?: number; shake?: number }): CameraTuning {
+  const n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+  return { dist: n(s.camDist, 1, 0.8, 1.3), fov: n(s.camFov, 0, -6, 10), shake: n(s.shake, 1, 0, 1) };
+}
+
+/**
+ * Chase framing for a phone weight `mb` (0 desktop .. 1 phone), speed 0..1, boost, death-cam zoom and the
+ * player's camera prefs. Phones (mb=1) sit further back and higher, looking further down the road, so the kart
+ * is ~1/5 of the screen height in the lower third; they get a little wider base FOV but less speed widening
+ * (the landscape aspect is already very wide). The prefs multiply distance + height and add to the FOV.
+ */
+export function chaseFraming(mb: number, speedK: number, boosting: boolean, zoom: number, p: CameraTuning) {
+  const z = zoom * p.dist;
+  return {
+    dist: (5.9 + mb * 1.5 + speedK * (0.5 + mb * 0.3) + (boosting ? 0.35 : 0)) * z,
+    height: (2.55 + mb * 1.0 + speedK * 0.2) * z,
+    fov: 62 + mb * 3 + speedK * (5 - mb * 2) + (boosting ? 4 - mb : 0) + p.fov,
+  };
+}
+
 /**
  * Smooth chase camera: critically-damped springs for position/look target,
  * speed-based FOV, drift swing, trauma-based shake (trauma² falloff), and
@@ -58,6 +89,8 @@ export class ChaseCamera {
   private volRef: CamVolume | null = null;
   /** phone framing weight (0 desktop .. 1 phone), re-evaluated on resize */
   private mob = 0;
+  /** player camera prefs (distance, FOV offset, shake strength); set from Settings when a match starts */
+  prefs: CameraTuning = { dist: 1, fov: 0, shake: 1 };
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 700);
@@ -146,8 +179,9 @@ export class ChaseCamera {
     // phones (mob=1): further back and higher, looking further down the road, so the kart is ~1/5 of the
     // screen height and sits in the lower third instead of filling half a small screen
     const mb = this.mob;
-    const dist = (5.9 + mb * 2.3 + speedK * (0.5 + mb * 0.3) + (boosting ? 0.35 : 0)) * this.zoom;
-    const height = (2.55 + mb * 1.35 + speedK * 0.2) * this.zoom;
+    const fr = chaseFraming(mb, speedK, boosting, this.zoom, this.prefs);
+    const dist = fr.dist;
+    const height = fr.height;
     this.tmpOff.set(-fx * dist, height, -fz * dist);
     // while orbiting (kill cam) frame the kart itself rather than the road ahead of it
     const ahead = (3.5 + mb * 2.5 + speedK * (2 + mb)) * (this.orbitRate !== 0 || this.orbit !== 0 ? 0.15 : 1);
@@ -168,8 +202,7 @@ export class ChaseCamera {
     this.look.set(A.x + this.lookOff.x, this.lookOff.y, A.z + this.lookOff.z);
     this.constrain(k, dt);
 
-    // phones: a little wider base FOV but less speed widening (the landscape aspect is already very wide)
-    const targetFov = 62 + this.mob * 3 + speedK * (5 - this.mob * 2) + (boosting ? 4 - this.mob : 0);
+    const targetFov = fr.fov;
     this.fov += (targetFov - this.fov) * Math.min(1, dt * 4);
     this.fovPunch = Math.max(0, this.fovPunch - dt * 18);
 
@@ -183,16 +216,17 @@ export class ChaseCamera {
     this.kickRollV += (-200 * this.kickRoll - 16 * this.kickRollV) * dt;
     this.kickRoll += this.kickRollV * dt;
 
-    // shake
+    // shake (Settings > Screen shake scales the noise and the directional jolts)
     this.trauma = Math.max(0, this.trauma - dt * 1.6);
-    const s = this.trauma * this.trauma;
+    const sh = this.prefs.shake;
+    const s = this.trauma * this.trauma * sh;
     const n = (o: number) => Math.sin(this.t * 37 + o) * 0.6 + Math.sin(this.t * 61 + o * 2.3) * 0.4;
     const cam = this.camera;
-    cam.position.set(this.pos.x + n(1) * s * 0.35 + ko.x, this.pos.y + n(2) * s * 0.25 + ko.y, this.pos.z + n(3) * s * 0.35 + ko.z);
+    cam.position.set(this.pos.x + n(1) * s * 0.35 + ko.x * sh, this.pos.y + n(2) * s * 0.25 + ko.y * sh, this.pos.z + n(3) * s * 0.35 + ko.z * sh);
     cam.lookAt(this.look);
-    cam.rotateZ(n(4) * s * 0.06 + (k.drifting ? -k.driftDir * 0.03 : 0) + this.kickRoll * 0.1);
+    cam.rotateZ(n(4) * s * 0.06 + (k.drifting ? -k.driftDir * 0.03 : 0) + this.kickRoll * 0.1 * sh);
     // tiny constant rumble at high speed sells velocity
-    if (speedK > 0.6) cam.position.y += Math.sin(this.t * 48) * 0.008 * speedK;
+    if (speedK > 0.6) cam.position.y += Math.sin(this.t * 48) * 0.008 * speedK * sh;
     cam.fov = this.fov + this.fovPunch;
     cam.updateProjectionMatrix();
   }

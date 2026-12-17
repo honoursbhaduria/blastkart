@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { DEFAULT_BLOOM, type Look } from './render';
 import { gfx, slimTexturesForLow } from '../gfx';
-import { ChaseCamera } from './camera';
+import { ChaseCamera, cameraTuning } from './camera';
 import { Flyover } from './flyover';
 import { findBases } from './modes/common';
 import { Kart, type KartLook } from './kart';
@@ -15,7 +15,7 @@ import { BotBrain, type BotWorld } from './bot';
 import type { MapDef } from './maps';
 import type { Arena } from './arena';
 import { ICONS, ITEMS, sanitizeItemPool, type ItemId } from './items';
-import { setTouchFireItem } from '../ui/touch';
+import { setTouchFireItem, uiWords } from '../ui/touch';
 import type { GameAudio, SfxName } from '../audio/audio';
 import { Hud } from '../ui/hud';
 import { MEDALS, streakTier } from '../ui/deathcam';
@@ -256,6 +256,7 @@ export class Match {
     if (gfx().tier === 'low') slimTexturesForLow(this.arena.group);
 
     this.chase = new ChaseCamera(window.innerWidth / window.innerHeight);
+    this.chase.prefs = cameraTuning(settings); // Settings > Camera: distance, FOV, shake
     this.chase.volumes = this.arena.camVolumes ?? [];
     look.setScene(this.scene, this.chase.camera);
 
@@ -951,7 +952,7 @@ export class Match {
       this.stuckT += dt;
       if (this.stuckT >= 1.5 && !this.stuckHinted) {
         this.stuckHinted = true;
-        this.hud.toast('STUCK? PRESS R TO RESET');
+        this.hud.toast(uiWords().stuck);
       }
       if (this.stuckT < 3) return;
     }

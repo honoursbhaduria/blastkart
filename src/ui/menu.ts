@@ -4,6 +4,7 @@ import './ui.css';
 import './garage.css';
 import { BODY_DESC, BODY_NAMES, DIFFICULTY_NAMES, PAINTS, applyGfxTier, lookForBody, lookFromSettings, saveSettings, selectBody, type GfxPreset, type GfxTier, type Settings } from '../settings';
 import { applyGfx, detectTier, probeAutoFps } from '../gfx';
+import { applyHudPrefs } from './hudPrefs';
 import './gfxSettings.css';
 import { BODIES, DEFAULT_RIM_FOR_BODY, RIM_COLORS, bodyShopIds } from '../game/cosmetics';
 import { CATEGORIES, collectionProgress, findCatalogItem, getProfile, itemKey, onProfileChange, owns, priceOf, type Category, type CategoryDef } from './profile';
@@ -11,7 +12,7 @@ import { cancelPendingThumbs, onThumbReady, requestThumb, thumbKey } from './thu
 import { BODY_SPECS, SPEED_SCALE } from '../game/kart';
 import { KartPreview } from './preview';
 import { el, esc, stopKeys } from './dom';
-import { renderLanding } from './landing';
+import { LENGTHS, renderLanding } from './landing';
 import { UI_ICONS } from './icons';
 import { itemThumb, openCollection, paintName, renderPaintPicker, setCollectionContext } from './collection';
 import { installTooltips } from './hover';
@@ -800,7 +801,11 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
 
   function renderSettings() {
     previewHost.style.display = 'none';
-    const body = pageShell('Settings', '');
+    // sections flow in two balanced columns (one on narrow screens); the page body scrolls
+    const pageBody = pageShell('Settings', '');
+    pageBody.closest('.bk-page')?.classList.add('bk-set-page');
+    const body = el('div', 'bk-set-cols');
+    pageBody.appendChild(body);
 
     const seg = <T,>(label: string, items: [T, string][], get: () => T, set: (v: T) => void, into?: HTMLElement) => {
       const sec = into ?? section(body, label);
@@ -850,19 +855,47 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
       set(v);
       window.dispatchEvent(new CustomEvent('bka:audio', { detail: s }));
     };
+    const onOff: [boolean, string][] = [[true, 'On'], [false, 'Off']];
+    seg<boolean>('Sound', [[false, 'On'], [true, 'Muted']], () => s.muteAll, live((v: boolean) => (s.muteAll = v)), audio);
     audio.append(
       slider('Master', () => s.master, live((v: number) => (s.master = v)), 0, 1, 0.01, pct),
-      slider('Music', () => s.music, live((v: number) => (s.music = v)), 0, 1, 0.01, pct),
+      slider('Menu music', () => s.menuMusic, live((v: number) => (s.menuMusic = v)), 0, 1, 0.01, pct),
+      slider('Match music', () => s.matchMusic, live((v: number) => (s.matchMusic = v)), 0, 1, 0.01, pct),
       slider('Effects', () => s.sfx, live((v: number) => (s.sfx = v)), 0, 1, 0.01, pct),
       slider('Engines', () => s.engineVol, live((v: number) => (s.engineVol = v)), 0, 1, 0.01, pct),
+      slider('Ambience', () => s.ambVol, live((v: number) => (s.ambVol = v)), 0, 1, 0.01, pct),
       slider('Interface', () => s.uiVol, live((v: number) => (s.uiVol = v)), 0, 1, 0.01, pct),
     );
     seg<boolean>('Reduce harsh sounds', [[false, 'Off'], [true, 'On']], () => s.reduceHarsh, live((v: boolean) => (s.reduceHarsh = v)), audio);
+    seg<boolean>('Mute in background', onOff, () => s.muteHidden, live((v: boolean) => (s.muteHidden = v)), audio);
+
+    // camera: read when a match starts (ChaseCamera.prefs)
+    const cam = section(body, 'Camera');
+    const signed = (v: number) => (v > 0 ? `+${v}` : String(v));
+    cam.append(
+      slider('Distance', () => s.camDist, (v) => (s.camDist = v), 0.8, 1.3, 0.05, (v) => `${Math.round(v * 100)}%`),
+      slider('Field of view', () => s.camFov, (v) => (s.camFov = v), -6, 10, 1, (v) => `${signed(v)}°`),
+      slider('Screen shake', () => s.shake, (v) => (s.shake = v), 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
+    );
+
+    // HUD: size + which elements show (classes on <html>, src/ui/hudPrefs.ts)
+    const hud = section(body, 'HUD');
+    const hudLive = <T,>(set: (v: T) => void) => (v: T) => {
+      set(v);
+      applyHudPrefs(s);
+    };
+    hud.append(slider('HUD size', () => s.hudScale, hudLive((v: number) => (s.hudScale = v)), 0.8, 1.2, 0.05, (v) => `${Math.round(v * 100)}%`));
+    seg<boolean>('Minimap', onOff, () => s.showMinimap, hudLive((v: boolean) => (s.showMinimap = v)), hud);
+    seg<boolean>('Kill feed', onOff, () => s.showFeed, hudLive((v: boolean) => (s.showFeed = v)), hud);
+    seg<boolean>('Name tags', onOff, () => s.showTags, hudLive((v: boolean) => (s.showTags = v)), hud);
+    seg<boolean>('Damage numbers', onOff, () => s.showDmg, hudLive((v: boolean) => (s.showDmg = v)), hud);
+    // the touch HUD has no speed gauge (the FIRE button carries the item)
+    if (!(isTouchDevice() || touchForced())) seg<boolean>('Speedometer', onOff, () => s.showSpeed, hudLive((v: boolean) => (s.showSpeed = v)), hud);
 
     const match = section(body, 'Solo match');
     match.append(slider('Bots', () => s.bots, (v) => (s.bots = v), 1, 11, 1, (v) => String(v)));
     seg<0 | 1 | 2>('Skill', DIFFICULTY_NAMES.map((n, i) => [i as 0 | 1 | 2, n]), () => s.difficulty, (v) => (s.difficulty = v), match);
-    seg<number>('Length', [[120, '2 min'], [180, '3 min'], [300, '5 min']], () => s.duration, (v) => (s.duration = v), match);
+    seg<number>('Length', LENGTHS.map(([v, n]) => [v, n.replace(' min', 'm')] as [number, string]), () => s.duration, (v) => (s.duration = v), match);
 
     // phones / tablets: on-screen control scheme, size, opacity, haptics (stored per device)
     if (isTouchDevice() || touchForced()) {
@@ -888,7 +921,7 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
         <span class="bk-key">M</span><span>Map</span>
         <span class="bk-key">ESC</span><span>Pause</span>
       </div>`;
-    content.appendChild(side);
+    body.appendChild(side);
   }
 
   show(opts.screen ?? 'main');

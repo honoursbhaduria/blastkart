@@ -78,7 +78,7 @@
 .pz-load .no { font-style: italic; padding: 0.06em 0.25em; border-radius: 0.15em; background: var(--text); color: #0c0f14; }
 .pz-keys { display: grid; grid-template-columns: auto 1fr; gap: 0.55em 0.9em; align-items: center; font: 500 0.95em/1.2 var(--font-text); color: var(--text-dim); }
 .pz-keys kbd { justify-self: start; }
-.pz-rng { display: grid; grid-template-columns: 6em 1fr 2.4em; align-items: center; gap: 0.8em; }
+.pz-rng { display: grid; grid-template-columns: 7em 1fr 2.4em; align-items: center; gap: 0.8em; }
 .pz-rng input { width: 100%; accent-color: var(--blaze, #ff5a14); height: 1.6em; }
 .pz-rng b { font: 800 italic 1.2em/1 var(--font-display); text-align: right; font-variant-numeric: tabular-nums; }
 .pz-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.35em; }
@@ -116,3 +116,48 @@
   .pz-left, .pz-right, .pz-tab.on { animation: none; }
   .pz-b, .pz-b:hover { transition: none; transform: none; }
 }
+
+/* touch devices: no keyboard hints (Esc badge, key list); the touch list stays */
+html.bk-touchdev .bk-pz kbd.esc, html.bk-touchdev .pz-b kbd, html.bk-touchdev .bk-pz .kb { display: none !important; }
+
+/* phones in landscape (html.bk-phone): real px instead of the desktop layout zoomed to ~0.6; two columns that
+   fill the screen height: actions left, the info / settings / controls panel right (scrolls inside itself) */
+html.bk-phone .bk-pause.bk-pz {
+  zoom: 1 !important; font-size: 13px; grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1.25fr); grid-template-rows: minmax(0, 1fr);
+  justify-content: stretch; align-content: stretch; gap: 14px; overflow: hidden;
+  padding: max(10px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+}
+html.bk-phone .bk-pz .pz-left { gap: 10px; min-height: 0; justify-content: space-between; }
+html.bk-phone .bk-pz .pz-title .k { font-size: 11px; }
+html.bk-phone .bk-pz .pz-title h2 { font-size: 46px; margin-top: 4px; }
+html.bk-phone .bk-pz .pz-nav { gap: 6px; }
+html.bk-phone .bk-pz .pz-b { height: 46px; min-height: 44px; font-size: 17px; padding: 0 14px 0 20px; flex: none; }
+html.bk-phone .bk-pz .pz-b:hover { transform: none; }
+html.bk-phone .bk-pz .pz-note { font-size: 11px; }
+html.bk-phone .bk-pz .pz-right {
+  display: block; align-self: stretch; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  padding: 12px 14px; border-radius: 12px;
+}
+html.bk-phone .bk-pz .pz-right::-webkit-scrollbar { display: none; }
+html.bk-phone .bk-pz .pz-tab { gap: 8px; }
+html.bk-phone .bk-pz .pz-tab[data-tab=info].on { min-height: 100%; }
+html.bk-phone .bk-pz .k { font-size: 10px; }
+html.bk-phone .bk-pz .pz-h { font-size: 18px; }
+html.bk-phone .bk-pz .pz-h.sm { font-size: 14px; }
+html.bk-phone .bk-pz .pz-meta b { font-size: 17px; }
+html.bk-phone .bk-pz .pz-time b { font-size: 22px; }
+html.bk-phone .bk-pz .pz-me b { font-size: 22px; }
+html.bk-phone .bk-pz .pz-me span { font-size: 10px; }
+html.bk-phone .bk-pz .pz-row { height: 26px; font-size: 13px; }
+html.bk-phone .bk-pz .pz-row.hd { height: 18px; font-size: 10px; }
+html.bk-phone .bk-pz .pz-load { display: grid; margin-top: auto; }
+html.bk-phone .bk-pz .pz-load b { font-size: 15px; }
+html.bk-phone .bk-pz .pz-keys { font-size: 13px; gap: 10px 12px; }
+html.bk-phone .bk-pz .pz-keys kbd { font-size: 11px; height: 26px; }
+html.bk-phone .bk-pz .pz-rng { grid-template-columns: 96px 1fr 34px; }
+html.bk-phone .bk-pz .pz-rng input { height: 32px; }
+html.bk-phone .bk-pz .pz-seg button { height: 44px; font-size: 14px; }
+html.bk-phone .bk-pz .pz-tab[data-tab=controls] .pz-b { height: 46px; }
+/* touch: Resume gets programmatic focus on open; no focus ring / nudge without a keyboard */
+html.bk-touchdev .bk-pz .pz-b:focus-visible { transform: none; }
+html.bk-touchdev .bk-pz .pz-b.primary:focus-visible { box-shadow: 0 3px 0 #8a2b06; }

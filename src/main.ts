@@ -29,6 +29,7 @@ import { initAppMode } from './ui/appmode';
 import { showMatchmaking, type MatchmakingHandle } from './ui/matchmaking';
 import { attachLobbyInvite, toastInvitesSent } from './ui/friends';
 import { applyGfx, countFrame, gfx, initGfx, onGfx, probeAutoFps } from './gfx';
+import { applyHudPrefs } from './ui/hudPrefs';
 import { FX } from './game/fx';
 import { prewarmMatch } from './game/prewarm';
 import { MatchStats } from './game/matchStats';
@@ -37,6 +38,7 @@ import { requestThumb, thumbKey } from './ui/thumbs3d';
 
 let settings = sanitizeSettings(loadSettings());
 initGfx(settings);
+applyHudPrefs(settings);
 const host = document.getElementById('game')!;
 const ui = document.getElementById('ui')!;
 
@@ -167,6 +169,7 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
   saveSettings(s);
   audio.applySettings(s);
   applyGfx(s);
+  applyHudPrefs(s);
   lastMode = mode;
   lastRoom = room;
   lastCreate = create;
@@ -587,7 +590,8 @@ function sanitizeSettings(s: Settings): Settings {
     difficulty: Math.round(num(s.difficulty, 1, 0, 2)) as Settings['difficulty'],
     teamSize: Math.round(num(s.teamSize, 4, 1, 8)),
     master: num(s.master, 0.8, 0, 1),
-    music: num(s.music, 0.5, 0, 1),
+    menuMusic: num(s.menuMusic, 0.5, 0, 1),
+    matchMusic: num(s.matchMusic, 0.5, 0, 1),
     sfx: num(s.sfx, 0.9, 0, 1),
     name: typeof s.name === 'string' ? s.name.slice(0, 24) : 'Pilot',
     mode: typeof s.mode === 'string' ? s.mode : 'ffa',
@@ -734,13 +738,17 @@ function pauseGame() {
     onRestart: net ? undefined : () => match === m && start(lastMode, settings, lastRoom, lastCreate),
     info: () => (match === m ? m.pauseInfo() : null),
     quick: {
-      music: settings.music,
+      menuMusic: settings.menuMusic,
+      matchMusic: settings.matchMusic,
       sfx: settings.sfx,
+      muteAll: settings.muteAll,
       preset: settings.gfxPreset,
       shadows: settings.shadows !== 'off',
       apply: (p) => {
-        if (p.music !== undefined) settings.music = p.music;
+        if (p.menuMusic !== undefined) settings.menuMusic = p.menuMusic;
+        if (p.matchMusic !== undefined) settings.matchMusic = p.matchMusic;
         if (p.sfx !== undefined) settings.sfx = p.sfx;
+        if (p.muteAll !== undefined) settings.muteAll = p.muteAll;
         if (p.preset) {
           applyGfxTier(settings, p.preset);
           settings.gfxPreset = p.preset;

@@ -144,7 +144,8 @@ if (SYNC) {
     await page.waitForFunction(() => !!window.__touch, null, { timeout: 180000 });
     await page.waitForFunction(() => window.__touch.prefs().layout.fire, null, { timeout: 15000 }).catch(() => {});
     const back = await page.evaluate(() => window.__touch.prefs());
-    check('sync', 'signed in again: layout restored from the account', back.scheme === 'arrows' && back.layout.fire?.x === 0.66 && back.size === 1.3, JSON.stringify(back));
+    const diag = await page.evaluate(async () => { const a = JSON.parse(localStorage.getItem('bka.account.v1') || 'null'); const c = a ? await (await fetch('/api/me/controls', { headers: { authorization: 'Bearer ' + a.token } })).json() : null; return { acct: a?.gameId, srv: c }; });
+    check('sync', 'signed in again: layout restored from the account', back.scheme === 'arrows' && back.layout.fire?.x === 0.66 && back.size === 1.3, JSON.stringify(back) + ' diag ' + JSON.stringify(diag) + ' want ' + acct.gameId);
   }
   await ctx.close();
 }
@@ -170,11 +171,49 @@ for (const id of pick) {
       check(tag, 'HUD covers <= 22% of the screen', g.hudCover <= 0.22, `${(g.hudCover * 100).toFixed(1)}% · controls ${sizes}`);
       if (f) check(tag, 'kart framed at 16-30% of screen height', f.kartH >= 0.16 && f.kartH <= 0.3, `kartH ${(f.kartH * 100).toFixed(1)}% kartW ${(f.kartW * 100).toFixed(1)}% camDist ${f.camDist} fov ${f.fov}`);
     }
+    // small fixed buttons: thumb-sized
+    const pz = await page.evaluate(() => { const r = document.querySelector('.bk-touch .tc-pause')?.getBoundingClientRect(); return r ? Math.min(r.width, r.height) : 0; });
+    check(id, 'pause button >= 44 px', pz >= 44, String(pz));
+    const rs = await page.evaluate(async () => { const b = document.querySelector('.bk-touch .tc-reset'); if (!b) return 0; b.hidden = false; await new Promise((r) => setTimeout(r, 400)); /* after the pop-in */ const h = b.getBoundingClientRect().height; b.hidden = true; return h; });
+    check(id, 'RESET pill >= 44 px', rs >= 44, String(rs));
+    // touch wording: no keyboard instructions on a phone (stuck toast, fly-over, victory skip)
+    const words = await page.evaluate(() => {
+      const m = window.__game.match;
+      const src = [m.stuckText?.(), document.querySelector('.bk-flyover, .fo-skip')?.textContent, window.__bkVictorySkipText?.()].filter(Boolean).join(' | ');
+      return src;
+    });
+    const kb = await page.evaluate(() => window.__bkTouchWords?.() ?? 'missing hook');
+    check(id, 'no keyboard wording on touch (stuck / fly-over / victory)', !/press r|press space|any key|click or/i.test(kb) && kb !== 'missing hook', kb + ' ' + words);
+    // dead: the pad gets out of the way of the eliminated screen
+    const deadPad = await page.evaluate(async () => {
+      const m = window.__game.match, P = m.player;
+      const was = P.alive; P.alive = false;
+      await new Promise((r) => setTimeout(r, 400));
+      const cs = getComputedStyle(document.querySelector('.bk-touch .tc-cfire'));
+      const v = { vis: cs.visibility, op: +cs.opacity, pe: cs.pointerEvents };
+      P.alive = was;
+      await new Promise((r) => setTimeout(r, 400));
+      const back = getComputedStyle(document.querySelector('.bk-touch .tc-cfire')).visibility === 'visible' ? 1 : 0;
+      return { ...v, back };
+    });
+    check(id, 'touch pad hidden while dead, back when alive', (deadPad.vis === 'hidden' || deadPad.op < 0.4) && deadPad.back > 0.5, JSON.stringify(deadPad));
     const ft = await frameTimes(page);
     check(id, 'frame time (SwiftShader, relative only)', true, JSON.stringify(ft));
     // pause: the corner button opens it; quick settings has a Shadows switch that really turns the shadow pass off
     await page.click('.bk-touch .tc-pause');
     await page.waitForSelector('.bk-pause', { timeout: 5000 });
+    const clash = await page.evaluate(() => {
+      const t = document.querySelector('.bk-pause .pz-title')?.getBoundingClientRect();
+      if (!t) return 'no title';
+      const hit = [];
+      for (const e of document.querySelectorAll('.bk-hud .bk-board, .bk-hud .bk-mini, .bk-hud .bk-timer, .bk-hud .bk-item, .bk-touch .tc-ctl')) {
+        const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+        if (r.width < 2 || cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
+        if (Math.min(r.right, t.right) - Math.max(r.left, t.left) > 2 && Math.min(r.bottom, t.bottom) - Math.max(r.top, t.top) > 2) hit.push(e.className.split(' ').slice(0, 2).join('.'));
+      }
+      return hit.join(', ');
+    });
+    check(id, 'pause: no HUD / touch control shows through the pause title', clash === '', clash);
     await page.click('.bk-pause [data-a="settings"]');
     const hasSw = await page.locator('.bk-pause [data-shadows="off"]').count();
     check(id, 'pause > settings has a Shadows switch', hasSw > 0);
@@ -197,6 +236,12 @@ for (const id of pick) {
       await page.waitForSelector('.tce', { timeout: 5000 });
       await page.screenshot({ path: `${SHOTS}/mobile-${id}-editor${TAG ? '-' + TAG : ''}.png` });
       const b = await page.locator('.tce [data-k="fire"]').boundingBox();
+      // grow the steering control at its default spot: it must stay on screen and clear of the bar
+      await page.evaluate(() => { const c = document.querySelector('.tce [data-id="steer"]'); c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, clientX: c.getBoundingClientRect().x + 20, clientY: c.getBoundingClientRect().y + 20 })); c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9 })); const r = document.querySelector('.tce [data-r="sel"]'); r.value = '1.6'; r.dispatchEvent(new Event('input')); });
+      await sleep(250);
+      const fit = await page.evaluate(() => { const W = innerWidth, H = innerHeight, bar = document.querySelector('.tce-bar').getBoundingClientRect(); const bad = []; for (const c of document.querySelectorAll('.tce .tc-ctl')) { if (getComputedStyle(c).display === 'none') continue; const r = c.getBoundingClientRect(); if (r.width < 2) continue; if (r.left < -1 || r.top < -1 || r.right > W + 1 || r.bottom > H + 1) bad.push(c.dataset.id + ' off'); if (Math.min(r.right, bar.right) - Math.max(r.left, bar.left) > 2 && Math.min(r.bottom, bar.bottom) - Math.max(r.top, bar.top) > 2) bad.push(c.dataset.id + ' under bar'); } return { bad, bar: Math.round(bar.height) }; });
+      check(id, 'layout editor: resized control stays on screen, clear of the bar; bar <= 64 px', fit.bad.length === 0 && fit.bar <= 64, JSON.stringify(fit));
+      await page.click('.tce [data-a="reset"]');
       await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
       await page.mouse.move(b.x + b.width / 2 - 120, b.y + b.height / 2 - 60, { steps: 6 }); await page.mouse.up();
       await page.click('.tce [data-a="save"]');

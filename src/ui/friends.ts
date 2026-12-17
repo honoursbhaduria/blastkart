@@ -9,7 +9,7 @@ import { esc } from './dom';
 import { UI_ICONS as I } from './icons';
 import { X_ICONS as X } from './icons-extra';
 import { notify, achievement, pushInbox, removeInbox } from './notify';
-import { openPopup, type PopupHandle } from './popup';
+import { openPopup, touchKeyboard, type PopupHandle } from './popup';
 import { MODES } from '../game/modes';
 import { MAPS } from '../game/maps';
 import { BODIES } from '../game/cosmetics';
@@ -671,7 +671,8 @@ export function openSignIn(o: { onGuest?(): void; onDone?(name: string): void; f
         if (er) er.textContent = '';
       });
     });
-    setTimeout(() => (form.querySelector<HTMLInputElement>(keepEmail ? '.si-pass, .si-cin' : 'input') ?? form.querySelector<HTMLInputElement>('input'))?.focus(), 40);
+    // touch: no auto-focus (it would pop the keyboard over the form); the player taps the field they want
+    if (!touchKeyboard()) setTimeout(() => (form.querySelector<HTMLInputElement>(keepEmail ? '.si-pass, .si-cin' : 'input') ?? form.querySelector<HTMLInputElement>('input'))?.focus(), 40);
   };
   tabs.forEach((t) =>
     t.addEventListener('click', () => {

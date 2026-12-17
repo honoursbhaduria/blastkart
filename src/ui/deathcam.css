@@ -188,6 +188,12 @@
   .dk-out b { font-size: 2.6em; }
   .dk-skip { bottom: 4%; }
 }
+/* phones (touch HUD, 9px root): small caps lines get a 9px floor, the killer name and timers stay 14px+ */
+.bk-hud-touch .bk-death .dk-card .by { font-size: 1em; letter-spacing: 0.12em; }
+.bk-hud-touch .bk-death .dk-card.env .by { font-size: 1.1em; }
+.bk-hud-touch .bk-death .dk-card .kos b { font-size: 1.4em; }
+.bk-hud-touch .bk-death :is(.dk-skip, .dk-hint) { font-size: 1.05em; }
+.bk-hud-touch .bk-death .dk-mode { font-size: 1.1em; }
 @media (hover: none) and (pointer: coarse) {
   .bk-death kbd { display: none; }
   .dk-skip::before, .dk-hint::before { content: 'Tap'; }

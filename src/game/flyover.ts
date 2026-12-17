@@ -1,3 +1,4 @@
+import { uiWords } from '../ui/touch';
 import * as THREE from 'three';
 import type { Arena } from './arena';
 import '../ui/flyover.css';
@@ -60,7 +61,7 @@ export class Flyover {
     this.total = this.reduced ? STILL_TIME : FLYOVER_TIME;
     const el = document.createElement('div');
     el.className = 'bk-fly';
-    el.innerHTML = `<div class="bk-fly-plate"><small></small><b></b></div><div class="bk-fly-skip"><kbd>ANY KEY</kbd><span>SKIP</span></div>`;
+    el.innerHTML = `<div class="bk-fly-plate"><small></small><b></b></div><div class="bk-fly-skip"><kbd>${uiWords().flySkip}</kbd><span>SKIP</span></div>`;
     (el.querySelector('small') as HTMLElement).textContent = o.modeName;
     (el.querySelector('b') as HTMLElement).textContent = o.mapName;
     o.ui.appendChild(el);

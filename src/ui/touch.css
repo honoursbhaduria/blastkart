@@ -21,7 +21,7 @@
 .bk-touch .tc-ctl.custom { left: calc(var(--cx) * 100%) !important; top: calc(var(--cy) * 100%) !important; }
 
 /* default centres */
-.bk-touch .tc-steer { left: calc(var(--sa-l) + 118 * var(--u)); top: calc(100% - var(--sa-b) - 112 * var(--u)); width: calc(190 * var(--u)); height: calc(190 * var(--u)); }
+.bk-touch .tc-steer { left: calc(var(--sa-l) + 122 * var(--u)); top: calc(100% - var(--sa-b) - 116 * var(--u)); width: calc(200 * var(--u)); height: calc(200 * var(--u)); }
 .bk-touch .tc-cfire { left: calc(100% - var(--sa-r) - 78 * var(--u)); top: calc(100% - var(--sa-b) - 82 * var(--u)); }
 .bk-touch .tc-cdrift { left: calc(100% - var(--sa-r) - 192 * var(--u)); top: calc(100% - var(--sa-b) - 58 * var(--u)); }
 .bk-touch .tc-cpause { left: calc(100% - var(--sa-r) - 34px); top: calc(var(--sa-t) + 32px); }
@@ -46,15 +46,15 @@
 /* ---------------- ARROWS: 4-way pad (one touch surface; the arrows are just the visuals) */
 .bk-touch .tc-dpad { position: absolute; inset: 0; border-radius: 50%; touch-action: none; }
 .bk-touch .tc-d {
-  position: absolute; width: 33%; height: 33%; display: grid; place-items: center; border-radius: calc(16 * var(--u));
+  position: absolute; width: 34%; height: 34%; display: grid; place-items: center; border-radius: calc(16 * var(--u));
   background: rgba(11, 14, 19, 0.38); color: rgba(242, 239, 232, 0.92); box-shadow: inset 0 0 0 1.5px rgba(242, 239, 232, 0.22);
   transition: transform 80ms, background-color 80ms; pointer-events: none;
 }
 .bk-touch .tc-d svg { width: 52%; height: 52%; display: block; }
-.bk-touch .tc-up { left: 33.5%; top: 0; }
-.bk-touch .tc-down { left: 33.5%; bottom: 0; }
-.bk-touch .tc-left { left: 0; top: 33.5%; }
-.bk-touch .tc-right { right: 0; top: 33.5%; }
+.bk-touch .tc-up { left: 33%; top: 0; }
+.bk-touch .tc-down { left: 33%; bottom: 0; }
+.bk-touch .tc-left { left: 0; top: 33%; }
+.bk-touch .tc-right { right: 0; top: 33%; }
 .bk-touch .tc-d.on { background: rgba(242, 239, 232, 0.94); color: #0d1118; transform: scale(0.94); }
 .bk-touch .tc-up.on { background: #2bb673; color: #06120b; }
 .bk-touch .tc-down.on { background: #e5484d; color: #1a0506; }
@@ -89,7 +89,7 @@
 
 /* PAUSE: small, top-right corner, out of the way of the action */
 .bk-touch .tc-pause {
-  width: 42px; height: 42px; border: 0; border-radius: 10px; display: grid; place-items: center; padding: 0;
+  width: 44px; height: 44px; border: 0; border-radius: 10px; display: grid; place-items: center; padding: 0;
   background: rgba(11, 14, 19, 0.55); color: #f2efe8; box-shadow: inset 0 0 0 1.5px rgba(242, 239, 232, 0.2);
 }
 .bk-touch .tc-pause svg { width: 18px; height: 18px; }
@@ -97,7 +97,7 @@
 /* RESET: only while stuck, above FIRE (positioned by touch.ts) */
 .bk-touch .tc-reset {
   position: absolute; transform: translateX(-50%); pointer-events: auto;
-  height: 40px; padding: 0 14px; border: 0; border-radius: 20px; display: flex; align-items: center; gap: 7px;
+  height: 44px; padding: 0 16px; border: 0; border-radius: 22px; display: flex; align-items: center; gap: 7px;
   background: #f2b705; color: #1a1200; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
   font: 800 italic 13px/1 var(--font-display, sans-serif); letter-spacing: 0.06em; text-transform: uppercase;
   animation: tc-pop 260ms cubic-bezier(0.3, 1.4, 0.5, 1) both;
@@ -107,7 +107,7 @@
 @keyframes tc-pop { from { transform: translateX(-50%) scale(0.6); opacity: 0; } }
 
 /* ---------------- layout editor (full screen over the game or the menu) */
-.tce { position: fixed; inset: 0; z-index: 10001; background: rgba(8, 10, 14, 0.72); touch-action: none; -webkit-user-select: none; user-select: none; color: #f2efe8; font: 600 13px/1.2 var(--font-label, sans-serif); }
+.tce { position: fixed; inset: 0; z-index: 10001; background: rgba(8, 10, 14, 0.9); touch-action: none; -webkit-user-select: none; user-select: none; color: #f2efe8; font: 600 13px/1.2 var(--font-label, sans-serif); }
 .tce-stage { position: absolute; inset: 0; }
 .tce .bk-touch .tc-ctl { pointer-events: auto !important; cursor: grab; }
 .tce .bk-touch .tc-ctl > *, .tce .bk-touch .tc-stickzone { pointer-events: none; }
@@ -115,15 +115,18 @@
 .tce .bk-touch .tc-ctl.sel { outline: 2px dashed rgba(242, 239, 232, 0.7); outline-offset: 6px; border-radius: 18px; }
 .tce .bk-touch[data-scheme='joystick'] .tc-base { opacity: 1; }
 .tce-bar {
-  position: absolute; left: 50%; top: max(8px, env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 2;
+  /* centred in the space left of the top-right pause corner, which stays editable */
+  position: absolute; left: 8px; right: 72px; margin: 0 auto; width: max-content; top: max(8px, env(safe-area-inset-top, 0px)); z-index: 2;
   display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; background: #12161d; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: center;
+  max-width: calc(100% - 80px); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 8px; gap: 8px;
 }
+.tce-bar::-webkit-scrollbar { display: none; }
+.tce-bar > * { flex: none; }
 .tce-seg { display: flex; border-radius: 10px; background: #0b0e13; padding: 3px; }
 .tce-seg button { border: 0; background: none; color: rgba(242, 239, 232, 0.65); padding: 0 12px; height: 34px; border-radius: 8px; font: 800 italic 13px/1 var(--font-display, sans-serif); letter-spacing: 0.05em; text-transform: uppercase; }
 .tce-seg button.on { background: var(--blaze, #ff5a14); color: #160a03; }
 .tce-sl { display: flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(242, 239, 232, 0.7); white-space: nowrap; }
-.tce-sl input { width: 92px; accent-color: var(--blaze, #ff5a14); }
+.tce-sl input { width: 76px; accent-color: var(--blaze, #ff5a14); }
 .tce-b { border: 0; height: 36px; padding: 0 14px; border-radius: 10px; background: #1d232d; color: #f2efe8; font: 800 italic 13px/1 var(--font-display, sans-serif); letter-spacing: 0.05em; text-transform: uppercase; }
 .tce-b.tce-save { background: var(--blaze, #ff5a14); color: #160a03; }
 .tce-tip { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(242, 239, 232, 0.55); pointer-events: none; white-space: nowrap; }
@@ -151,3 +154,9 @@
 .bk-a2hs b { font: 800 italic 14px/1 var(--font-display, sans-serif); text-transform: uppercase; letter-spacing: 0.04em; }
 .bk-a2hs span { color: rgba(242, 239, 232, 0.7); }
 .bk-a2hs button { width: 32px; height: 32px; border: 0; border-radius: 8px; background: #1d232d; color: #f2efe8; font-size: 18px; }
+
+/* paused on a phone: the pause screen owns the whole view (the HUD board / touch pad showed through its title) */
+html.bk-touchdev #ui:has(> .bk-pause) .bk-hud { visibility: hidden; }
+
+/* wrecked: the pad steps aside for the eliminated / kill-cam screen (pause stays reachable) */
+.bk-touch.dead .tc-ctl:not(.tc-cpause), .bk-touch.dead .tc-stickzone { visibility: hidden; }

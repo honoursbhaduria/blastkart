@@ -22,12 +22,15 @@ export interface PauseOpts {
   info?: () => PauseInfo | null;
   /** quick settings: current values + apply */
   quick?: {
-    music: number;
+    menuMusic: number;
+    matchMusic: number;
     sfx: number;
+    /** Mute all */
+    muteAll: boolean;
     preset: string;
     /** shadows on (low / high as set) or off */
     shadows: boolean;
-    apply: (patch: { music?: number; sfx?: number; preset?: 'low' | 'medium' | 'high'; shadows?: boolean }) => void;
+    apply: (patch: { menuMusic?: number; matchMusic?: number; sfx?: number; muteAll?: boolean; preset?: 'low' | 'medium' | 'high'; shadows?: boolean }) => void;
   };
 }
 
@@ -73,9 +76,9 @@ export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
       ${q ? `<section class="pz-tab" data-tab="settings">${settingsHtml(q)}</section>` : ''}
       <section class="pz-tab" data-tab="controls">
         <div class="pz-h">Controls</div>
-        <div class="pz-keys">${CONTROLS.map(([k, v]) => `<kbd>${esc(k)}</kbd><span>${esc(v)}</span>`).join('')}</div>
-        <div class="pz-h sm">Touch</div>
-        <div class="pz-keys"><kbd>Left</kbd><span>Stick or arrows: steer, gas, brake</span><kbd>Right</kbd><span>Fire and drift</span></div>
+        <div class="pz-keys kb">${CONTROLS.map(([k, v]) => `<kbd>${esc(k)}</kbd><span>${esc(v)}</span>`).join('')}</div>
+        <div class="pz-h sm kb">Touch</div>
+        <div class="pz-keys tc"><kbd>Left</kbd><span>Stick or arrows: steer, gas, brake</span><kbd>Right</kbd><span>Fire and drift</span></div>
         ${isTouchDevice() || touchForced() ? '<button class="pz-b" data-a="tlayout"><span>Edit touch layout</span></button>' : ''}
       </section>
     </div>`;
@@ -138,13 +141,20 @@ export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
       r.addEventListener('input', () => {
         const v = Number(r.value) / 100;
         r.closest('.pz-rng')!.querySelector('b')!.textContent = String(r.value);
-        q.apply(r.dataset.k === 'music' ? { music: v } : { sfx: v });
+        const k = r.dataset.k as 'menuMusic' | 'matchMusic' | 'sfx';
+        q.apply({ [k]: v });
       }),
     );
     layer.querySelectorAll<HTMLElement>('[data-preset]').forEach((b) =>
       b.addEventListener('click', () => {
         layer.querySelectorAll('[data-preset]').forEach((x) => x.classList.toggle('on', x === b));
         q.apply({ preset: b.dataset.preset as 'low' | 'medium' | 'high' });
+      }),
+    );
+    layer.querySelectorAll<HTMLElement>('[data-sound]').forEach((b) =>
+      b.addEventListener('click', () => {
+        layer.querySelectorAll('[data-sound]').forEach((x) => x.classList.toggle('on', x === b));
+        q.apply({ muteAll: b.dataset.sound === 'off' });
       }),
     );
     layer.querySelectorAll<HTMLElement>('[data-shadows]').forEach((b) =>
@@ -201,7 +211,10 @@ function settingsHtml(q: NonNullable<PauseOpts['quick']>) {
   const p = ['low', 'medium', 'high'];
   return `
     <div class="pz-h">Quick settings</div>
-    ${rng('music', 'Music', q.music)}
+    <div class="pz-h sm">Sound</div>
+    <div class="pz-seg">${(['on', 'off'] as const).map((x) => `<button data-sound="${x}" class="${(x === 'off') === q.muteAll ? 'on' : ''}">${x === 'on' ? 'On' : 'Muted'}</button>`).join('')}</div>
+    ${rng('matchMusic', 'Match music', q.matchMusic)}
+    ${rng('menuMusic', 'Menu music', q.menuMusic)}
     ${rng('sfx', 'Effects', q.sfx)}
     <div class="pz-h sm">Graphics</div>
     <div class="pz-seg">${p.map((x) => `<button data-preset="${x}" class="${q.preset === x ? 'on' : ''}">${x}</button>`).join('')}</div>

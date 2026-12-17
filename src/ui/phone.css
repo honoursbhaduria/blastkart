@@ -33,7 +33,7 @@ html.bk-phone .ld .pl-setup { display: none !important; }
 /* top bar: right cluster only (the pilot chip sits top-left in the side column) */
 html.bk-phone .ld .ld-top { top: 0 !important; height: 56px !important; left: 196px !important; right: 0 !important; padding: 0 var(--pp) !important; display: flex !important; justify-content: flex-end !important; align-items: center !important; background: none !important; border: 0 !important; }
 html.bk-phone .ld .ld-topr { gap: 2px !important; padding: 0 !important; background: none !important; border: 0 !important; box-shadow: none !important; }
-html.bk-phone .ld .ld-topr .ld-ib { width: 44px !important; height: 44px !important; min-width: 44px; padding: 0 !important; border-radius: 10px !important; background: transparent !important; border: 0 !important; }
+html.bk-phone .ld .ld-topr .ld-ib { width: calc(44px / var(--ui-mscale, 1)) !important; height: calc(44px / var(--ui-mscale, 1)) !important; min-width: calc(44px / var(--ui-mscale, 1)); padding: 0 !important; border-radius: 10px !important; background: transparent !important; border: 0 !important; }
 html.bk-phone .ld .ld-topr .ld-ib svg { width: 22px !important; height: 22px !important; }
 html.bk-phone .ld .ld-topr .ld-si .si-lbl { display: none !important; }
 html.bk-phone .ld .ld-topr .ld-cur { height: 40px !important; min-width: 0 !important; margin-left: 6px; padding: 0 10px 0 8px !important; gap: 6px !important; border-radius: 10px !important; background: rgb(11 13 17 / 0.82) !important; border: 1px solid rgb(242 239 232 / 0.08) !important; }
@@ -83,8 +83,11 @@ html.bk-phone .ld .ld-rbtn svg { width: 18px !important; height: 18px !important
 
 html.bk-phone .ld .ld-launchpad { display: flex !important; flex-direction: column !important; gap: 6px !important; height: 92px !important; }
 html.bk-phone .ld .ld-launchpad > :not(.ld-play):not(.ld-seg) { display: none !important; }
-html.bk-phone .ld .ld-seg { flex: 0 0 34px !important; width: auto !important; height: 34px !important; border-radius: 10px !important; }
-html.bk-phone .ld .ld-seg button { font-size: 12px !important; gap: 6px; }
+/* Solo | Online sits right above START (outside the 92px strip) so both halves stay >= 44 real px even at the
+   SE's 0.83 menu zoom, and START keeps the whole strip height */
+html.bk-phone .ld .ld-launchpad { position: relative !important; }
+html.bk-phone .ld .ld-launchpad > .ld-seg { position: absolute !important; left: 0 !important; right: 0 !important; bottom: calc(100% + 8px) !important; width: auto !important; height: calc(50px / var(--ui-mscale, 1)) !important; padding: 2px !important; border-radius: 10px !important; }
+html.bk-phone .ld .ld-launchpad > .ld-seg button { height: 100% !important; font-size: 13px !important; gap: 6px; border-radius: 8px !important; }
 html.bk-phone .ld .ld-launchpad .ld-play { flex: 1 1 auto !important; min-height: 0 !important; height: auto !important; padding: 0 16px !important; border-radius: 12px !important; }
 html.bk-phone .ld .ld-play .pl-main b { font-size: 30px !important; }
 html.bk-phone .ld .ld-play:hover { transform: none !important; }
@@ -112,7 +115,7 @@ html.bk-phone .ss { --ch: min(236px, calc(var(--lh, 400px) - 150px)); --cut: 18p
 html.bk-phone .ss-head { padding: 10px 14px 0 18px !important; gap: 12px !important; }
 html.bk-phone .ss-x { width: 44px !important; height: 44px !important; }
 html.bk-phone .ss-steps button { font-size: 22px !important; padding: 6px 4px !important; }
-html.bk-phone .ss-lobby button { min-width: 6.5em !important; height: 40px; padding: 0 14px !important; }
+html.bk-phone .ss-lobby button { min-width: 6.5em !important; height: calc(46px / var(--ui-mscale, 1)) !important; padding: 0 14px !important; }
 html.bk-phone .ss-hints { display: none !important; }
 html.bk-phone .ss-foot { padding: 0 14px 10px !important; gap: 10px !important; justify-content: flex-end; min-height: 10px; }
 html.bk-phone .ss-opt { height: 44px !important; }
@@ -145,7 +148,7 @@ html.bk-phone .bk-menu.bk-subpage .bk-page-foot { padding-top: 8px !important; m
 html.bk-phone .bk-menu.bk-subpage .bk-page-foot .bk-btn { height: 48px !important; min-height: 48px !important; font-size: 16px !important; }
 html.bk-phone .bk-menu .bk-page-foot .bk-btn[data-f=back] { flex: 0 0 30% !important; }
 html.bk-phone .pp-head { padding: 10px 10px 10px 16px !important; margin-bottom: 10px !important; }
-html.bk-phone .pp-x { width: 44px !important; height: 44px !important; }
+html.bk-phone .pp-x { width: calc(44px / var(--ui-mscale, 1)) !important; height: calc(44px / var(--ui-mscale, 1)) !important; }
 html.bk-phone .pp-body { padding: 0 16px 12px !important; }
 html.bk-phone .pp-acts { padding: 10px 16px !important; }
 html.bk-phone .ld .ld-ev .rplate .ev-k { color: var(--text-mute) !important; }
@@ -155,5 +158,35 @@ html.bk-phone .bk-gx { grid-template-rows: minmax(0, 1fr) var(--gx-bar) !importa
 html.bk-phone .bk-gx .gx-head { display: none !important; }
 html.bk-phone .bk-gx .gx-bodies { gap: 4px !important; }
 html.bk-phone .bk-gx .gx-hint { display: none !important; }
-html.bk-phone .bk-gx .gx-tabs button { min-height: 48px !important; }
+/* 8 tabs never fit one row at >= 44 real px on a phone: a swipeable strip of thumb-sized tabs (the next tab peeks in) */
+html.bk-phone .bk-gx .gx-tabs { display: flex !important; gap: 2px !important; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; margin: 0 -10px; padding: 0 10px; scroll-padding: 0 10px; }
+html.bk-phone .bk-gx .gx-tabs::-webkit-scrollbar { display: none; }
+html.bk-phone .bk-gx .gx-tabs button { flex: 0 0 auto !important; min-width: calc(52px / var(--ui-mscale, 1)) !important; min-height: calc(50px / var(--ui-mscale, 1)) !important; padding: 6px 8px !important; scroll-snap-align: start; }
 html.bk-phone:has(.ld-panel:not([hidden])) .nt-stack { display: none !important; }
+
+/* ---------------------------------------------------------------- popups on phones: thumb-sized controls, scroll hint */
+html.bk-phone .pp-seg button { min-height: calc(44px / var(--ui-mscale, 1)) !important; }
+html.bk-phone .pp .ipool-open { min-height: calc(44px / var(--ui-mscale, 1)); padding-top: 0; padding-bottom: 0; display: inline-flex; align-items: center; justify-self: start; }
+html.bk-phone .pp .pp-row { min-height: calc(46px / var(--ui-mscale, 1)); }
+html.bk-phone .pp .pp-range { height: 10px; }
+/* more content below the fold: a solid edge shadow above the footer (or the card's bottom edge) */
+html.bk-phone .pp-card .pp-acts { position: relative; z-index: 1; transition: box-shadow 160ms; }
+html.bk-phone .pp-card.pp-more .pp-acts { box-shadow: 0 -1px 0 #3a4352, 0 -12px 14px -4px rgb(0 0 0 / 0.75); }
+html.bk-phone .pp-card.pp-more:not(:has(.pp-acts)) .pp-body { box-shadow: inset 0 -14px 12px -8px rgb(0 0 0 / 0.8); }
+
+/* sign in / welcome: no footer (the x closes), email + password side by side so SIGN IN shows without scrolling */
+html.bk-phone .si-pop .pp-acts { display: none !important; }
+html.bk-phone .si-pop .pp-card { width: min(640px, calc(var(--lw, 800px) - 24px)) !important; }
+html.bk-phone .si-pop .pp-head { margin-bottom: 6px !important; padding-top: 8px !important; padding-bottom: 8px !important; }
+html.bk-phone .si-pop .pp-kick { display: none; }
+html.bk-phone .si-pop .si-tabs { margin: 0 0 10px; }
+html.bk-phone .si-pop .si-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; }
+html.bk-phone .si-pop .si-form > :not(.si-f) { grid-column: 1 / -1; }
+html.bk-phone .si-pop .si-form .pp-err { min-height: 0; margin-top: 0; }
+html.bk-phone .si-pop .si-form .pp-err:empty { display: none; }
+html.bk-phone .si-pop .si-or { margin: 8px 0 !important; }
+html.bk-phone .si-pop .si-tabs [data-st], html.bk-phone .si-pop .ac-btn, html.bk-phone .si-pop .si-guest, html.bk-phone .pp-acts .pp-btn { min-height: calc(44px / var(--ui-mscale, 1)); }
+html.bk-phone .si-pop .si-in { height: calc(46px / var(--ui-mscale, 1)); }
+html.bk-phone .si-pop .si-guest small { display: none; }
+html.bk-phone .si-pop .si-guest { justify-content: center; padding-top: 0; padding-bottom: 0; }
+html.bk-phone .si-pop .pp-card.pp-more .pp-body { box-shadow: inset 0 -14px 12px -8px rgb(0 0 0 / 0.8); }

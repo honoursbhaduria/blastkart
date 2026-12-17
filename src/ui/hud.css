@@ -4,7 +4,7 @@
    The -12deg slant lives in the type and in small accents only. Sized in em off a viewport-scaled
    root so 720p..1440p share one layout. All motion is transform/opacity. */
 .bk-hud {
-  pointer-events: none; font-size: clamp(10.5px, 1.48vh, 19px); color: var(--text);
+  pointer-events: none; font-size: calc(clamp(10.5px, 1.48vh, 19px) * var(--bk-hud-scale, 1)); color: var(--text);
   font-family: var(--font-text); font-variant-numeric: tabular-nums;
   --hud-r: 0.75em; /* ~12px at 1080p */
   --hud-r-sm: 0.45em; /* ~7px */
@@ -353,57 +353,81 @@
    - board shows the top 3 and your own row only; no speed gauge (the FIRE button carries the item + ammo)
    Specificity: `html .bk-hud.bk-hud-touch ...` so it wins over the base rules whatever the stylesheet order. */
 html .bk-hud.bk-hud-touch { --tsafe-l: max(0.9em, env(safe-area-inset-left, 0px)); --tsafe-r: max(10px, env(safe-area-inset-right, 0px)); }
+/* readable floor: the height-scaled root (style.css) drops to 5-6px on a 340-390px tall phone, which put labels at
+   ~4px. Phones get a fixed 9px root (labels 9px, names / numbers 12px+) and the plates are re-proportioned in em
+   below so they stay compact; tablets keep the scaled size. */
+html.bk-scaled .bk-hud.bk-hud-touch { font-size: max(9px, calc(var(--app-h, 100vh) * 0.0148)); }
+html .bk-hud.bk-hud-touch .lbl, html .bk-hud.bk-hud-touch .bk-hp .lb { font-size: max(9px, 0.72em); letter-spacing: 0.08em; }
 
-/* timer: smaller, tighter to the top edge */
-html .bk-hud.bk-hud-touch .bk-timer { top: 0.6em; padding: 0.35em 0.9em 0.4em 0.8em; gap: 0.5em; }
-html .bk-hud.bk-hud-touch .bk-timer .t { font-size: 2.05em; }
+/* timer: compact, tight to the top edge */
+html .bk-hud.bk-hud-touch .bk-timer { top: 0.5em; padding: 0.3em 0.75em 0.35em 0.7em; gap: 0.45em; }
+html .bk-hud.bk-hud-touch .bk-timer::after { left: 0.7em; right: 0.7em; height: 0.18em; }
+html .bk-hud.bk-hud-touch .bk-timer .t { font-size: 1.9em; }
 
 /* standings: compact, top 3 + you */
-html .bk-hud.bk-hud-touch .bk-board { top: 0.6em; left: var(--tsafe-l); width: 14.5em; padding: 0.25em; gap: 0.2em; }
-html .bk-hud.bk-hud-touch .bk-board .hd { height: 2.1em; padding: 0 0.65em 0 0.6em; }
-html .bk-hud.bk-hud-touch .bk-board .hd .pos .num { font-size: 1.75em; }
-html .bk-hud.bk-hud-touch .bk-board .hd .pts .num { font-size: 1.25em; }
+html .bk-hud.bk-hud-touch .bk-board { top: 0.5em; left: var(--tsafe-l); width: 14.5em; padding: 0.25em; gap: 0.2em; }
+html .bk-hud.bk-hud-touch .bk-board .hd { height: 2.2em; padding: 0 0.6em 0 0.55em; }
+html .bk-hud.bk-hud-touch .bk-board .hd .pos .num { font-size: 1.7em; }
+html .bk-hud.bk-hud-touch .bk-board .hd .pts .num { font-size: 1.4em; }
 html .bk-hud.bk-hud-touch .bk-board .list { gap: 0; }
-html .bk-hud.bk-hud-touch .bk-board .r { height: 1.65em; margin-top: 0.15em; grid-template-columns: 1.7em 0.25em 1fr 2.2em; gap: 0.45em; padding-right: 0.6em; }
+html .bk-hud.bk-hud-touch .bk-board .r { height: 1.75em; margin-top: 0.15em; grid-template-columns: 1.6em 0.22em 1fr 1.9em; gap: 0.4em; padding-right: 0.55em; }
+html .bk-hud.bk-hud-touch .bk-board .r .p { height: 1.4em; width: 1.4em; font-size: 1.05em; }
+html .bk-hud.bk-hud-touch .bk-board .r .n { font-size: 1.35em; }
+html .bk-hud.bk-hud-touch .bk-board .r .s { font-size: 1.35em; }
 html .bk-hud.bk-hud-touch .bk-board .r .k { display: none; }
 html .bk-hud.bk-hud-touch .bk-board .r.sep { margin-top: 0.15em; }
 /* collapsed instead of display:none so the FLIP rank animation keeps real positions */
 html .bk-hud.bk-hud-touch .bk-board .r:nth-child(n + 4):not(.me) { height: 0; margin-top: 0; opacity: 0; overflow: hidden; box-shadow: none; }
 
-/* minimap: under the board on the left (the steer pad starts below mid-height) */
-html .bk-hud.bk-hud-touch .bk-mini { left: var(--tsafe-l); right: auto; top: 11.6em; bottom: auto; width: 9.5em; height: 9.5em; padding: 0.2em; }
+/* minimap: under the board on the left, clear of the steer pad (which starts below mid-height) */
+html .bk-hud.bk-hud-touch .bk-mini { left: var(--tsafe-l); right: auto; top: 11.2em; bottom: auto; width: 7.4em; height: 7.4em; padding: 0.2em; }
 html .bk-hud.bk-hud-touch .bk-mini .mk { display: none; }
+/* very short screens (iPhone SE class, <= 350px): no room above the steer pad, so it sits beside the board instead */
+@media (max-height: 350px) { html .bk-hud.bk-hud-touch .bk-mini { top: 0.5em; left: calc(var(--tsafe-l) + 15em); } }
 
 /* item + HP: top-right, left of the pause corner, compact */
-html .bk-hud.bk-hud-touch .bk-center { left: auto; right: calc(var(--tsafe-r) + 84px); top: 0.6em; bottom: auto; transform: none; width: 17em; gap: 0.25em; animation-name: bk-in-right; }
-html .bk-hud.bk-hud-touch .bk-item { height: 3.3em; padding: 0.25em; }
-html .bk-hud.bk-hud-touch .bk-item .ic, html .bk-hud.bk-hud-touch .bk-item .am { width: 2.8em; }
-html .bk-hud.bk-hud-touch .bk-item .ic svg { width: 1.8em; height: 1.8em; }
-html .bk-hud.bk-hud-touch .bk-item .tx { padding: 0 0.6em; }
-html .bk-hud.bk-hud-touch .bk-item .nm { font-size: 1.3em; }
-html .bk-hud.bk-hud-touch .bk-item.empty .nm { font-size: 1.1em; }
+html .bk-hud.bk-hud-touch .bk-center { left: auto; right: calc(var(--tsafe-r) + 84px); top: 0.5em; bottom: auto; transform: none; width: 15.5em; gap: 0.25em; animation-name: bk-in-right; }
+html .bk-hud.bk-hud-touch .bk-item { height: 3.1em; padding: 0.22em; }
+html .bk-hud.bk-hud-touch .bk-item .ic, html .bk-hud.bk-hud-touch .bk-item .am { width: 2.6em; }
+html .bk-hud.bk-hud-touch .bk-item .ic svg { width: 1.7em; height: 1.7em; }
+html .bk-hud.bk-hud-touch .bk-item .tx { padding: 0 0.55em; }
+html .bk-hud.bk-hud-touch .bk-item .nm { font-size: 1.4em; }
+html .bk-hud.bk-hud-touch .bk-item.empty .nm { font-size: 1.35em; }
 html .bk-hud.bk-hud-touch .bk-item .hn { display: none; }
-html .bk-hud.bk-hud-touch .bk-item .am .num { font-size: 1.8em; }
+html .bk-hud.bk-hud-touch .bk-item .am .num { font-size: 1.7em; }
 html .bk-hud.bk-hud-touch .bk-item .am .lbl { display: none; }
-html .bk-hud.bk-hud-touch .bk-hp { padding: 0.35em 0.7em; gap: 0.55em; grid-template-columns: auto 1fr 2.2em; }
-html .bk-hud.bk-hud-touch .bk-hp .bar { height: 0.75em; }
-html .bk-hud.bk-hud-touch .bk-hp .v { font-size: 1.2em; }
+html .bk-hud.bk-hud-touch .bk-hp { padding: 0.3em 0.65em; gap: 0.5em; grid-template-columns: auto 1fr 2.4em; }
+html .bk-hud.bk-hud-touch .bk-hp .bar { height: 0.7em; }
+html .bk-hud.bk-hud-touch .bk-hp .v { font-size: 1.4em; }
 
 /* speed gauge off (FIRE / DRIFT sit there); kill feed under the pause corner, 3 lines max */
 html .bk-hud.bk-hud-touch .bk-speed { display: none; }
-html .bk-hud.bk-hud-touch .bk-feed { top: 74px; right: var(--tsafe-r); font-size: 0.85em; gap: 0.2em; }
+html .bk-hud.bk-hud-touch .bk-feed { top: 74px; right: var(--tsafe-r); font-size: 1.15em; gap: 0.2em; }
+html .bk-hud.bk-hud-touch .bk-feed .e :is(.ko em, .why) { font-size: max(9px, 0.95em); }
+html .bk-hud.bk-hud-touch .bk-feed .e { height: 1.9em; padding: 0 0.7em 0 0.55em; gap: 0.45em; }
 html .bk-hud.bk-hud-touch .bk-feed .e:nth-child(n + 4) { display: none; }
 
-/* toasts and the eliminated band: smaller on a short screen */
-html .bk-hud.bk-hud-touch .bk-toasts { top: 24%; font-size: 0.8em; }
-html .bk-hud.bk-hud-touch .bk-respawn .band { font-size: 0.8em; }
+/* callouts and the eliminated band: plate type stays big, their small caps lines get the 9px floor */
+html .bk-hud.bk-hud-touch .bk-toasts { top: 24%; font-size: 1em; }
+html .bk-hud.bk-hud-touch .bk-toasts :is(.ntc-tx small, .ntc-sub) { font-size: max(9px, 0.72em); letter-spacing: 0.12em; }
+html .bk-hud.bk-hud-touch .bk-respawn .band { font-size: 1em; }
+html .bk-hud.bk-hud-touch .bk-respawn .by { font-size: max(9px, 0.85em); }
 
-/* floating name tags over rivals: fixed px sizes, so shrink them for the small screen */
+/* floating name tags over rivals: fixed px sizes, a little smaller than desktop but still a 12px name */
 html .bk-hud.bk-hud-touch .bk-tag { gap: 2px; }
-html .bk-hud.bk-hud-touch .bk-tag .n { font-size: 10px; letter-spacing: 0.04em; }
-html .bk-hud.bk-hud-touch .bk-tag .b { width: 38px; height: 4px; }
+html .bk-hud.bk-hud-touch .bk-tag .n { font-size: 12px; letter-spacing: 0.03em; }
+html .bk-hud.bk-hud-touch .bk-tag .b { width: 44px; height: 4px; }
 
-/* mode banner (FFA / teams / ...): under the smaller timer, scaled down (fixed px sizes in modes.css) */
+/* mode banner (FFA / teams / ...): just under the touch timer. Its layer sits inside the global UI zoom (--ui-scale,
+   ~0.5 on a phone), so position and scale divide that back out: a 0.9x banner in real px (its 10px caps read at 9px). */
 html.bk-touchdev .bk-mode-layer :is(.md-ffa, .md-teams, .md-royale, .md-bomb, .md-coins, .md-spot, .md-turf, .md-haul) {
-  top: calc(max(5.5px, var(--app-h, 100vh) * 0.0148) * 5.8); transform: translateX(-50%) scale(0.8); transform-origin: 50% 0;
+  top: calc(max(9px, var(--app-h, 100vh) * 0.0148) * 3.55 / var(--ui-scale, 1)); transform: translateX(-50%) scale(calc(0.9 / var(--ui-scale, 1))); transform-origin: 50% 0;
 }
+
+/* ================================================================ player HUD prefs (Settings > HUD, src/ui/hudPrefs.ts)
+   Classes on <html>; !important because tags and damage numbers set display inline every frame. */
+html.bk-hide-mini .bk-hud .bk-mini,
+html.bk-hide-feed .bk-hud .bk-feed,
+html.bk-hide-tags .bk-hud .bk-tags,
+html.bk-hide-speed .bk-hud .bk-speed,
+html.bk-hide-dmg .bk-wh-dmg { display: none !important; }

@@ -127,13 +127,28 @@ export function openPopup(o: PopupOpts): PopupHandle {
 
   root.appendChild(wrap);
   open.push(h);
-  // focus the first input, else the primary action, else the card
+  // .pp-more on the card while the body has content below the fold (touch CSS draws an edge shadow over the footer)
+  const card = wrap.querySelector('.pp-card') as HTMLElement;
+  // (rects, not scrollTop / scrollHeight: those disagree by a few % inside a CSS-zoomed layer)
+  const more = () => {
+    const last = body.lastElementChild;
+    card.classList.toggle('pp-more', !!last && body.scrollHeight > body.clientHeight + 2 && last.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom + 2);
+  };
+  body.addEventListener('scroll', more, { passive: true });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(more).observe(body);
+  requestAnimationFrame(more);
+  // focus the first input, else the primary action, else the card. Touch devices: the card (an input would pop the
+  // on-screen keyboard over half the popup before the player chose to type; a button would show a focus ring)
   const target =
-    wrap.querySelector<HTMLElement>('.pp-body input, .pp-body select') ??
-    wrap.querySelector<HTMLElement>('.pp-btn.primary:not([disabled])') ??
+    (touchKeyboard() ? null : wrap.querySelector<HTMLElement>('.pp-body input, .pp-body select') ?? wrap.querySelector<HTMLElement>('.pp-btn.primary:not([disabled])')) ??
     (wrap.querySelector('.pp-card') as HTMLElement);
   setTimeout(() => target.focus({ preventScroll: true }), 30);
   return h;
+}
+
+/** True on touch-first devices, where focusing a text field opens the on-screen keyboard. */
+export function touchKeyboard(): boolean {
+  return document.documentElement.classList.contains('bk-touchdev') || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
 }
 
 /** Closes every open popup (e.g. when leaving the menu). */

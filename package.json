@@ -17,7 +17,8 @@
     "models:import": "node dev/model-import/import.mjs",
     "models:lab": "node dev/model-import/lab.mjs",
     "thumbs:build": "node dev/thumbs/build.mjs",
-    "thumbs:measure": "node dev/thumbs/measure.mjs"
+    "thumbs:measure": "node dev/thumbs/measure.mjs",
+    "test:settings": "node dev/net/bundle.mjs dev/settings.test.ts"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.1",

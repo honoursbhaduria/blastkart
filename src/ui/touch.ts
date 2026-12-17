@@ -275,8 +275,10 @@ export function mountTouch(parent: HTMLElement): void {
   // ---- RESET shows while the kart is stuck (match.ts raises its "stuck" hint after 1.5 s), next to FIRE
   lastFire = '#';
   poll = window.setInterval(() => {
-    const m = (window as unknown as { __game?: { match?: { stuckHinted?: boolean } } }).__game?.match;
-    const show = !!m?.stuckHinted;
+    const m = (window as unknown as { __game?: { match?: { stuckHinted?: boolean; player?: { alive?: boolean } } } }).__game?.match;
+    // wrecked: the pad steps out of the way of the eliminated / kill-cam screen (pause stays)
+    el.classList.toggle('dead', m?.player?.alive === false);
+    const show = !!m?.stuckHinted && m?.player?.alive !== false;
     if (show && resetBtn.hidden) {
       const f = (el.querySelector('.tc-fire') as HTMLElement).getBoundingClientRect();
       const pr = el.getBoundingClientRect();
@@ -407,9 +409,24 @@ export function openTouchEditor(onClose?: () => void): void {
       L.y = Math.max(0.05, Math.min(0.95, drag.py + (e.clientY - drag.y0) / s.height));
       applyPrefs(pad, draft);
     });
-    for (const t of ['pointerup', 'pointercancel'] as const) c.addEventListener(t, () => (drag = null));
+    for (const t of ['pointerup', 'pointercancel'] as const) c.addEventListener(t, () => { if (drag) keepIn(id); drag = null; });
   }
-  rSel.addEventListener('input', () => { pin(sel).s = Number(rSel.value); applyPrefs(pad, draft); });
+  /** push a control back on screen (below the bar) after it grew or was dropped off the edge */
+  const keepIn = (id: TouchCtl) => {
+    const L = draft.layout[id];
+    const c = pad.querySelector(`[data-id="${id}"]`) as HTMLElement | null;
+    if (!L || !c) return;
+    const sr = stage.getBoundingClientRect();
+    const bar = (ov.querySelector('.tce-bar') as HTMLElement).getBoundingClientRect();
+    const r = c.getBoundingClientRect();
+    const d = nudge({ left: r.left - sr.left, top: r.top - sr.top, right: r.right - sr.left, bottom: r.bottom - sr.top }, sr.width, sr.height, bar.bottom - sr.top);
+    if (!d.dx && !d.dy) return;
+    L.x = Math.max(0, Math.min(1, L.x + d.dx / sr.width));
+    L.y = Math.max(0, Math.min(1, L.y + d.dy / sr.height));
+    applyPrefs(pad, draft);
+  };
+  rSel.addEventListener('input', () => { pin(sel).s = Number(rSel.value); applyPrefs(pad, draft); keepIn(sel); });
+  rSize.addEventListener('change', () => TOUCH_CTLS.forEach(keepIn));
   rSize.addEventListener('input', () => { draft.size = Number(rSize.value); applyPrefs(pad, draft); });
   rOp.addEventListener('input', () => { draft.opacity = Number(rOp.value); applyPrefs(pad, draft); });
   for (const b of ov.querySelectorAll<HTMLElement>('[data-g="scheme"] button')) b.addEventListener('click', () => { draft.scheme = b.dataset.v as TouchScheme; draw(); });
@@ -421,10 +438,35 @@ export function openTouchEditor(onClose?: () => void): void {
   draw();
 }
 
+/** on-screen instructions: taps on phones / tablets, keys on desktop */
+export function uiWords() {
+  const t = isTouchDevice() || touchForced();
+  return {
+    stuck: t ? 'STUCK? TAP RESET' : 'STUCK? PRESS R TO RESET',
+    flySkip: t ? 'TAP' : 'ANY KEY',
+    vicSkip: t ? 'Tap to skip' : 'Click or press Space to skip',
+  };
+}
+
+/** editor: how far a control's rect must move to sit fully on screen and below the editor bar (6 px margin) */
+function nudge(r: { left: number; top: number; right: number; bottom: number }, vw: number, vh: number, barBottom: number) {
+  const m = 6;
+  let dx = 0, dy = 0;
+  if (r.right - r.left > vw - 2 * m) dx = vw / 2 - (r.left + r.right) / 2;
+  else if (r.left < m) dx = m - r.left;
+  else if (r.right > vw - m) dx = vw - m - r.right;
+  const top = barBottom + m;
+  if (r.bottom - r.top > vh - top - m) dy = (top + vh) / 2 - (r.top + r.bottom) / 2;
+  else if (r.top < top) dy = top - r.top;
+  else if (r.bottom > vh - m) dy = vh - m - r.bottom;
+  return { dx: Math.round(dx), dy: Math.round(dy) };
+}
+
 /** unit-test hooks (dev/touch.test.ts) */
 export const __touchTest = {
   now: () => performance.now(),
   vote: padVote,
+  nudge,
   stick: stickMap,
   hold: (h: Partial<typeof held>) => { held.left = !!h.left; held.right = !!h.right; held.accel = !!h.accel; held.brake = !!h.brake; },
 };
@@ -432,6 +474,7 @@ export const __touchTest = {
 // test / QA hooks (dev/qa/mobile.mjs)
 if (typeof window !== 'undefined')
   (window as unknown as { __touch: unknown }).__touch = { setPrefs: saveTouchPrefs, prefs: touchPrefs, openEditor: () => openTouchEditor() };
+if (typeof window !== 'undefined') (window as unknown as { __bkTouchWords: () => string }).__bkTouchWords = () => Object.values(uiWords()).join(' | ');
 
 // ---- portrait guard: this is a landscape game on phones
 function rotateGuard() {

@@ -45,11 +45,47 @@ export type AudioBus = 'sfx' | 'ui';
 /** Subset of Settings the audio reads (see applySettings). */
 export interface AudioSettings {
   master: number;
-  music: number;
+  menuMusic: number;
+  matchMusic: number;
   sfx: number;
   uiVol?: number;
   engineVol?: number;
+  ambVol?: number;
+  muteAll?: boolean;
+  /** silence while the tab / app is in the background (default on) */
+  muteHidden?: boolean;
   reduceHarsh?: boolean;
+}
+
+/** Slider values 0..1 the buses are driven from. */
+export interface BusVolumes {
+  master: number;
+  menuMusic: number;
+  matchMusic: number;
+  sfx: number;
+  ui: number;
+  engine: number;
+  amb: number;
+}
+
+/**
+ * Bus gains from the sliders. Squared taper everywhere (equal steps feel like equal loudness steps); effects
+ * keep a 1.5 power so the default (0.9) sits where it always did. The music bus follows the menu slider outside
+ * a match and the match slider in one. `muted` (Mute all) and `hidden` (tab in the background with
+ * "Mute in background" on) zero only the master, so unmuting restores every bus as it was.
+ */
+export function busGains(v: BusVolumes, mode: MusicMode, muted: boolean, hidden: boolean) {
+  const sq = (x: number) => x * x;
+  const fx = Math.pow(v.sfx, 1.5);
+  return {
+    master: muted || hidden ? 0 : sq(v.master),
+    music: sq(mode === 'game' ? v.matchMusic : v.menuMusic) * 0.8,
+    sfx: fx,
+    engine: fx * sq(v.engine) * 0.67, // engines sit ~4 dB under the weapons
+    amb: fx * sq(v.amb),
+    ui: sq(v.ui),
+    post: fx,
+  };
 }
 
 // ---------------- mix categories ----------------
@@ -282,7 +318,10 @@ export class GameAudio {
   private pulseWave!: PeriodicWave;
   private shapers = new Map<number, Float32Array<ArrayBuffer>>();
 
-  private vol = { master: 0.8, music: 0.5, sfx: 0.9, ui: 1, engine: 1 };
+  private vol: BusVolumes = { master: 0.8, menuMusic: 0.5, matchMusic: 0.5, sfx: 0.9, ui: 1, engine: 1, amb: 1 };
+  private muted = false;
+  /** suspend / silence while the page is hidden (Settings > Mute in background) */
+  private muteHidden = true;
 
   private listenerPos = new THREE.Vector3();
   private active = 0;
@@ -351,7 +390,7 @@ export class GameAudio {
         /* ignore */
       }
     }
-    if (this.userPaused || (typeof document !== 'undefined' && document.hidden)) return;
+    if (this.userPaused || this.bgMuted()) return;
     if (c.state !== 'running') c.resume().catch(() => {});
   }
 
@@ -361,8 +400,9 @@ export class GameAudio {
     document.addEventListener('visibilitychange', () => {
       const c = this.ctx as AudioContext | null;
       if (!c || this.offline) return;
+      this.applyVolumes(document.hidden); // master follows "Mute in background" (cut on hide, short fade back in)
       if (document.hidden) {
-        if (c.state === 'running') {
+        if (this.muteHidden && c.state === 'running') {
           this.hiddenPaused = true;
           c.suspend().catch(() => {});
         }
@@ -482,14 +522,40 @@ export class GameAudio {
   /** Slider volumes 0..1. `ui` (interface sounds) and `engine` (karts, relative to Effects) keep their value when omitted. */
   setVolumes(master: number, music: number, sfx: number, ui?: number, engine?: number) {
     const n = (v: number | undefined, d: number) => (typeof v === 'number' && Number.isFinite(v) ? clamp01(v) : d);
-    this.vol = { master: n(master, 0.8), music: n(music, 0.5), sfx: n(sfx, 0.9), ui: n(ui, this.vol.ui), engine: n(engine, this.vol.engine) };
+    const m = n(music, 0.5);
+    this.vol = { ...this.vol, master: n(master, 0.8), menuMusic: m, matchMusic: m, sfx: n(sfx, 0.9), ui: n(ui, this.vol.ui), engine: n(engine, this.vol.engine) };
     this.applyVolumes(false);
   }
 
-  /** Apply every audio setting at once (volumes + Reduce harsh sounds). */
+  /** Apply every audio setting at once (volumes, mute switches, Reduce harsh sounds). */
   applySettings(s: AudioSettings) {
-    this.setVolumes(s.master, s.music, s.sfx, s.uiVol, s.engineVol);
+    const n = (v: number | undefined, d: number) => (typeof v === 'number' && Number.isFinite(v) ? clamp01(v) : d);
+    this.vol = {
+      master: n(s.master, 0.8),
+      menuMusic: n(s.menuMusic, 0.5),
+      matchMusic: n(s.matchMusic, 0.5),
+      sfx: n(s.sfx, 0.9),
+      ui: n(s.uiVol, this.vol.ui),
+      engine: n(s.engineVol, this.vol.engine),
+      amb: n(s.ambVol, this.vol.amb),
+    };
+    this.muted = !!s.muteAll;
+    const mh = s.muteHidden !== false;
+    if (mh !== this.muteHidden) {
+      this.muteHidden = mh;
+      // switched off while hidden (rare): wake up; switched on while hidden: the next visibilitychange handles it
+      if (!mh && this.hiddenPaused) {
+        this.hiddenPaused = false;
+        if (!this.userPaused && this.ctx && !this.offline) (this.ctx as AudioContext).resume().catch(() => {});
+      }
+    }
+    this.applyVolumes(false);
     this.setReduceHarsh(!!s.reduceHarsh);
+  }
+
+  /** the page is hidden and the player wants it silent then */
+  private bgMuted() {
+    return this.muteHidden && typeof document !== 'undefined' && document.hidden;
   }
 
   /** "Reduce harsh sounds": deeper presence dip, a high shelf and a lowpass on the effect + interface buses. */
@@ -534,7 +600,7 @@ export class GameAudio {
   }
   resume() {
     this.userPaused = false;
-    if (typeof document !== 'undefined' && document.hidden) {
+    if (this.bgMuted()) {
       this.hiddenPaused = true; // resumes when the tab comes back
       return;
     }
@@ -568,17 +634,14 @@ export class GameAudio {
       if (instant) p.setValueAtTime(v, t);
       else p.setTargetAtTime(v, t, 0.03);
     };
-    // squared taper on every slider: equal steps feel like equal loudness steps
-    const sq = (v: number) => v * v;
-    set(this.masterVol.gain, sq(this.vol.master));
-    set(this.musicBus.gain, sq(this.vol.music) * 0.8);
-    // effects keep the old linear-ish feel around the default (0.9 -> 0.86)
-    const fx = Math.pow(this.vol.sfx, 1.5);
-    set(this.sfxBus.gain, fx);
-    set(this.engineBus.gain, fx * sq(this.vol.engine) * 0.67); // engines sit ~4 dB under the weapons
-    set(this.ambBus.gain, fx);
-    set(this.uiBus.gain, sq(this.vol.ui));
-    if (this.post) set((this.post as GainNode).gain, fx);
+    const g = busGains(this.vol, this.mode, this.muted, this.bgMuted());
+    set(this.masterVol.gain, g.master);
+    set(this.musicBus.gain, g.music);
+    set(this.sfxBus.gain, g.sfx);
+    set(this.engineBus.gain, g.engine);
+    set(this.ambBus.gain, g.amb);
+    set(this.uiBus.gain, g.ui);
+    if (this.post) set((this.post as GainNode).gain, g.post);
   }
 
   private tick() {
@@ -2099,6 +2162,7 @@ export class GameAudio {
     if (m === this.mode) return;
     this.mode = m;
     if (!this.ctx) return;
+    this.applyVolumes(false); // menu and match music have their own sliders
     if (m !== 'game') this.ambience(null); // beds belong to a match
     const c = this.ctx;
     const t = c.currentTime;

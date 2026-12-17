@@ -69,3 +69,15 @@
 @media (prefers-reduced-motion: reduce) {
   .mm, .mm-card, .mm-slots li.on { animation: none; }
 }
+/* touch devices: no Esc badge */
+html.bk-touchdev .mm-cancel kbd { display: none; }
+/* phones in landscape: real px (the desktop zoom would shrink Cancel to ~27 px), Cancel a full thumb target */
+html.bk-phone .mm { zoom: 1 !important; padding: max(10px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px)); }
+html.bk-phone .mm-card { width: min(620px, 100%); padding: 12px 18px 14px; }
+html.bk-phone .mm-h { font-size: 28px; margin: 6px 0 6px; }
+html.bk-phone .mm-sec { font-size: 50px; }
+html.bk-phone .mm-slots li { height: 30px; }
+html.bk-phone .mm-slots li b { font-size: 15px; }
+html.bk-phone .mm-slots li.open b { font-size: 11px; }
+html.bk-phone .mm-cancel { height: 48px; min-width: 140px; justify-content: center; margin-top: 10px; }
+html.bk-phone:has(.mm) .nt-stack { display: none !important; }

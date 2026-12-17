@@ -2,6 +2,7 @@
 // VictoryAnim drives one kart mesh (pose + its own solid-shape fx), VictoryDirector moves the camera,
 // VictoryShow glues both to a running match (title, skip, cleanup). mountVictoryPreview loops one in a small canvas.
 // Everything here is local visuals: nothing is sent to the server and all meshes are removed on dispose.
+import { uiWords } from '../ui/touch';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildKartMesh, type KartLook } from './kart';
@@ -984,7 +985,7 @@ export class VictoryShow {
     const name = VICTORIES.find((v) => v.id === id)?.name ?? '';
     this.el = document.createElement('div');
     this.el.className = `bk-vic wait${this.reduced ? ' rm' : ''}`;
-    this.el.innerHTML = `<div class="bk-vic-band"><span class="bk-vic-k">${escapeHtml(o.kicker ?? 'First place')}</span><h1 class="bk-vic-h">Victory</h1><i class="bk-vic-bar"></i><span class="bk-vic-n">${escapeHtml(name)}</span></div><div class="bk-vic-skip">Click or press Space to skip</div>`;
+    this.el.innerHTML = `<div class="bk-vic-band"><span class="bk-vic-k">${escapeHtml(o.kicker ?? 'First place')}</span><h1 class="bk-vic-h">Victory</h1><i class="bk-vic-bar"></i><span class="bk-vic-n">${escapeHtml(name)}</span></div><div class="bk-vic-skip">${uiWords().vicSkip}</div>`;
     o.ui.appendChild(this.el);
     window.addEventListener('keydown', this.onKey, true);
     // a click that was already in flight when the match ended must not skip instantly

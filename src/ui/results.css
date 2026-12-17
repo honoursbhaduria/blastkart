@@ -178,3 +178,70 @@
 /* reduced motion: no entrance motion, no confetti, values land at once */
 .rs3-rm, .rs3-rm * { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
 .rs3-rm .rs3-confetti { display: none; }
+
+/* ---------------------------------------------------------------- phones in landscape (html.bk-phone, src/ui/viewport.ts)
+   Real px instead of the desktop layout zoomed to ~0.6: header strip, outcome + your numbers + rewards left,
+   standings right (scrolls inside itself), two thumb-sized buttons at the bottom. Text never under 10 px. */
+html.bk-phone .rs3 { zoom: 1 !important; font-size: 13px; gap: 8px; padding: 8px 14px 8px; }
+html.bk-phone .rs3-top { gap: 12px; padding-bottom: 6px; }
+html.bk-phone .rs3-top svg { height: 22px; }
+html.bk-phone .rs3-sub { font-size: 11px; letter-spacing: 0.14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.bk-phone .rs3-skip, html.bk-phone .rs3-podium, html.bk-phone .rs3-mvp, html.bk-phone .rs3-medals, html.bk-phone .rs3-unl { display: none; }
+html.bk-phone .rs3-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 14px; overflow: visible; }
+html.bk-phone .rs3-left { justify-content: flex-start; gap: 8px; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; }
+html.bk-phone .rs3-left::-webkit-scrollbar { display: none; }
+html.bk-phone .rs3-right { justify-content: flex-start; gap: 0; }
+/* outcome */
+html.bk-phone .rs3-kick { font-size: 11px; letter-spacing: 0.22em; }
+html.bk-phone .rs3-title { font-size: 46px; margin-top: 4px; }
+html.bk-phone .rs3-title small { font-size: 14px; }
+html.bk-phone .rs3-team { font-size: 12px; margin-top: 8px; }
+html.bk-phone .rs3-team b { font-size: 16px; }
+html.bk-phone .rs3-team em { font-size: 26px; }
+html.bk-phone .rs3-team i { font-size: 10px; letter-spacing: 0.12em; }
+/* your numbers: one joined strip */
+html.bk-phone .rs3-stat { gap: 4px; padding: 6px 8px 7px; }
+html.bk-phone .rs3-stat small { font-size: 10px; letter-spacing: 0.06em; overflow: hidden; text-overflow: ellipsis; }
+html.bk-phone .rs3-stat b { font-size: 20px; }
+/* rewards */
+html.bk-phone .rs3-rew { gap: 8px; padding: 8px 10px 10px; }
+html.bk-phone .rs3-lvl { gap: 10px; }
+html.bk-phone .rs3-lvl .lv { min-width: 48px; padding: 4px 6px; gap: 3px; }
+html.bk-phone .rs3-lvl .lv small { font-size: 10px; letter-spacing: 0.1em; }
+html.bk-phone .rs3-lvl .lv b { font-size: 24px; }
+html.bk-phone .rs3-xp { gap: 5px 8px; }
+html.bk-phone .rs3-xp .bar { height: 7px; }
+html.bk-phone .rs3-xp .xpt { font-size: 11px; letter-spacing: 0.08em; }
+html.bk-phone .rs3-xp .xpt b { font-size: 18px; }
+html.bk-phone .rs3-xp .xpn { font-size: 11px; letter-spacing: 0.04em; }
+html.bk-phone .rs3-coins svg { width: 20px; height: 20px; }
+html.bk-phone .rs3-coins b { font-size: 20px; }
+html.bk-phone .rs3-burst { left: 64px; top: 4px; font-size: 14px; }
+html.bk-phone .rs3-ch { gap: 4px; }
+html.bk-phone .rs3-ch li { gap: 8px; padding: 5px 8px; grid-template-columns: minmax(0, 1fr) auto 18px; }
+html.bk-phone .rs3-ch li:nth-child(n + 3) { display: none; }
+html.bk-phone .rs3-ch .t { font-size: 12px; }
+html.bk-phone .rs3-ch .t em { font-size: 10px; letter-spacing: 0.1em; }
+html.bk-phone .rs3-ch .p { font-size: 12px; }
+html.bk-phone .rs3-ch .p b { font-size: 15px; }
+html.bk-phone .rs3-ch .ok { width: 18px; height: 18px; font-size: 11px; }
+/* standings: Wrecked column dropped (KO / Dmg / Score stay), rows scroll inside */
+html.bk-phone .rs3-table { flex: 1 1 auto; min-height: 0; }
+html.bk-phone .rs3-tr { grid-template-columns: 22px 4px minmax(0, 1fr) 30px 48px 44px; gap: 6px; padding: 0 8px; min-height: 30px; font-size: 13px; }
+html.bk-phone .rs3-tr > :nth-child(6) { display: none; }
+html.bk-phone .rs3-tr > span:nth-child(n + 4) { font-size: 15px; }
+html.bk-phone .rs3-tr .pos { font-size: 15px; }
+html.bk-phone .rs3-tr .c { width: 4px; height: 18px; }
+html.bk-phone .rs3-tr .nm em { font-size: 10px; letter-spacing: 0.1em; }
+html.bk-phone .rs3-tr.th { min-height: 32px; padding-top: 0; padding-bottom: 0; }
+html.bk-phone .rs3-tr.th > * { font-size: 10px !important; letter-spacing: 0.08em; }
+html.bk-phone .rs3-tr.th button { align-self: stretch; }
+html.bk-phone .rs3-rows { gap: 2px; }
+/* footer: two thumb-sized buttons */
+html.bk-phone .rs3-acts { gap: 10px; padding-top: 8px; }
+html.bk-phone .rs3-acts .bk-btn { height: 48px; min-height: 48px; min-width: 150px; font-size: 16px; }
+html.bk-phone .rs3-acts .bk-btn.primary { min-width: 210px; }
+@media (max-height: 350px) {
+  html.bk-phone .rs3-ch { display: none; }
+  html.bk-phone .rs3-title { font-size: 40px; }
+}

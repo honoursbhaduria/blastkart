@@ -15,8 +15,17 @@ export interface Settings {
   number: number;
   quality: Quality;
   master: number;
-  music: number;
+  /** lobby / menu music 0..1 */
+  menuMusic: number;
+  /** in-match music 0..1 (replaced the single `music` slider; old saves seed both from it) */
+  matchMusic: number;
   sfx: number;
+  /** arena ambience beds (wind, crowd, machinery), relative to Effects 0..1 */
+  ambVol: number;
+  /** silence everything (sliders keep their values) */
+  muteAll: boolean;
+  /** silence the game while the tab / app is in the background */
+  muteHidden: boolean;
   /** interface sounds (menus, HUD cues) 0..1 */
   uiVol: number;
   /** kart engines (own + others), relative to Effects 0..1 */
@@ -73,6 +82,24 @@ export interface Settings {
   maxFps: number;
   particles: 'low' | 'high';
   showFps: boolean;
+  // --- camera (src/game/camera.ts cameraTuning)
+  /** chase distance multiplier on top of the device framing, 0.8..1.3 */
+  camDist: number;
+  /** field-of-view offset in degrees, -6..+10 */
+  camFov: number;
+  /** screen shake + hit jolts 0..1 */
+  shake: number;
+  // --- HUD (src/ui/hudPrefs.ts)
+  /** HUD size 0.8..1.2 */
+  hudScale: number;
+  showMinimap: boolean;
+  showFeed: boolean;
+  /** name + HP tags over other karts */
+  showTags: boolean;
+  /** speed gauge (desktop HUD; the touch HUD has none) */
+  showSpeed: boolean;
+  /** floating damage numbers */
+  showDmg: boolean;
   /** drifting: 'auto' = hard steer + throttle at speed drifts by itself (Shift still works), 'manual' = Shift only */
   driftMode: 'auto' | 'manual';
 }
@@ -101,8 +128,12 @@ const DEFAULTS: Settings = {
   number: 7,
   quality: 'high',
   master: 0.8,
-  music: 0.5,
+  menuMusic: 0.5,
+  matchMusic: 0.5,
   sfx: 0.9,
+  ambVol: 1,
+  muteAll: false,
+  muteHidden: true,
   uiVol: 1,
   engineVol: 1,
   reduceHarsh: false,
@@ -141,6 +172,15 @@ const DEFAULTS: Settings = {
   particles: 'high',
   showFps: false,
   driftMode: 'manual',
+  camDist: 1,
+  camFov: 0,
+  shake: 1,
+  hudScale: 1,
+  showMinimap: true,
+  showFeed: true,
+  showTags: true,
+  showSpeed: true,
+  showDmg: true,
 };
 
 export function loadSettings(): Settings {
@@ -149,6 +189,11 @@ export function loadSettings(): Settings {
     if (raw) {
       const saved = JSON.parse(raw);
       const s = { ...DEFAULTS, bodyLooks: {}, ...saved } as Settings;
+      // saves from before the split music sliders: the old single Music value seeds both
+      if (saved && typeof saved.music === 'number') {
+        if (saved.menuMusic === undefined) s.menuMusic = saved.music;
+        if (saved.matchMusic === undefined) s.matchMusic = saved.music;
+      }
       // saves from before the graphics section: an explicit Low / Medium choice becomes that preset; the old default goes Auto
       if (saved && saved.gfxPreset === undefined && (saved.quality === 'low' || saved.quality === 'medium')) {
         s.gfxPreset = saved.quality;
@@ -184,8 +229,14 @@ export function loadSettings(): Settings {
 export function sanitizeSettings(s: Settings): Settings {
   // wrong-typed fields from old / hand-edited saves (e.g. name: null, bots: "7", master: NaN) fall back to the default
   const rec = s as unknown as Record<string, unknown>;
+  // the old single Music slider: seeds menu + match music when they are missing, then goes away
+  if (typeof rec.music === 'number' && Number.isFinite(rec.music)) {
+    if (typeof rec.menuMusic !== 'number') rec.menuMusic = rec.music;
+    if (typeof rec.matchMusic !== 'number') rec.matchMusic = rec.music;
+  }
+  delete rec.music;
   for (const [k, d] of Object.entries(DEFAULTS)) {
-    if (typeof d === 'number' ? typeof rec[k] !== 'number' || !Number.isFinite(rec[k]) : typeof d === 'string' && typeof rec[k] !== 'string') rec[k] = d;
+    if (typeof d === 'number' ? typeof rec[k] !== 'number' || !Number.isFinite(rec[k]) : typeof rec[k] !== typeof d && (typeof d === 'string' || typeof d === 'boolean')) rec[k] = d;
   }
   if (!Number.isInteger(s.body) || s.body < 0 || s.body >= BODIES.length) s.body = 0;
   // per-body looks: migrate once by seeding every body from the current (global) kart look
@@ -226,7 +277,10 @@ export function sanitizeSettings(s: Settings): Settings {
   sanitizeGfx(s);
   if (s.driftMode !== 'auto' && s.driftMode !== 'manual') s.driftMode = 'manual';
   if (typeof s.reduceHarsh !== 'boolean') s.reduceHarsh = false;
-  for (const k of ['master', 'music', 'sfx', 'uiVol', 'engineVol'] as const) s[k] = Math.max(0, Math.min(1, s[k]));
+  for (const k of ['master', 'menuMusic', 'matchMusic', 'sfx', 'uiVol', 'engineVol', 'ambVol', 'shake'] as const) s[k] = Math.max(0, Math.min(1, s[k]));
+  s.camDist = Math.round(Math.min(1.3, Math.max(0.8, s.camDist)) * 100) / 100;
+  s.camFov = Math.round(Math.min(10, Math.max(-6, s.camFov)));
+  s.hudScale = Math.round(Math.min(1.2, Math.max(0.8, s.hudScale)) * 100) / 100;
   if (typeof s.rimColor !== 'string' || (s.rimColor && !/^#[0-9a-f]{6}$/i.test(s.rimColor) && !RIM_COLORS.some((c) => c.id === s.rimColor))) s.rimColor = '';
   return s;
 }

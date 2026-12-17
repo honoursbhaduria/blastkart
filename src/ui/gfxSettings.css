@@ -9,3 +9,19 @@
   .bk-gfx .bk-slider { grid-template-columns: 1fr 56px; }
   .bk-gfx .bk-slider > span { grid-column: 1 / -1; }
 }
+
+/* Settings page: wide, sections in two balanced columns (Graphics, Audio, Camera, HUD, Solo match, Touch, Keyboard).
+   The column wrapper has no height limit so the columns balance; .bk-page-body around it scrolls. */
+.bk-page.bk-set-page { width: min(1180px, calc(91 * var(--vw, 1vw))); }
+.bk-set-cols { columns: 2; column-gap: var(--sp-3, 12px); }
+.bk-set-cols > .bk-section { break-inside: avoid; margin-bottom: var(--sp-3, 12px); }
+.bk-set-cols > .bk-section:last-child { margin-bottom: 0; }
+.bk-set-cols .bk-slider, .bk-set-cols .bk-segrow { grid-template-columns: 136px 1fr 56px; }
+.bk-set-cols .bk-segrow { grid-template-columns: 136px 1fr; }
+/* the keyboard card joins the flow instead of floating on the right */
+.bk-set-cols > .bk-settings-side { position: static; width: auto; right: auto; top: auto; }
+@media (max-width: 720px) { .bk-set-cols { columns: 1; } }
+/* phones in landscape: two narrow columns, so a tighter label column and buttons that may shrink (5-way preset) */
+html.bk-phone .bk-set-cols .bk-slider { grid-template-columns: 100px 1fr 52px; gap: 10px; }
+html.bk-phone .bk-set-cols .bk-segrow { grid-template-columns: 100px 1fr; gap: 10px; }
+html.bk-phone .bk-set-cols .bk-seg > button { min-width: 0; padding: 0 4px; }

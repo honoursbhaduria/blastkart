@@ -1,0 +1,502 @@
+{
+ "board": [
+  {
+   "k": ".lbl:POS",
+   "cls": ".lbl",
+   "px": 8.18
+  },
+  {
+   "k": ".num.pn:1",
+   "cls": ".num.pn",
+   "px": 23.87
+  },
+  {
+   "k": ".of:/6",
+   "cls": ".of",
+   "px": 11.93
+  },
+  {
+   "k": ".num.you:0",
+   "cls": ".num.you",
+   "px": 16.48
+  },
+  {
+   "k": ".lbl:PTS",
+   "cls": ".lbl",
+   "px": 8.18
+  },
+  {
+   "k": "span:1",
+   "cls": "span",
+   "px": 11.93
+  },
+  {
+   "k": ".n:Pilot112",
+   "cls": ".n",
+   "px": 10.8
+  },
+  {
+   "k": ".k:0 KO",
+   "cls": ".k",
+   "px": 9.09
+  },
+  {
+   "k": ".s:0",
+   "cls": ".s",
+   "px": 13.07
+  },
+  {
+   "k": "span:2",
+   "cls": "span",
+   "px": 11.93
+  },
+  {
+   "k": ".n:Sable",
+   "cls": ".n",
+   "px": 10.8
+  },
+  {
+   "k": ".k:0 KO",
+   "cls": ".k",
+   "px": 9.09
+  },
+  {
+   "k": ".s:0",
+   "cls": ".s",
+   "px": 13.07
+  },
+  {
+   "k": "span:3",
+   "cls": "span",
+   "px": 11.93
+  },
+  {
+   "k": ".n:Piston",
+   "cls": ".n",
+   "px": 10.8
+  },
+  {
+   "k": ".k:0 KO",
+   "cls": ".k",
+   "px": 9.09
+  },
+  {
+   "k": ".s:0",
+   "cls": ".s",
+   "px": 13.07
+  },
+  {
+   "k": "span:4",
+   "cls": "span",
+   "px": 11.93
+  },
+  {
+   "k": ".n:Havoc",
+   "cls": ".n",
+   "px": 10.8
+  },
+  {
+   "k": ".k:0 KO",
+   "cls": ".k",
+   "px": 9.09
+  },
+  {
+   "k": ".s:0",
+   "cls": ".s",
+   "px": 13.07
+  },
+  {
+   "k": "span:5",
+   "cls": "span",
+   "px": 11.93
+  },
+  {
+   "k": ".n:Jinx",
+   "cls": ".n",
+   "px": 10.8
+  },
+  {
+   "k": ".k:0 KO",
+   "cls": ".k",
+   "px": 9.09
+  },
+  {
+   "k": ".s:0",
+   "cls": ".s",
+   "px": 13.07
+  }
+ ],
+ "timer": [
+  {
+   "k": ".lbl:TIME",
+   "cls": ".lbl",
+   "px": 8.18
+  },
+  {
+   "k": ".t.num:12:00",
+   "cls": ".t.num",
+   "px": 28.42
+  }
+ ],
+ "hp": [
+  {
+   "k": ".lb:HP",
+   "cls": ".lb",
+   "px": 8.18
+  },
+  {
+   "k": ".v:100",
+   "cls": ".v",
+   "px": 17.05
+  }
+ ],
+ "item": [
+  {
+   "k": ".nm:HOUND",
+   "cls": ".nm",
+   "px": 19.89
+  },
+  {
+   "k": "kbd:SPACE",
+   "cls": "kbd",
+   "px": 9.09
+  },
+  {
+   "k": ".hn:Fire",
+   "cls": ".hn",
+   "px": 9.09
+  },
+  {
+   "k": ".num:1",
+   "cls": ".num",
+   "px": 27.28
+  },
+  {
+   "k": ".lbl:AMMO",
+   "cls": ".lbl",
+   "px": 7.05
+  }
+ ],
+ "feed": [
+  {
+   "k": ".kl:Jinx",
+   "cls": ".kl",
+   "px": 10.46
+  },
+  {
+   "k": ".x:Gauge",
+   "cls": ".x",
+   "px": 10.46
+  },
+  {
+   "k": ".kl:Pilot112",
+   "cls": ".kl",
+   "px": 10.46
+  },
+  {
+   "k": "em:2",
+   "cls": "em",
+   "px": 9.93
+  },
+  {
+   "k": ".x:Havoc",
+   "cls": ".x",
+   "px": 10.46
+  },
+  {
+   "k": ".kl:Sable",
+   "cls": ".kl",
+   "px": 10.46
+  },
+  {
+   "k": ".x:Piston",
+   "cls": ".x",
+   "px": 10.46
+  }
+ ],
+ "toasts": [
+  {
+   "k": "b:GET READY",
+   "cls": "b",
+   "px": 35.24
+  },
+  {
+   "k": ".ntc-sub:Free-For-All",
+   "cls": ".ntc-sub",
+   "px": 10.23
+  }
+ ],
+ "tags": [],
+ "countdown": [],
+ "death": [
+  {
+   "k": "i:E",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:L",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:I",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:M",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:I",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:N",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:A",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:T",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:E",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:D",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": ".no:29",
+   "cls": ".no",
+   "px": 26.11
+  },
+  {
+   "k": ".by:Wrecked by",
+   "cls": ".by",
+   "px": 9.79
+  },
+  {
+   "k": ".nm:Sable",
+   "cls": ".nm",
+   "px": 28.72
+  },
+  {
+   "k": "em:HOUND",
+   "cls": "em",
+   "px": 15.01
+  },
+  {
+   "k": "b:KO #1",
+   "cls": "b",
+   "px": 16.97
+  },
+  {
+   "k": ".lbl:HP",
+   "cls": ".lbl",
+   "px": 9.4
+  },
+  {
+   "k": "b:100",
+   "cls": "b",
+   "px": 16.97
+  },
+  {
+   "k": ".lbl:This life",
+   "cls": ".lbl",
+   "px": 6.96
+  },
+  {
+   "k": "b:0",
+   "cls": "b",
+   "px": 12.56
+  },
+  {
+   "k": "span:KO",
+   "cls": "span",
+   "px": 9.66
+  },
+  {
+   "k": "b:0",
+   "cls": "b",
+   "px": 12.56
+  },
+  {
+   "k": "span:DMG",
+   "cls": "span",
+   "px": 9.66
+  },
+  {
+   "k": "b:0:04",
+   "cls": "b",
+   "px": 12.56
+  },
+  {
+   "k": "span:alive",
+   "cls": "span",
+   "px": 9.66
+  },
+  {
+   "k": ".n.tick:3",
+   "cls": ".n.tick",
+   "px": 38.65
+  },
+  {
+   "k": "b:Respawn",
+   "cls": "b",
+   "px": 23.87
+  },
+  {
+   "k": ".dk-mode:6th of 6 · Sab",
+   "cls": ".dk-mode",
+   "px": 11.93
+  },
+  {
+   "k": ".lbl:Tip",
+   "cls": ".lbl",
+   "px": 7.2
+  },
+  {
+   "k": ".dk-tip:Rockets track.",
+   "cls": ".dk-tip",
+   "px": 10
+  },
+  {
+   "k": "kbd:Space",
+   "cls": "kbd",
+   "px": 6.82
+  },
+  {
+   "k": "span:Skip",
+   "cls": "span",
+   "px": 9.09
+  }
+ ],
+ "respawn": [],
+ "deathSkipped": [
+  {
+   "k": "i:E",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:L",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:I",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:M",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:I",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:N",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:A",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:T",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:E",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": "i:D",
+   "cls": "i",
+   "px": 184.32
+  },
+  {
+   "k": ".no:29",
+   "cls": ".no",
+   "px": 26.11
+  },
+  {
+   "k": ".by:Wrecked by",
+   "cls": ".by",
+   "px": 9.79
+  },
+  {
+   "k": ".nm:Sable",
+   "cls": ".nm",
+   "px": 28.72
+  },
+  {
+   "k": "em:HOUND",
+   "cls": "em",
+   "px": 15.01
+  },
+  {
+   "k": "b:KO #1",
+   "cls": "b",
+   "px": 16.97
+  },
+  {
+   "k": ".lbl:HP",
+   "cls": ".lbl",
+   "px": 9.4
+  },
+  {
+   "k": "b:100",
+   "cls": "b",
+   "px": 16.97
+  },
+  {
+   "k": ".n.tick:3",
+   "cls": ".n.tick",
+   "px": 38.65
+  },
+  {
+   "k": "b:Respawn",
+   "cls": "b",
+   "px": 23.87
+  },
+  {
+   "k": ".dk-mode:6th of 6 · Sab",
+   "cls": ".dk-mode",
+   "px": 11.93
+  },
+  {
+   "k": ".lbl:Tip",
+   "cls": ".lbl",
+   "px": 7.2
+  },
+  {
+   "k": ".dk-tip:Rockets track.",
+   "cls": ".dk-tip",
+   "px": 10
+  }
+ ],
+ "respawnSkipped": []
+}

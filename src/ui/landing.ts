@@ -83,7 +83,8 @@ const VS_LIST = MODES.filter((m) => isVersus(m.id));
 const FFA_LIST = MODES.filter((m) => !isVersus(m.id));
 const TEAM_MIN = 1;
 const TEAM_MAX = Math.max(MAX_TEAM_SIZE, 1);
-const LENGTHS: [number, string][] = [[720, '12 min'], [900, '15 min'], [1200, '20 min'], [1500, '25 min'], [1800, '30 min']];
+/** match lengths (seconds, label); main.ts clamps durations to 12-30 min */
+export const LENGTHS: [number, string][] = [[720, '12 min'], [900, '15 min'], [1200, '20 min'], [1500, '25 min'], [1800, '30 min']];
 const lenLabel = (sec: number) => `${Math.round(sec / 60)} min`;
 const RANKS: [number, string][] = [[30, 'Legend'], [20, 'Ace'], [10, 'Pro'], [5, 'Racer'], [1, 'Rookie']];
 const rankOf = (level: number) => RANKS.find(([l]) => level >= l)![1];
@@ -1420,6 +1421,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const lengths = LENGTHS;
     const tSchemes: [TouchScheme, string][] = [['joystick', 'Joystick'], ['arrows', 'Arrows']];
     const shadowOpts: [boolean, string][] = [[true, 'On'], [false, 'Off']];
+    const muteOpts: [boolean, string][] = [[false, 'On'], [true, 'Muted']];
     const p = pop({
       title: 'Settings',
       kicker: 'Quick setup',
@@ -1427,8 +1429,10 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       body: `<span class="pp-label">Graphics</span>${seg('quality', qualities, () => s.gfxPreset)}
         <div class="pp-row"><span>Shadows</span>${seg('shadows', shadowOpts, () => s.shadows !== 'off')}</div>
         <span class="pp-label">Audio</span>
+        <div class="pp-row"><span>Sound</span>${seg('mute', muteOpts, () => s.muteAll)}</div>
         ${range('master', 'Master', s.master, 0, 1, 0.01, String(Math.round(s.master * 100)))}
-        ${range('music', 'Music', s.music, 0, 1, 0.01, String(Math.round(s.music * 100)))}
+        ${range('menuMusic', 'Menu music', s.menuMusic, 0, 1, 0.01, String(Math.round(s.menuMusic * 100)))}
+        ${range('matchMusic', 'Match music', s.matchMusic, 0, 1, 0.01, String(Math.round(s.matchMusic * 100)))}
         ${range('sfx', 'Effects', s.sfx, 0, 1, 0.01, String(Math.round(s.sfx * 100)))}
         <span class="pp-label">Solo match</span>
         ${range('bots', 'Bots', s.bots, 1, 11, 1, String(s.bots))}
@@ -1455,6 +1459,13 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
           applyGfx(s);
         },
       ],
+      mute: [
+        muteOpts.map((x) => x[0]),
+        (v: boolean) => {
+          s.muteAll = v;
+          window.dispatchEvent(new CustomEvent('bka:audio', { detail: s }));
+        },
+      ],
       difficulty: [skills.map((x) => x[0]), (v) => (s.difficulty = v)],
       duration: [lengths.map((x) => x[0]), (v) => (s.duration = v)],
       tscheme: [tSchemes.map((x) => x[0]), (v: TouchScheme) => saveTouchPrefs({ scheme: v })],
@@ -1474,7 +1485,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     p.el.querySelectorAll<HTMLInputElement>('.pp-range').forEach((r) =>
       r.addEventListener('input', () => {
         const v = Number(r.value);
-        const k = r.dataset.k as 'master' | 'music' | 'sfx' | 'bots';
+        const k = r.dataset.k as 'master' | 'menuMusic' | 'matchMusic' | 'sfx' | 'bots';
         s[k] = v;
         const min = Number(r.min);
         const max = Number(r.max);

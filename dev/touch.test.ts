@@ -85,5 +85,20 @@ const near = (a: number, b: number, e = 1e-6) => Math.abs(a - b) < e;
   ok('pull back while steering hard still drives (no accidental brake)', m(0.9, 0.6).throttle === 1);
 }
 
+// ---- layout editor: a resized / dragged control is pushed back fully on screen and below the editor bar
+{
+  const n = __touchTest.nudge;
+  const inside = n({ left: 100, top: 100, right: 200, bottom: 200 }, 844, 390, 60);
+  ok('control already inside: no nudge', inside.dx === 0 && inside.dy === 0);
+  const low = n({ left: 20, top: 250, right: 260, bottom: 470 }, 844, 390, 60);
+  ok('steer grown past the bottom edge is moved up', low.dy === -(470 - 390 + 6) && low.dx === 0, JSON.stringify(low));
+  const left = n({ left: -30, top: 100, right: 90, bottom: 220 }, 844, 390, 60);
+  ok('past the left edge is moved right', left.dx === 36, JSON.stringify(left));
+  const under = n({ left: 300, top: 20, right: 360, bottom: 80 }, 844, 390, 60);
+  ok('under the editor bar is moved below it', under.dy === 60 + 6 - 20, JSON.stringify(under));
+  const huge = n({ left: 0, top: 0, right: 900, bottom: 500 }, 844, 390, 60);
+  ok('bigger than the screen: no NaN, centred-ish', Number.isFinite(huge.dx) && Number.isFinite(huge.dy));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

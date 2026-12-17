@@ -100,7 +100,7 @@ html.bk-phone .iv-panel .iv-name { font-size: 19px !important; white-space: nowr
 html.bk-phone .iv-panel .iv-eq { height: 44px !important; min-height: 44px !important; font-size: 16px !important; }
 
 /* ---------------------------------------------------------------- Pilot + Friends: left sheet, full height, shorter hero so the pane gets the room */
-html.bk-phone .ld .ld-panel.ld-profsheet:not([hidden]) { width: min(620px, calc(100% - 24px)) !important; padding: 8px 16px 12px !important; }
+html.bk-phone .ld .ld-panel.ld-profsheet:not([hidden]) { width: min(620px, calc(100% - 200px - 10px)) !important; max-width: calc(100% - 200px - 10px) !important; padding: 8px 16px 12px !important; }
 html.bk-phone .ld .ld-panel.ld-profsheet .ld-panel-h { height: 44px; margin: 0 0 6px !important; }
 html.bk-phone .ld .ld-panel.ld-profsheet .ld-panel-h .ld-ib { width: 44px !important; height: 44px !important; }
 html.bk-phone .ld .ld-panel.ld-profsheet .ps-hero { height: 72px !important; flex: none; }
