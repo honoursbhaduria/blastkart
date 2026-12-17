@@ -17,8 +17,20 @@ const stripPrivate = (): Plugin => {
   };
 };
 
-export default defineConfig({
-  plugins: [stripPrivate()],
+// Build id: baked into the bundle and published as /version.json, so an open tab can tell that a newer build is
+// deployed (src/buildCheck.ts) instead of playing online on old code against a new server.
+const BUILD_ID = Date.now().toString(36);
+const buildVersion = (): Plugin => ({
+  name: 'bk-build-version',
+  apply: 'build',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID }) });
+  },
+});
+
+export default defineConfig(({ command }) => ({
+  plugins: [stripPrivate(), buildVersion()],
+  define: { __BUILD_ID__: JSON.stringify(command === 'build' ? BUILD_ID : 'dev') },
   server: {
     port: 5173,
     // polling: many tools watch this repo at once; inotify watchers ran out and edits stopped reloading
@@ -33,4 +45,4 @@ export default defineConfig({
       output: { codeSplitting: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]build[\\/]/ }] } },
     },
   },
-});
+}));

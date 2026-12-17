@@ -1,3 +1,4 @@
+import { ClockSync } from './clock';
 import type { ItemId } from '../game/items';
 import * as THREE from 'three';
 import type { Kart, KartLook } from '../game/kart';
@@ -114,6 +115,7 @@ export class NetClient {
   private lastStateSent = 0;
   private pingTimer = 0;
   private offsetSamples = 0;
+  private clock = new ClockSync();
 
   constructor(public url = defaultWsUrl()) {}
 
@@ -182,7 +184,9 @@ export class NetClient {
           this.match = m.match;
           this.matchAt = performance.now();
           this.connected = true;
-          this.clockOffset = m.st - performance.now();
+          this.clock.reset(m.st - performance.now());
+          this.clockOffset = this.clock.offset;
+          this.offsetSamples = 0;
           this.sendPing();
           this.pingTimer = window.setInterval(() => this.sendPing(), 2000);
           if (!settled) {
@@ -211,9 +215,10 @@ export class NetClient {
           const nowL = performance.now();
           const rtt = nowL - m.c;
           this.ping = this.ping ? this.ping * 0.7 + rtt * 0.3 : rtt;
-          const off = m.st + rtt / 2 - nowL;
-          this.offsetSamples++;
-          this.clockOffset = this.offsetSamples < 3 ? off : this.clockOffset * 0.85 + off * 0.15;
+          // lowest-round-trip reply wins (src/net/clock.ts): a reply delayed by a frozen page must not move the clock
+          this.clock.add(rtt, m.st, nowL);
+          this.offsetSamples = this.clock.n;
+          this.clockOffset = this.clock.offset;
         }
         this.emit(m.t, m);
       };

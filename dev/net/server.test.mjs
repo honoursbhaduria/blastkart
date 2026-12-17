@@ -250,6 +250,40 @@ try {
   const sl = S.welcome.players.find((p) => p.id === S.id)?.look;
   ok(sl?.body === 15 && sl.kartBody === 'vortex', `shop kart look kept (${JSON.stringify(sl)})`);
   for (const c of [X, Y2, S]) c.close();
+
+  // ------------------------------------------------ 10. free-for-all / quick-play rooms hold a dropped seat too
+  // (a connection blip or a refresh used to come back as a new player with score 0)
+  const F1 = await new C('Effy', '#ff5aa0').connect({ create: { mode: 'ffa', map: 'proving', duration: 10 } });
+  const F2 = await new C('Effo', '#19d3ff').connect({ room: F1.welcome.room, join: true });
+  ok(typeof F2.welcome.token === 'string' && F2.welcome.token.length > 8, 'ffa: welcome carries a seat token');
+  await sleep(200);
+  F1.send({ t: 'ev', e: { type: 'kill', killerId: F2.id, victimId: F1.id, weapon: 'rocket' } });
+  await sleep(300);
+  const f2id = F2.id;
+  let mf = F1.mark();
+  F2.close();
+  ok(!!(await F1.wait((m) => m.t === 'leave' && m.id === f2id, 2000, mf)), 'ffa: the others see the dropped player leave');
+  const F2b = await new C('Effo', '#19d3ff').connect({ room: F1.welcome.room, token: F2.welcome.token });
+  ok(F2b.id === f2id, `ffa: reconnect with the seat token gets the same id (${F2b.id} vs ${f2id})`);
+  ok(F2b.welcome.scores.find((r) => r.id === f2id)?.kills === 1, `ffa: reconnected player keeps the score (${JSON.stringify(F2b.welcome.scores.find((r) => r.id === F2b.id))})`);
+  // stale socket (no close seen yet): the new connection takes the seat over, no second "Effo"
+  const F2c = await new C('Effo', '#19d3ff').connect({ room: F1.welcome.room, token: F2.welcome.token });
+  await sleep(300);
+  ok(F2c.id === f2id && F2b.closed === true, `ffa: stale-socket reconnect takes the seat over (${F2c.id})`);
+  ok(F2c.welcome.players.filter((p) => !p.bot).length === 2, `ffa: no ghost seat (${F2c.welcome.players.map((p) => p.name)})`);
+  // a seat nobody comes back to is freed after the grace
+  F2c.close();
+  await sleep(3600);
+  const F2d = await new C('Effo', '#19d3ff').connect({ room: F1.welcome.room, token: F2.welcome.token });
+  ok(F2d.id !== f2id && (F2d.welcome.scores.find((r) => r.id === F2d.id)?.kills ?? 0) === 0, `ffa: after the grace the seat is gone (new id ${F2d.id}, fresh score)`);
+  // the last human drops and returns within the grace: the room is still there
+  F2d.close();
+  const f1id = F1.id;
+  F1.close();
+  await sleep(500);
+  const F1b = await new C('Effy', '#ff5aa0').connect({ room: F1.welcome.room, token: F1.welcome.token }).catch((e) => ({ err: e.message }));
+  ok(F1b.id === f1id, `ffa: an emptied room waits for its held seat (${F1b.err ?? F1b.id})`);
+  F1b.close?.();
 } catch (e) {
   console.log('ERROR', e);
   fails++;

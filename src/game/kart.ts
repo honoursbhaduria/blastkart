@@ -443,12 +443,25 @@ export class Kart {
    * back. Call once per rendered frame before applyVisuals().
    */
   remoteVisualTick(dt: number) {
-    dt = Math.min(dt, 0.05);
+    dt = Math.min(dt, 0.1);
     this.visT += dt;
     // no local acceleration to pitch against: recoil / nitro kicks ease back to level, and can never pile up
     this.pitch = THREE.MathUtils.clamp(this.pitch, -0.14, 0.14);
     this.pitch += (0 - this.pitch) * Math.min(1, dt * 6);
-    this.springs(dt);
+    // the springs are tuned for the physics step (1/120 s): a slow frame is stepped in pieces, never in one unstable go
+    const n = Math.max(1, Math.ceil(dt / (1 / 120)));
+    for (let i = 0; i < n; i++) this.springs(dt / n);
+    // whatever happens, a live remote kart's body stays within a believable lean
+    const lim = (w: { x: number; v: number }, m: number) => {
+      if (!Number.isFinite(w.x) || !Number.isFinite(w.v)) w.x = w.v = 0;
+      else if (Math.abs(w.x) > m) { w.x = Math.sign(w.x) * m; w.v = 0; }
+    };
+    lim(this.wobR, 0.5);
+    lim(this.wobP, 0.5);
+    lim(this.wobY, 0.6);
+    if (!Number.isFinite(this.squash) || !Number.isFinite(this.squashV)) this.squash = this.squashV = 0;
+    if (!Number.isFinite(this.pitch)) this.pitch = 0;
+    if (!Number.isFinite(this.roll)) this.roll = 0;
   }
 
   /** Visual hit reaction: world-space push direction (dx,dz) and strength 0..1 -> body roll/pitch/yaw wobble + squash. */

@@ -22,6 +22,7 @@ import { rank } from './ui/hud';
 import { addCoins, addXp, CHALLENGE_POOL, equippedVictory, getProfile, recordMatch, WEEKLY_POOL } from './ui/profile';
 import { toastChallenges } from './ui/challengeToast';
 import { notify, callout, NOTIFY_ICONS, type NotifyKind, type NotifyOpts } from './ui/notify';
+import { reloadIfStale } from './buildCheck';
 import { applyGfxTier, loadSettings, lookFromSettings, saveSettings, type Settings } from './settings';
 import { NetClient, RemoteKartSync, type RoomConfig, type VersusModeId } from './net/client';
 import type { Controls } from './input';
@@ -85,6 +86,24 @@ let lastMode: PlayMode = 'solo';
 let lastRoom: string | undefined;
 /** versus room setup the host created (so "Race again" re-opens / rejoins the same room) */
 let lastCreate: RoomConfig | undefined;
+/**
+ * Code of the private room this tab is in (created, or joined by code / invite); '' in solo and quick play (matchmade
+ * rooms are not shared by code). While set it is mirrored into the address bar as ?room=CODE (the same link the lobby's
+ * LINK button copies; the landing opens Join prefilled from it and strips it) and shown on the pause screen.
+ */
+let shareRoom = '';
+function setShareRoom(code: string) {
+  if (code === shareRoom) return;
+  shareRoom = code;
+  try {
+    const u = new URL(location.href);
+    if (code) u.searchParams.set('room', code);
+    else u.searchParams.delete('room');
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash); // no navigation, no history entry
+  } catch {
+    /* sandboxed frame without history access: the code still shows in the lobby and on the pause screen */
+  }
+}
 /** bumped by every start()/openMenu(): a start() that resumes after an await checks it so double clicks / quit-while-loading never spawn a second match */
 let startSeq = 0;
 /** matches already rewarded (finish() must never pay out twice) */
@@ -138,6 +157,7 @@ function teardown(keepNet = false) {
   if (!keepNet) {
     net?.disconnect();
     net = null;
+    setShareRoom(''); // left the room: the address bar goes back to the plain page
   }
   // a quit from the pause menu leaves the context suspended and the engine loop at its last pitch
   audio.stopEngine();
@@ -179,6 +199,20 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
   lastRoom = room;
   lastCreate = create;
   const reuse = mode === 'online' && opts.reuse?.connected ? opts.reuse : null;
+  // a tab left open across a deploy still runs the old bundle: going online on it meets a newer server and shows
+  // bugs that are already fixed. Reload onto the deployed build first (a join by code survives it: ?room=CODE opens
+  // the Join popup prefilled). Never mid-room (reuse), at most once per deployed build.
+  if (mode === 'online' && !reuse) {
+    if (room && !create) {
+      const u = new URL(location.href);
+      u.searchParams.set('room', room.toUpperCase());
+      const before = location.href;
+      history.replaceState(null, '', u);
+      if (await reloadIfStale()) return null;
+      history.replaceState(null, '', before);
+    } else if (await reloadIfStale()) return null;
+    if (seq !== startSeq) return null;
+  }
   // connecting from the menu: keep it (and its Create / Join popup spinner) up until the server answers,
   // so a refused code shows inline in the popup instead of bouncing through a reload of the menu
   const fromMenu = mode === 'online' && !reuse && !!menu;
@@ -223,6 +257,7 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
       net = n;
       online = { net: n, sync, versus: !!n.room };
       if (res.roomCode && explicit) lastRoom = res.roomCode; // "Race again" returns to the same room
+      setShareRoom(explicit ? res.roomCode : '');
       if (res.roomCode && !n.room && explicit) toastGlobal('Room open', 'success', { sub: `ROOM ${res.roomCode}`, copy: res.roomCode, body: 'Share the code so friends can join' });
     } catch (e) {
       mm?.close();
@@ -747,6 +782,7 @@ function pauseGame() {
     onQuit: () => openMenu(),
     onRestart: net ? undefined : () => match === m && start(lastMode, settings, lastRoom, lastCreate),
     info: () => (match === m ? m.pauseInfo() : null),
+    room: net ? shareRoom : '',
     quick: {
       menuMusic: settings.menuMusic,
       matchMusic: settings.matchMusic,

@@ -1,6 +1,8 @@
-/* In-match ping readout: small solid plate, top-right corner (online only). Brand tokens, no gradients. */
+/* In-match ping readout: small solid plate in the top-right column, directly under the minimap (online only).
+   Mounted inside the HUD layer so it shares the HUD's em and the HUD size setting; --tr-top comes from hud.css
+   (the line under the minimap, or the corner when the minimap is switched off). Brand tokens, no gradients. */
 .bk-ping {
-  position: absolute; top: 0.9em; right: 1.3em; z-index: 5; pointer-events: none;
+  position: absolute; top: var(--tr-top, 0.9em); right: 1.3em; z-index: 5; pointer-events: none;
   display: flex; align-items: center; gap: 0.5em; height: 2em; padding: 0 0.7em 0 0.6em;
   font-size: clamp(10.5px, 1.48vh, 19px);
   background: var(--bg-1); border: var(--bd-w) solid var(--bd); border-top-color: var(--bd-top); border-radius: var(--r-sm);
@@ -18,5 +20,6 @@
 .bk-ping[data-q='bad'] .b1 { fill: var(--pq); }
 .bk-ping[data-q='bad'] b { color: var(--danger); }
 .bk-ping[data-q='none'] b { color: var(--text-mute); }
-/* the kill feed sits in the same corner: drop it below the ping plate */
-body.bk-has-ping .bk-feed { top: 3.6em; }
+.bk-hud .bk-ping { font-size: 1em; }
+/* the kill feed sits in the same column: drop it below the ping plate */
+body.bk-has-ping .bk-feed { top: calc(var(--tr-top, 1em) + 2.6em); }

@@ -86,5 +86,75 @@ ok(g.max < 45, `400 ms gap: no teleport-speed spike (max ${g.max.toFixed(1)} m/s
   const o = I.sample(1, 400, 400, { s: null });
   ok(o && o.x === 1 && o.s.hp === 50, 'state without ts works');
 }
+// ---- a sender whose clock estimate steps (its game froze for a few seconds: the delayed ping reply skewed it).
+// Its states kept arriving, stamped "older" than what was buffered: they were dropped as out-of-order, so the kart
+// stood frozen (or stayed hidden / mid-wreck) on every other screen until its clock caught up.
+function stepSim(stepMs) {
+  const I = new SnapshotInterpolator();
+  const out = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, st: 0, s: null, extrap: 0 };
+  const arrivals = [];
+  for (let t = 0; t < 14000; t += 50) {
+    const skew = t >= 5000 && t < 9000 ? stepMs : 0; // clock wrong for 4 s, then right again
+    arrivals.push({ at: t + 270, recvT: t + 135, s: { ...st(0, (t / 1000) * 20, { vz: 20 }), ts: t + skew } });
+  }
+  let ai = 0, lastZ = NaN, still = 0, worstStill = 0, worstErr = 0;
+  for (let f = 0; f < 800; f++) {
+    const now = 1000 + f * (1000 / 60);
+    while (ai < arrivals.length && arrivals[ai].at <= now) { I.push(1, arrivals[ai].recvT, arrivals[ai].s, now); ai++; }
+    const o = I.sample(1, now, now, out);
+    if (!o) continue;
+    if (f > 120) {
+      still = Math.abs(o.z - lastZ) < 0.02 ? still + 1000 / 60 : 0;
+      worstStill = Math.max(worstStill, still);
+      // where the kart really is now vs where it is drawn (20 m/s: 10 m = half a second behind)
+      worstErr = Math.max(worstErr, Math.abs((now / 1000) * 20 - o.z));
+    }
+    lastZ = o.z;
+  }
+  return { worstStill, worstErr };
+}
+for (const step of [-3000, -400, 3000]) {
+  const r = stepSim(step);
+  ok(r.worstStill < 400, `sender clock steps ${step} ms: kart keeps moving (longest freeze ${r.worstStill.toFixed(0)} ms)`);
+  ok(r.worstErr < 22, `sender clock steps ${step} ms: never more than ~1 s behind the real position (${r.worstErr.toFixed(1)} m at 20 m/s)`);
+}
+// two states stamped in the same millisecond are not a clock step: no timeline restart, nothing lost
+{
+  const I = new SnapshotInterpolator();
+  for (let i = 0; i < 10; i++) I.push(1, 100 + i * 50, { ...st(0, i), ts: 60 + i * 50 }, 300 + i * 50);
+  I.push(1, 603, { ...st(0, 10), ts: 60 + 9 * 50 }, 760);
+  const o = I.sample(1, 500, 500, { s: null });
+  ok(o && o.z > 1 && o.z < 5, `same-ms stamp keeps the buffered history (drawn from it: z ${o?.z.toFixed(2)}, not snapped to the newest 10)`);
+}
+
+// ---- clock estimate from ping replies: a reply that sat in a frozen game / a network spike must not move it
+{
+  const { ClockSync } = await import('../../src/net/clock.ts');
+  const TRUE = 123456; // server clock - local clock
+  const run = (rtts) => {
+    const c = new ClockSync();
+    let now = 1000;
+    c.reset(TRUE - 130); // welcome: off by the downlink latency
+    let worst = 0, worstStep = 0, n = 0;
+    for (const rtt of rtts) {
+      now += 2000;
+      // reply stamped by the server half-way (symmetric path), processed `rtt` after the ping left
+      const before = c.offset;
+      c.add(rtt, now - rtt / 2 + TRUE, now);
+      n++;
+      if (n >= 3) { worst = Math.max(worst, Math.abs(c.offset - TRUE)); worstStep = Math.max(worstStep, before - c.offset); }
+    }
+    return { worst, worstStep, c };
+  };
+  const steady = Array.from({ length: 20 }, (_, i) => 260 + ((i * 37) % 30));
+  let r = run(steady);
+  ok(r.worst < 25, `clock: steady 270 ms ping settles on the server clock (worst error ${r.worst.toFixed(1)} ms)`);
+  // real asymmetry aside, replies delayed by 4 s / 16 s / 50 s freezes (match loading, a stalled phone)
+  r = run([270, 265, 280, 4200, 270, 16000, 275, 50000, 268, 272]);
+  ok(r.worst < 25, `clock: frozen-game ping replies do not skew the estimate (worst error ${r.worst.toFixed(1)} ms)`);
+  ok(r.worstStep < 40, `clock: never steps back enough to make states look out of order (worst back-step ${r.worstStep.toFixed(1)} ms; states go out every 50 ms)`);
+  r = run([6000, 5000, 270, 268, 271, 269]);
+  ok(Math.abs(r.c.offset - TRUE) < 25, `clock: frozen replies first (loading), then normal: lands on the right clock (${(r.c.offset - TRUE).toFixed(1)} ms off)`);
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

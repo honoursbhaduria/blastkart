@@ -45,6 +45,8 @@ interface Track {
   b: InterpSample[];
   /** stamps carry the sender's own ts */
   stamped: boolean;
+  /** server receipt time of the newest state taken (tells a repeated state from a new one with an older stamp) */
+  recv: number;
   /** receipt-time re-timing: smoothed interval (ms) */
   iv: number;
   /** blend-back offset (rendered - target) and its last frame time */
@@ -68,6 +70,9 @@ const wrap = (a: number) => {
 };
 const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** sender stamp window around the server's receipt time (ms): older / newer than this = the sender's clock is off */
+const STAMP_OLD = 1500;
+const STAMP_AHEAD = 250;
 /** respawn / teleport distance: never interpolated across */
 export const SNAP_DIST = 15;
 
@@ -103,7 +108,7 @@ export class SnapshotInterpolator {
   push(id: number, recvT: number, s: NetState, serverNow: number) {
     let tr = this.tracks.get(id);
     if (!tr) {
-      tr = { b: [], stamped: false, iv: 50, ox: 0, oz: 0, oyaw: 0, lastNow: NaN, wasExtrap: false, lx: 0, lz: 0, lyaw: 0, has: false };
+      tr = { b: [], stamped: false, recv: -Infinity, iv: 50, ox: 0, oz: 0, oyaw: 0, lastNow: NaN, wasExtrap: false, lx: 0, lz: 0, lyaw: 0, has: false };
       this.tracks.set(id, tr);
     }
     const b = tr.b;
@@ -112,22 +117,39 @@ export class SnapshotInterpolator {
     if (!fin(s.y) || !fin(s.yaw) || !fin(s.vx) || !fin(s.vz) || !fin(s.st) || !fin(s.hp)) {
       s = { ...s, y: fin(s.y) ? s.y : 0, yaw: fin(s.yaw) ? s.yaw : 0, vx: fin(s.vx) ? s.vx : 0, vz: fin(s.vz) ? s.vz : 0, st: fin(s.st) ? s.st : 0, hp: fin(s.hp) ? s.hp : 100 };
     }
-    const ts = typeof s.ts === 'number' && Number.isFinite(s.ts) && Math.abs(s.ts - recvT) < 5000 ? s.ts : NaN;
+    // a sender stamp is only usable while it is plausible for a state the server received at recvT: sent at most
+    // STAMP_OLD before it and never after it (clock error aside). A stamp outside that window comes from a sender
+    // whose clock estimate is off (its page froze, its network spiked): time that state by receipt instead of
+    // freezing the kart on a stamp that says "older than what you have" or "seconds in the future".
+    const ts = typeof s.ts === 'number' && Number.isFinite(s.ts) && s.ts >= recvT - STAMP_OLD && s.ts <= recvT + STAMP_AHEAD ? s.ts : NaN;
     const stamped = Number.isFinite(ts);
     const raw = stamped ? ts : recvT;
     const last = b[b.length - 1];
     if (last && stamped !== tr.stamped) {
-      // stamping changed (host hand-over to an older client...): restart the timeline
-      b.length = 0;
+      // stamping changed (host hand-over to an older client, a sender whose clock went off...): restart the timeline
+      this.restart(tr, s, raw, serverNow);
     }
-    const prev = b[b.length - 1];
-    if (prev && raw <= prev.raw) return; // duplicate / out of order
-    let t = raw;
+    let prev: InterpSample | undefined = b[b.length - 1];
+    let rawT = raw;
+    if (prev && raw <= prev.raw) {
+      // the same state repeated in the next snapshot (same server receipt time): drop
+      if (!(recvT > tr.recv)) return;
+      // a NEW state (the server received it later) stamped no later than the last one: the sender's clock stepped
+      // back. A hair (two states in one ms, a small slew): keep the order. More: restart this kart's timeline on
+      // the new clock, exactly like a stamping change, instead of dropping its states until the clock catches up.
+      if (prev.raw - raw <= 60) rawT = prev.raw + 1;
+      else {
+        this.restart(tr, s, raw, serverNow);
+        prev = b[b.length - 1];
+      }
+    }
+    tr.recv = recvT;
+    let t = rawT;
     if (prev && !stamped) {
       // receipt times jitter with the uplink. A moving kart carries its own clock: the distance between two states
       // over their speed is the time that really passed between them. Slow / parked karts follow the sender's
       // cadence instead (a lost state = a double gap: whole send intervals are counted, never squeezed into one).
-      const gap = raw - prev.raw;
+      const gap = rawT - prev.raw;
       const n = Math.max(1, Math.round(gap / tr.iv));
       if (gap > 0 && Math.abs(gap / n - tr.iv) < tr.iv * 0.25) tr.iv += (Math.min(gap / n, 200) - tr.iv) * 0.05;
       const v = (Math.hypot(prev.s.vx, prev.s.vz) + Math.hypot(s.vx, s.vz)) / 2;
@@ -141,7 +163,7 @@ export class SnapshotInterpolator {
     tr.stamped = stamped;
     const cut = !!prev && ((!prev.s.alive && s.alive) || Math.hypot(s.x - prev.s.x, s.z - prev.s.z) > SNAP_DIST);
     if (prev && !cut) this.spacing += (Math.min(250, t - prev.t) - this.spacing) * 0.05;
-    b.push({ t, raw, s, cut });
+    b.push({ t, raw: rawT, s, cut });
     if (b.length > 60) b.splice(0, b.length - 60);
     // age of fresh data at arrival -> render delay (fast to grow, slow to shrink)
     const age = serverNow - t;
@@ -158,6 +180,21 @@ export class SnapshotInterpolator {
         this.ageDev += (Math.abs(d) - this.ageDev) * 0.05;
       }
     }
+  }
+
+  /**
+   * Restart a kart's timeline (its stamps moved to another clock). The buffer is dropped, but the kart must not
+   * stand still while the new timeline catches up with the render time (~one render delay: a visible half-second
+   * freeze): the place it is drawn at right now becomes the first sample, so it keeps driving into the new state.
+   */
+  private restart(tr: Track, s: NetState, newT: number, serverNow: number) {
+    const b = tr.b;
+    const last = b[b.length - 1];
+    b.length = 0;
+    if (!last || !tr.has || !last.s.alive || !s.alive || Math.hypot(s.x - tr.lx, s.z - tr.lz) > SNAP_DIST) return;
+    const t = Math.min(serverNow - this.delayMs, newT - 50);
+    b.push({ t, raw: newT - 1, s: { ...last.s, x: tr.lx, z: tr.lz, yaw: tr.lyaw }, cut: false });
+    tr.ox = tr.oz = tr.oyaw = 0;
   }
 
   has(id: number) {

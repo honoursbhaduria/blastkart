@@ -426,7 +426,7 @@ function nextAchievement() {
  *   big    - stamped centre-top banner with an icon block and a slam (GET READY, BACK IN, CORE CAPTURED, FINAL MINUTE,
  *            KO streak stamps). One at a time.
  *   normal - centre-top banner (UNSTUCK, ZONE CLOSING, YOU TAKE THE LEAD). Up to two under a big one.
- *   minor  - small left-side feed line above the minimap (+ CAROM, X JOINED, X HAS THE BOMB). Up to four.
+ *   minor  - small left-side feed line, bottom-left corner (+ CAROM, X JOINED, X HAS THE BOMB). Up to four.
  * The centre lane is a priority queue: nothing ever overlaps (flex column), a higher-priority callout bumps the
  * lowest visible one, lower ones wait (and are dropped if they go stale). Team colour via `color`.
  * Tone and size are guessed from the text when omitted, so `ctx.toast('CORE CAPTURED!')` just works.
@@ -624,7 +624,7 @@ export function callout(text: string, o: CalloutOpts = {}) {
 
 let feed: HTMLElement | null = null;
 const feedRecent = new Map<string, { el: HTMLElement; n: number; timer: number }>();
-/** Minor event: a small slanted line in the left-side feed above the minimap (max 4, newest at the bottom). */
+/** Minor event: a small slanted line in the left-side feed, bottom-left corner (max 4, newest at the bottom). */
 export function feedLine(text: string, o: CalloutOpts = {}) {
   const hud = document.querySelector<HTMLElement>('.bk-hud');
   if (!feed || !feed.isConnected || (hud && feed.parentElement !== hud)) {

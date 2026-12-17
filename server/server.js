@@ -319,7 +319,9 @@ class Room {
   }
   /** a dropped player's seat, kept SEAT_GRACE_MS for a reconnect */
   hold(c) {
-    if (!this.versus || c.kicked || (this.phase !== 'lobby' && this.phase !== 'countdown' && this.phase !== 'playing')) return;
+    if (c.kicked || c.bot) return;
+    // versus: lobby / lights / match; free-for-all and quick play: only inside a round (scores reset between rounds)
+    if (this.versus ? this.phase !== 'lobby' && this.phase !== 'countdown' && this.phase !== 'playing' : this.phase !== 'playing') return;
     this.held.set(c.token, {
       id: c.id, name: c.name, paint: c.look?.paint, team: c.team, kills: c.kills, deaths: c.deaths, score: c.score, dmg: c.dmg,
       wasHost: this.hostId === c.id, expires: now() + SEAT_GRACE_MS, accountId: c.player?.id ?? null,
@@ -333,7 +335,9 @@ class Room {
     const acct = c.player?.id ?? null;
     let key = typeof token === 'string' && this.held.has(token) && (this.held.get(token).accountId ?? null) === acct ? token : null;
     if (!key && acct) for (const [k, h] of this.held) if (h.accountId === acct) key = k;
-    if (!key && !acct) for (const [k, h] of this.held) if (!h.accountId && h.name === c.name && h.paint === c.look.paint) key = k;
+    // name + paint is a lobby convenience for versus guests; open rooms are full of default-named guests, so there
+    // only the token (or the account) proves whose seat it is
+    if (!key && !acct && this.versus) for (const [k, h] of this.held) if (!h.accountId && h.name === c.name && h.paint === c.look.paint) key = k;
     if (!key) return false;
     const h = this.held.get(key);
     this.held.delete(key);
@@ -345,8 +349,10 @@ class Room {
     c.score = h.score;
     c.dmg = h.dmg ?? 0;
     c.ready = false;
-    c.team = this.teamCounts()[h.team] < MAX_TEAM ? h.team : 1 - h.team;
-    if (h.wasHost || !this.humans) this.hostId = c.id;
+    if (this.versus) {
+      c.team = this.teamCounts()[h.team] < MAX_TEAM ? h.team : 1 - h.team;
+      if (h.wasHost || !this.humans) this.hostId = c.id;
+    } else c.team = -1; // bot-driver hand-over in open rooms is enterRoom's / onClose's job (they tell everyone)
     return true;
   }
   /** host / self team change; false when that side is full */
@@ -447,6 +453,7 @@ class Room {
         else if (this.phase === 'ended') this.toLobby(true);
       } else if (this.phase === 'playing') {
         this.phase = 'results';
+        this.held.clear(); // seats (and their scores) only carry inside a round
         this.phaseEnds = t + RESULTS_SECONDS * 1000;
         this.broadcast({ t: 'match', match: this.matchInfo(), results: this.scores() });
       } else {
@@ -455,10 +462,12 @@ class Room {
         this.broadcast({ t: 'score', scores: this.scores() });
       }
     }
-    if (this.versus) {
+    if (this.held.size) {
       let expired = false;
       for (const [k, h] of this.held) if (t >= h.expires) { this.held.delete(k); expired = true; }
-      if (expired) this.checkForfeit();
+      if (expired && this.versus) this.checkForfeit();
+    }
+    if (this.versus) {
       for (const p of this.players.values()) {
         if (p.pendingReady !== undefined && t - p.readyAt >= READY_APPLY_MS) {
           const v = p.pendingReady;
@@ -832,6 +841,13 @@ function hello(c, m, look) {
   c.name = c.player ? c.player.name : (typeof m.name === 'string' ? m.name : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16) || 'Racer';
   c.look = look;
   if (m.queue === true && !m.room && !m.create) {
+    // pressing Play again after a refresh / drop: a signed-in pilot whose seat is still held returns to that room
+    if (c.player) {
+      for (const r of rooms.values()) {
+        if (r.versus || r.phase !== 'playing' || !r.joinable) continue;
+        for (const h of r.held.values()) if (h.accountId === c.player.id) return enterRoom(c, r, undefined);
+      }
+    }
     c.queued = true;
     c.queuedAt = now();
     queue.push(c);
@@ -871,7 +887,9 @@ function sendWelcome(c) {
     scores: room.scores(),
     taken: [...room.crates.keys()],
     st: now(),
-    ...(room.versus ? { versus: room.roomInfo(), teams: room.teamScore.slice(), token: c.token } : room.hostId ? { host: room.hostId } : {}),
+    // token: reclaims this seat after a drop (every room kind)
+    ...(room.versus ? { versus: room.roomInfo(), teams: room.teamScore.slice() } : room.hostId ? { host: room.hostId } : {}),
+    token: c.token,
   });
 }
 
@@ -886,7 +904,7 @@ function takeOver(c, room, token) {
   const acct = c.player?.id ?? null;
   for (const p of room.players.values()) {
     if (p.bot || p === c) continue;
-    const same = acct ? p.player?.id === acct : room.versus && !p.player && typeof token === 'string' && p.token === token;
+    const same = acct ? p.player?.id === acct : !p.player && typeof token === 'string' && p.token === token;
     if (!same) continue;
     room.players.delete(p.id);
     p.room = null; // its close event must not hold / free the seat
@@ -917,7 +935,7 @@ function enterRoom(c, room, token) {
   if (!took && !c.player) c.name = freeName(room, c.name);
   c.room = room;
   if (!took) room.makeRoomFor(); // full of bots: one steps aside
-  if (!took && !(room.versus && room.claim(c, token))) {
+  if (!took && !room.claim(c, token)) {
     c.id = room.nextId++;
     if (room.versus) room.vsJoin(c);
   }
@@ -1111,16 +1129,17 @@ function onClose(c, code = 0) {
   if (!room) return;
   room.players.delete(c.id);
   log(`- ${c.name}#${c.id} <- ${room.code} (${room.players.size}) close ${code}`);
-  if (room.versus) {
-    room.hold(c);
-    room.vsLeave(c);
-  }
+  room.hold(c);
+  if (room.versus) room.vsLeave(c);
   if (room.humans === 0 && room.held.size === 0) {
     rooms.delete(room.code);
     log(`room ${room.code} closed`);
     return;
   }
-  if (room.humans === 0) return; // only bots left but a seat is held: the tick deletes it when the grace runs out
+  if (room.humans === 0) {
+    room.waitingForHeld = true; // only bots left but a seat is held: the tick deletes the room when the grace runs out
+    return;
+  }
   if (!room.versus && room.hostId === c.id) {
     // quick play: the next person in drives the bots
     room.hostId = [...room.players.values()].filter((p) => !p.bot).map((p) => p.id).sort((a, b) => a - b)[0] ?? 0;
@@ -1235,7 +1254,9 @@ const ticker = setInterval(() => {
   mmTick();
   for (const r of rooms.values()) {
     r.tick();
-    if (r.versus && r.humans === 0 && r.held.size === 0) {
+    // versus rooms close when the last seat is gone; an open room that only stayed for a held seat (onClose returned
+    // early for it) closes once that seat's grace ran out without a return
+    if ((r.versus || r.waitingForHeld) && r.humans === 0 && r.held.size === 0) {
       rooms.delete(r.code);
       log(`room ${r.code} closed`);
     }

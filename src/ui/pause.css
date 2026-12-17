@@ -39,6 +39,16 @@
 .pz-b.danger { color: #ff8a98; }
 .pz-b.danger.arm { background: var(--danger, #ff2d48); color: #14040a; box-shadow: 0 3px 0 #7a0c1d; }
 .pz-b.danger.arm::before { background: #14040a; }
+/* online room code under the actions: label, code, COPY / LINK as plain text buttons (same wording as the room lobby) */
+.pz-room { display: flex; align-items: center; gap: 0.9em; padding-left: 1.4em; }
+.pz-room b { font: 900 italic 2.1em/0.9 var(--font-display); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text); font-variant-numeric: tabular-nums; user-select: text; }
+.pz-copies { display: flex; gap: 0.9em; margin-left: auto; }
+.pz-copy {
+  padding: 0.6em 0.2em; border: 0; background: none; cursor: pointer;
+  font: 700 0.9em/1 var(--font-label); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-dim); transition: color 120ms;
+}
+.pz-copy:hover, .pz-copy:focus-visible { color: #fff; outline: none; }
+.pz-copy.done { color: var(--volt); }
 .pz-note { font: 500 0.9em/1.35 var(--font-text); color: var(--text-dim); max-width: 26em; }
 
 /* right: switchable panel */
@@ -134,6 +144,10 @@ html.bk-phone .bk-pz .pz-nav { gap: 6px; }
 html.bk-phone .bk-pz .pz-b { height: 46px; min-height: 44px; font-size: 17px; padding: 0 14px 0 20px; flex: none; }
 html.bk-phone .bk-pz .pz-b:hover { transform: none; }
 html.bk-phone .bk-pz .pz-note { font-size: 11px; }
+html.bk-phone .bk-pz .pz-room { gap: 10px; padding-left: 20px; }
+html.bk-phone .bk-pz .pz-room b { font-size: 22px; }
+/* 44px tap targets that reach into the 10px gaps above / below, so the row itself stays 32px on a 360px-tall phone */
+html.bk-phone .bk-pz .pz-copy { font-size: 12px; min-height: 44px; margin: -6px 0; padding: 0 6px; }
 html.bk-phone .bk-pz .pz-right {
   display: block; align-self: stretch; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
   padding: 12px 14px; border-radius: 12px;

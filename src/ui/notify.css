@@ -225,10 +225,12 @@
   100% { opacity: 1; transform: none; }
 }
 
-/* minor: left-side feed lines above the minimap (pickups, joins/leaves, other karts' objective moves) */
+/* minor: left-side feed lines in the bottom-left corner (pickups, joins/leaves, other karts' objective moves).
+   Phones: the steer pad owns that corner, so the lines stay in the band between the minimap and the pad. */
 .bk-hud .ntf-feed, .ntf-feed.ntf-fixed {
-  left: 1.2em; bottom: calc(1.2em + 13.5em + 1em); display: flex; flex-direction: column; align-items: flex-start; gap: 0.3em; pointer-events: none;
+  left: 1.2em; bottom: 1.2em; display: flex; flex-direction: column; align-items: flex-start; gap: 0.3em; pointer-events: none;
 }
+html .bk-hud.bk-hud-touch .ntf-feed { bottom: 15.7em; }
 .ntf-feed.ntf-fixed { position: fixed; left: max(16px, env(safe-area-inset-left)); bottom: 32%; z-index: 2700; font-size: clamp(10.5px, 1.48vh, 19px); color: var(--text); }
 .ntf {
   --k: #f2efe8;

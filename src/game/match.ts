@@ -695,10 +695,11 @@ export class Match {
       }),
       net.on('close', (m) => {
         if (this.phase === 'ended' || this.rejoining || this.gone) return;
-        // versus rooms keep a dropped seat for 15 s: a short network blip rejoins the same seat instead of ending
-        // the match. Kicked / idle room / rate limit / seat taken by a newer tab / room gone: there is no way back.
+        // the server keeps a dropped seat for 15 s (every room kind): a short network blip rejoins the same seat
+        // instead of ending the match. Kicked / idle room / rate limit / seat taken by a newer tab / room gone:
+        // there is no way back.
         const final = [4002, 4004, 4005, 4007, 4008, 4011].includes(m.code);
-        if (!final && this.o.online?.versus && net.roomCode) return void this.rejoin(net.roomCode, net.id);
+        if (!final && net.roomCode) return void this.rejoin(net.roomCode, net.id);
         // server went away mid-match: say so and wrap up instead of driving alone forever
         this.hud.toast('CONNECTION LOST');
         this.end();
@@ -736,6 +737,8 @@ export class Match {
         if (net.id !== myId || net.match?.phase !== 'playing') break; // seat lost / the match ended meanwhile
         this.rejoining = false;
         this.timeLeft = net.phaseTimeLeft();
+        // quick play: someone else drives the bots since the drop (or they came back to this client)
+        this.syncBotAuthority();
         for (const s of net.welcome?.scores ?? []) {
           const k = this.kartById(s.id);
           if (!k) continue;

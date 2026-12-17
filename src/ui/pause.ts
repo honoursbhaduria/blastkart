@@ -3,6 +3,7 @@ import './ui.css';
 import './pause.css';
 import { isTouchDevice, openTouchEditor, touchForced } from './touch';
 import { el, esc, fmtTime } from './dom';
+import { bindCopy } from './friends';
 
 /** What the pause screen shows about the running match (Match.pauseInfo()). */
 export interface PauseInfo {
@@ -20,6 +21,8 @@ export interface PauseOpts {
   onQuit: () => void;
   onRestart?: () => void;
   info?: () => PauseInfo | null;
+  /** private room code (created / joined by code): shown with COPY / LINK like the room lobby. Empty in solo and quick play. */
+  room?: string;
   /** quick settings: current values + apply */
   quick?: {
     menuMusic: number;
@@ -58,6 +61,7 @@ export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
   const info = o.info?.() ?? null;
   const layer = el('div', 'bk-layer bk-pause bk-pz');
   const q = o.quick;
+  const room = (o.room ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   layer.innerHTML = `
     <div class="pz-wash"></div>
     <div class="pz-left">
@@ -69,6 +73,7 @@ export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
         <button class="pz-b" data-a="controls" data-tab="controls"><span>Controls</span></button>
         <button class="pz-b danger" data-a="quit"><span>Leave match</span></button>
       </nav>
+      ${room ? `<div class="pz-room"><span class="k">Room</span><b>${esc(room)}</b><span class="pz-copies"><button class="pz-copy" type="button" data-copy="code">Copy</button><button class="pz-copy" type="button" data-copy="link" title="Link that opens Join with this code">Link</button></span></div>` : ''}
       ${info?.online ? '<div class="pz-note">Online: the match keeps running while this menu is open.</div>' : ''}
     </div>
     <div class="pz-right">
@@ -164,14 +169,25 @@ export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
       }),
     );
   }
-  // online: the clock keeps moving underneath
+  // online: the match keeps running underneath, so the whole card follows it (clock, team score, your place and
+  // KOs, standings). Only the clock used to move: the standings stayed frozen at the moment the menu opened and
+  // disagreed with the HUD board behind it.
   if (info?.online && o.info) {
+    let shown = infoHtml(info);
     timer = window.setInterval(() => {
       const i2 = o.info!();
-      const t = layer.querySelector('.pz-time b');
-      if (i2 && t) t.textContent = fmtTime(i2.timeLeft);
+      const tab = layer.querySelector<HTMLElement>('[data-tab=info]');
+      if (!i2 || !tab) return;
+      const next = infoHtml(i2);
+      if (next === shown) return;
+      shown = next;
+      tab.innerHTML = next;
     }, 500);
   }
+  // room code: COPY = the code, LINK = this page with ?room=CODE (the landing opens Join prefilled from it), as in the lobby
+  layer.querySelectorAll<HTMLElement>('.pz-copy').forEach((b) =>
+    bindCopy(b, () => (b.dataset.copy === 'link' ? `${location.origin}${location.pathname}?room=${encodeURIComponent(room)}` : room)),
+  );
   layer.querySelector('[data-a=tlayout]')?.addEventListener('click', () => openTouchEditor());
   (layer.querySelector('[data-a=resume]') as HTMLElement).focus();
   return close;
