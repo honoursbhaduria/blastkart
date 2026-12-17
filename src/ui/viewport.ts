@@ -13,6 +13,11 @@ export const DESIGN_W = 1280;
 export const DESIGN_H = 720;
 export const TOUCH_DESIGN_H = 640;
 const MIN_SCALE = 0.5;
+// Phones in landscape (touch + short screen): the menu screens get their own, much milder zoom and a dedicated
+// phone layout (src/ui/phone.css, html.bk-phone) instead of the desktop layout shrunk to ~0.6.
+export const PHONE_W = 800;
+export const PHONE_H = 400;
+const PHONE_MAX_H = 540;
 const coarse = typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || /[?&]touch=1\b/.test(location.search));
 
 let scale = 1;
@@ -49,6 +54,15 @@ function apply() {
   r.classList.toggle('bk-tiny', h <= 520);
   r.classList.toggle('bk-narrow', w <= 1100);
   r.classList.toggle('bk-compact', h / scale < 700); // logical height: only phones in landscape get here
+  // phone menu scale (--ui-mscale) + its logical viewport; desktop: identical to --ui-scale and never used
+  const phone = coarse && Math.min(w, h) <= PHONE_MAX_H;
+  r.classList.toggle('bk-phone', phone);
+  const ms = phone ? Math.round(Math.max(MIN_SCALE, Math.min(1, w / PHONE_W, h / PHONE_H)) * 1000) / 1000 : scale;
+  st.setProperty('--ui-mscale', String(ms));
+  st.setProperty('--mlw', `${(w / ms).toFixed(2)}px`);
+  st.setProperty('--mlh', `${(h / ms).toFixed(2)}px`);
+  st.setProperty('--mvw', `${(w / ms / 100).toFixed(3)}px`);
+  st.setProperty('--mvh', `${(h / ms / 100).toFixed(3)}px`);
 }
 
 let raf = 0;

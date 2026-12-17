@@ -25,6 +25,7 @@ import { applyGfxTier, loadSettings, lookFromSettings, saveSettings, type Settin
 import { NetClient, RemoteKartSync, type RoomConfig, type VersusModeId } from './net/client';
 import type { Controls } from './input';
 import { flushInvites, hasPendingInvites, initAccount } from './net/account';
+import { initAppMode } from './ui/appmode';
 import { showMatchmaking, type MatchmakingHandle } from './ui/matchmaking';
 import { attachLobbyInvite, toastInvitesSent } from './ui/friends';
 import { applyGfx, countFrame, gfx, initGfx, onGfx, probeAutoFps } from './gfx';
@@ -736,12 +737,19 @@ function pauseGame() {
       music: settings.music,
       sfx: settings.sfx,
       preset: settings.gfxPreset,
+      shadows: settings.shadows !== 'off',
       apply: (p) => {
         if (p.music !== undefined) settings.music = p.music;
         if (p.sfx !== undefined) settings.sfx = p.sfx;
         if (p.preset) {
           applyGfxTier(settings, p.preset);
           settings.gfxPreset = p.preset;
+          applyGfx(settings);
+        }
+        if (p.shadows !== undefined) {
+          // on = back to what the quality tier uses (High on high tiers, Low otherwise)
+          settings.shadows = p.shadows ? (settings.gfxTier === 'high' || settings.gfxTier === 'ultra' ? 'high' : 'low') : 'off';
+          settings.gfxPreset = 'custom';
           applyGfx(settings);
         }
         audio.applySettings(settings);
@@ -822,6 +830,7 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 openMenu();
+initAppMode(); // phones: fullscreen on first tap, landscape lock, home-screen hint
 initAccount(); // stored account: verify it, open the friends / invites socket
 // boot splash: count the brand fonts, then lights out once the menu has had a frame to paint
 bootProgress(1, 3);

@@ -1,6 +1,19 @@
 import * as THREE from 'three';
 import type { Kart } from './kart';
 import type { CamVolume } from './arena';
+import { isTouchDevice, touchForced } from '../ui/touch';
+
+/**
+ * Small-screen framing weight: 1 on phones (touch with a short side <= 600 px, or any window <= 520 px tall),
+ * 0.5 on touch tablets, 0 on desktop/laptop (desktop framing stays exactly as it was).
+ */
+function smallScreenWeight(): number {
+  if (typeof window === 'undefined') return 0;
+  const touch = isTouchDevice() || touchForced();
+  const short = Math.min(window.innerWidth, window.innerHeight);
+  if (window.innerHeight <= 520 || (touch && short <= 600)) return 1;
+  return touch ? 0.5 : 0;
+}
 
 /**
  * Smooth chase camera: critically-damped springs for position/look target,
@@ -43,9 +56,12 @@ export class ChaseCamera {
   volumes: CamVolume[] = [];
   private inVol = 0;
   private volRef: CamVolume | null = null;
+  /** phone framing weight (0 desktop .. 1 phone), re-evaluated on resize */
+  private mob = 0;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 700);
+    this.mob = smallScreenWeight();
   }
 
   /** Add screen shake. 0.2 = light bump, 0.5 = hit, 1 = huge explosion close by. */
@@ -127,13 +143,16 @@ export class ChaseCamera {
     // Springs act on the OFFSET from the kart, not on world position: a spring chasing a moving
     // target trails it by ~2v/omega (≈5 m at top speed), which made the kart shrink away when fast.
     // Here the camera rides with the kart and only the framing eases, so distance is stable at any speed.
-    const dist = (5.9 + speedK * 0.5 + (boosting ? 0.35 : 0)) * this.zoom;
-    const height = (2.55 + speedK * 0.2) * this.zoom;
+    // phones (mob=1): further back and higher, looking further down the road, so the kart is ~1/5 of the
+    // screen height and sits in the lower third instead of filling half a small screen
+    const mb = this.mob;
+    const dist = (5.9 + mb * 2.3 + speedK * (0.5 + mb * 0.3) + (boosting ? 0.35 : 0)) * this.zoom;
+    const height = (2.55 + mb * 1.35 + speedK * 0.2) * this.zoom;
     this.tmpOff.set(-fx * dist, height, -fz * dist);
     // while orbiting (kill cam) frame the kart itself rather than the road ahead of it
-    const ahead = (3.5 + speedK * 2) * (this.orbitRate !== 0 || this.orbit !== 0 ? 0.15 : 1);
+    const ahead = (3.5 + mb * 2.5 + speedK * (2 + mb)) * (this.orbitRate !== 0 || this.orbit !== 0 ? 0.15 : 1);
     const kf = k.forward();
-    this.tmpLook.set(kf.x * ahead, 0.9, kf.y * ahead);
+    this.tmpLook.set(kf.x * ahead, 0.9 + mb * 0.3, kf.y * ahead);
 
     if (this.first) {
       this.off.copy(this.tmpOff);
@@ -149,7 +168,8 @@ export class ChaseCamera {
     this.look.set(A.x + this.lookOff.x, this.lookOff.y, A.z + this.lookOff.z);
     this.constrain(k, dt);
 
-    const targetFov = 62 + speedK * 5 + (boosting ? 4 : 0);
+    // phones: a little wider base FOV but less speed widening (the landscape aspect is already very wide)
+    const targetFov = 62 + this.mob * 3 + speedK * (5 - this.mob * 2) + (boosting ? 4 - this.mob : 0);
     this.fov += (targetFov - this.fov) * Math.min(1, dt * 4);
     this.fovPunch = Math.max(0, this.fovPunch - dt * 18);
 
@@ -208,6 +228,7 @@ export class ChaseCamera {
   }
 
   resize(aspect: number) {
+    this.mob = smallScreenWeight(); // the springs ease the framing over when this changes (rotation, toolbar)
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
   }

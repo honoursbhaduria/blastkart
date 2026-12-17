@@ -1,8 +1,11 @@
 // Touch controls for phones / tablets (mobile landscape). Two schemes (Settings > Touch controls):
 //   JOYSTICK: floating analog stick on the left (push = drive + steer, pull back = brake / reverse)
-//   ARROWS:   ◀ ▶ steering buttons on the left, ACCEL / BRAKE on the right
-// Always visible: FIRE (big, bottom-right, shows the held weapon's icon), DRIFT (hold, above FIRE),
-// pause; RESET pops up when the kart is stuck. Multitouch: steer + fire + drift at the same time.
+//   ARROWS:   4-way pad on the left (up = gas, down = brake / reverse, left / right = steer; slide the thumb,
+//             corners give both, e.g. up-left = gas + steer left)
+// Right side in both: FIRE (big, wears the held weapon's icon) and DRIFT (hold) next to it.
+// Pause is a small button in the top-right corner; RESET pops up above FIRE when the kart is stuck.
+// Every control (steer, fire, drift, pause) can be moved and resized in the layout editor (openTouchEditor);
+// the layout is stored in this browser and, when signed in, on the player's account (restored on every login).
 // Only mounted on coarse-pointer (touch) devices (or ?touch=1), only while a match HUD is up.
 // Merged with the keyboard in src/input.ts.
 import './touch.css';
@@ -16,36 +19,139 @@ export const isTouchDevice = () =>
   typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || (matchMedia('(any-pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches));
 export const touchForced = () => typeof location !== 'undefined' && /[?&]touch=1\b/.test(location.search);
 
-// ---------------------------------------------------------------- preferences (own key: device-specific, never synced)
+// ---------------------------------------------------------------- preferences
 export type TouchScheme = 'joystick' | 'arrows';
-export interface TouchPrefs { scheme: TouchScheme; opacity: number; size: number; haptics: boolean; }
+export type TouchCtl = 'steer' | 'fire' | 'drift' | 'pause';
+export const TOUCH_CTLS: TouchCtl[] = ['steer', 'fire', 'drift', 'pause'];
+/** custom placement of one control: centre as a share of the screen (0..1) + size multiplier */
+export interface CtlPos { x: number; y: number; s: number; }
+export interface TouchPrefs { scheme: TouchScheme; opacity: number; size: number; haptics: boolean; layout: Partial<Record<TouchCtl, CtlPos>>; }
 const PREF_KEY = 'bka.touch.v1';
-const DEFAULT_PREFS: TouchPrefs = { scheme: 'joystick', opacity: 0.85, size: 1, haptics: true };
-export function touchPrefs(): TouchPrefs {
-  try {
-    const p = { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') } as TouchPrefs;
-    if (p.scheme !== 'joystick' && p.scheme !== 'arrows') p.scheme = 'joystick';
-    p.opacity = Math.max(0.3, Math.min(1, Number(p.opacity) || DEFAULT_PREFS.opacity));
-    p.size = Math.max(0.8, Math.min(1.3, Number(p.size) || 1));
-    p.haptics = p.haptics !== false;
-    return p;
-  } catch { return { ...DEFAULT_PREFS }; }
+const DEFAULT_PREFS: TouchPrefs = { scheme: 'joystick', opacity: 0.85, size: 1, haptics: true, layout: {} };
+const clamp = (v: unknown, lo: number, hi: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+
+export function cleanTouchPrefs(raw: unknown): TouchPrefs {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const layout: TouchPrefs['layout'] = {};
+  const L = (r.layout && typeof r.layout === 'object' ? r.layout : {}) as Record<string, unknown>;
+  for (const id of TOUCH_CTLS) {
+    const p = L[id] as Record<string, unknown> | undefined;
+    if (p && typeof p === 'object') layout[id] = { x: clamp(p.x, 0, 1, 0.5), y: clamp(p.y, 0, 1, 0.5), s: clamp(p.s, 0.6, 1.8, 1) };
+  }
+  return {
+    scheme: r.scheme === 'arrows' ? 'arrows' : 'joystick',
+    opacity: clamp(r.opacity, 0.3, 1, DEFAULT_PREFS.opacity),
+    size: clamp(r.size, 0.7, 1.6, 1),
+    haptics: r.haptics !== false,
+    layout,
+  };
 }
-export function saveTouchPrefs(p: Partial<TouchPrefs>): void {
-  try { localStorage.setItem(PREF_KEY, JSON.stringify({ ...touchPrefs(), ...p })); } catch { /* private mode */ }
+export function touchPrefs(): TouchPrefs {
+  try { return cleanTouchPrefs(JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch { return cleanTouchPrefs({}); }
+}
+function writeLocal(p: TouchPrefs) {
+  try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* private mode */ }
   if (root) applyPrefs(root);
+}
+/** save (this browser + the signed-in account, debounced) */
+export function saveTouchPrefs(p: Partial<TouchPrefs>): void {
+  const next = cleanTouchPrefs({ ...touchPrefs(), ...p });
+  writeLocal(next);
+  pushRemote(next);
+}
+
+// ---- account sync: the server copy wins on sign-in; a fresh account without one gets this browser's layout
+let pushT = 0;
+function pushRemote(p: TouchPrefs) {
+  clearTimeout(pushT);
+  pushT = window.setTimeout(() => {
+    void import('../net/account').then((a) => { if (a.getAccount()) void a.saveControls(p as unknown as Record<string, unknown>); }).catch(() => {});
+  }, 600);
+}
+let pulledFor = '';
+async function pullRemote() {
+  try {
+    const a = await import('../net/account');
+    const acct = a.getAccount();
+    if (!acct) { pulledFor = ''; return; }
+    if (pulledFor === acct.gameId) return;
+    pulledFor = acct.gameId;
+    const c = await a.loadControls();
+    if (c) writeLocal(cleanTouchPrefs(c));
+    else if (localStorage.getItem(PREF_KEY)) pushRemote(touchPrefs());
+  } catch { /* offline: keep the local copy */ }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('bka:account', () => void pullRemote());
+  setTimeout(() => void pullRemote(), 1500);
 }
 
 const ICON = {
   fire: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   drift: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17c3-1 5-4 7-8s4-5 9-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M3 21h7M14 21h7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
-  brake: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13M6 12l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  accel: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V7M6 12l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  left: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  right: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4 8 8-8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16 12 8l8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 8 8 8 8-8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  left: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4 8 12l8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  right: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4 8 8-8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   reset: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 0 2.2-5.1M5 4v4h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>',
 };
+
+/** the pad markup (match + layout editor share it) */
+function padHtml(): string {
+  return `
+    <div class="tc-stickzone" aria-label="Steer and drive"></div>
+    <div class="tc-ctl tc-steer" data-id="steer">
+      <div class="tc-base"><div class="tc-knob"></div></div>
+      <div class="tc-dpad" aria-label="Arrows">
+        <i class="tc-d tc-up" data-d="up">${ICON.up}</i><i class="tc-d tc-left" data-d="left">${ICON.left}</i>
+        <i class="tc-d tc-right" data-d="right">${ICON.right}</i><i class="tc-d tc-down" data-d="down">${ICON.down}</i>
+      </div>
+    </div>
+    <div class="tc-ctl tc-cdrift" data-id="drift"><button class="tc-btn tc-drift" data-k="drift" aria-label="Drift">${ICON.drift}<span>Drift</span></button></div>
+    <div class="tc-ctl tc-cfire" data-id="fire"><button class="tc-btn tc-fire empty" data-k="fire" aria-label="Fire"><i class="tc-wico">${ICON.fire}</i><span class="tc-am"></span></button></div>
+    <div class="tc-ctl tc-cpause" data-id="pause"><button class="tc-pause" aria-label="Pause">${ICON.pause}</button></div>`;
+}
+
+/** apply scheme / opacity / size / custom positions to a pad element */
+function applyPrefs(el: HTMLElement, p = touchPrefs()) {
+  el.dataset.scheme = p.scheme;
+  el.style.setProperty('--tc-op', String(p.opacity));
+  el.style.setProperty('--tc-s', String(p.size));
+  for (const c of el.querySelectorAll<HTMLElement>('.tc-ctl')) {
+    const L = p.layout[c.dataset.id as TouchCtl];
+    c.classList.toggle('custom', !!L);
+    if (L) { c.style.setProperty('--cx', String(L.x)); c.style.setProperty('--cy', String(L.y)); c.style.setProperty('--cs', String(L.s)); }
+    else { c.style.removeProperty('--cx'); c.style.removeProperty('--cy'); c.style.removeProperty('--cs'); }
+  }
+  // the floating stick lives on the half of the screen the steer control sits on
+  const sx = p.layout.steer?.x ?? 0.2;
+  el.classList.toggle('steer-right', sx > 0.5);
+}
+
+/** arrows pad: which directions the fingers press (positions relative to the pad centre, in pad half-widths) */
+function padVote(fingers: { x: number; y: number }[]) {
+  const h = { left: false, right: false, accel: false, brake: false };
+  for (const { x, y } of fingers) {
+    if (Math.hypot(x, y) < 0.16) continue; // centre: nothing
+    if (x < -0.3) h.left = true;
+    if (x > 0.3) h.right = true;
+    if (y < -0.3) h.accel = true;
+    if (y > 0.3) h.brake = true;
+  }
+  if (h.accel && h.brake) h.brake = false; // gas wins
+  return h;
+}
+/** joystick: knob offset (-1..1, y down) -> steer + throttle */
+function stickMap(dx: number, dy: number) {
+  const mag = Math.min(1, Math.hypot(dx, dy));
+  // steering: small dead zone, then a soft curve (fine aim near centre, full lock at the rim)
+  const ax = Math.min(1, Math.max(0, Math.abs(dx) - 0.08) / 0.92);
+  const steer = Math.sign(dx) * Math.min(1, Math.pow(ax, 1.35) * 1.25);
+  // push anywhere = drive; pull clearly back (not sideways) = brake, then reverse; tiny wiggles = coast
+  const throttle = mag < 0.2 ? 0 : dy > 0.5 && Math.abs(dx) < 0.6 ? -1 : 1;
+  return { steer: steer === 0 ? 0 : steer, throttle };
+}
 
 let root: HTMLElement | null = null;
 let poll = 0;
@@ -57,13 +163,6 @@ function reset() {
 }
 const buzz = (ms = 8) => { if (touchPrefs().haptics) navigator.vibrate?.(ms); };
 
-function applyPrefs(el: HTMLElement) {
-  const p = touchPrefs();
-  el.dataset.scheme = p.scheme;
-  el.style.setProperty('--tc-op', String(p.opacity));
-  el.style.setProperty('--tc-s', String(p.size));
-}
-
 /** Mount the touch pad into the HUD layer. No-op on non-touch devices (unless ?touch=1). */
 export function mountTouch(parent: HTMLElement): void {
   if (!touchForced() && !isTouchDevice()) return;
@@ -71,48 +170,39 @@ export function mountTouch(parent: HTMLElement): void {
   reset();
   const el = document.createElement('div');
   el.className = 'bk-touch';
-  el.innerHTML = `
-    <div class="tc-stickzone" aria-label="Steer and drive"><div class="tc-base"><div class="tc-knob"></div></div><span class="tc-hint">Push to drive · pull back to brake</span></div>
-    <button class="tc-btn tc-left" data-k="left" aria-label="Steer left">${ICON.left}</button>
-    <button class="tc-btn tc-right" data-k="right" aria-label="Steer right">${ICON.right}</button>
-    <button class="tc-btn tc-accel" data-k="accel" aria-label="Accelerate">${ICON.accel}<span>Gas</span></button>
-    <button class="tc-btn tc-brake" data-k="brake" aria-label="Brake / reverse">${ICON.brake}<span>Brake</span></button>
-    <button class="tc-btn tc-drift" data-k="drift" aria-label="Drift">${ICON.drift}<span>Drift</span></button>
-    <button class="tc-btn tc-fire empty" data-k="fire" aria-label="Fire"><i class="tc-wico">${ICON.fire}</i><span class="tc-am"></span></button>
-    <button class="tc-pause" aria-label="Pause">${ICON.pause}</button>
-    <button class="tc-reset" aria-label="Reset kart" hidden>${ICON.reset}<span>Reset</span></button>`;
+  el.innerHTML = padHtml() + `<button class="tc-reset" aria-label="Reset kart" hidden>${ICON.reset}<span>Reset</span></button>`;
   parent.appendChild(el);
   parent.classList.add('bk-hud-touch');
   root = el;
   applyPrefs(el);
 
-  // ---- floating stick: appears under the thumb, knob follows, release recentres
+  // ---- JOYSTICK: the stick appears under the thumb anywhere in the zone, knob follows, release recentres
   const zone = el.querySelector('.tc-stickzone') as HTMLElement;
+  const steerCtl = el.querySelector('.tc-steer') as HTMLElement;
   const base = el.querySelector('.tc-base') as HTMLElement;
   const knob = el.querySelector('.tc-knob') as HTMLElement;
   let stickId = -1;
   let ox = 0, oy = 0;
   const move = (x: number, y: number) => {
-    const r = (base.getBoundingClientRect().width || 120) * 0.5;
+    const r = (base.getBoundingClientRect().width || 140) * 0.5;
     let dx = (x - ox) / r, dy = (y - oy) / r;
     const m = Math.hypot(dx, dy);
     if (m > 1) { dx /= m; dy /= m; }
     knob.style.transform = `translate(${(dx * 55).toFixed(1)}%, ${(dy * 55).toFixed(1)}%)`;
-    const mag = Math.min(1, m);
-    touchState.steer = Math.abs(dx) < 0.1 ? 0 : Math.max(-1, Math.min(1, dx * 1.3));
-    // push anywhere = drive; pull clearly back = brake, then reverse; tiny wiggles in the dead zone = coast
-    touchState.throttle = mag < 0.18 ? 0 : dy > 0.55 ? -1 : 1;
+    const o = stickMap(dx, dy);
+    touchState.steer = o.steer;
+    touchState.throttle = o.throttle;
   };
   zone.addEventListener('pointerdown', (e) => {
     if (stickId !== -1) return;
     stickId = e.pointerId;
     try { zone.setPointerCapture(e.pointerId); } catch { /* synthetic / already released */ }
-    const zr = zone.getBoundingClientRect();
-    const sx = zone.offsetWidth ? zr.width / zone.offsetWidth : 1;
-    base.style.left = `${(e.clientX - zr.left) / sx}px`;
-    base.style.top = `${(e.clientY - zr.top) / sx}px`;
+    // the stick jumps under the thumb (offset from its rest centre, in unscaled px)
+    const br = steerCtl.getBoundingClientRect();
+    const cx = br.left + br.width / 2, cy = br.top + br.height / 2;
+    steerCtl.style.translate = `${(e.clientX - cx).toFixed(1)}px ${(e.clientY - cy).toFixed(1)}px`;
     ox = e.clientX; oy = e.clientY;
-    zone.classList.add('on');
+    el.classList.add('stick-on');
     move(e.clientX, e.clientY);
     e.preventDefault();
   });
@@ -120,14 +210,44 @@ export function mountTouch(parent: HTMLElement): void {
   const endStick = (e: PointerEvent) => {
     if (e.pointerId !== stickId) return;
     stickId = -1;
-    zone.classList.remove('on');
+    el.classList.remove('stick-on');
     knob.style.transform = '';
-    base.style.left = ''; base.style.top = '';
+    steerCtl.style.translate = '';
     touchState.steer = 0; touchState.throttle = 0;
   };
   zone.addEventListener('pointerup', endStick);
   zone.addEventListener('pointercancel', endStick);
   zone.addEventListener('lostpointercapture', endStick);
+
+  // ---- ARROWS: one pad, every finger on it votes by position (slide between arrows, corners = diagonals)
+  const dpad = el.querySelector('.tc-dpad') as HTMLElement;
+  const fingers = new Map<number, { x: number; y: number }>();
+  const dirs = dpad.querySelectorAll<HTMLElement>('.tc-d');
+  const evalPad = () => {
+    const r = dpad.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2, h = r.width / 2 || 1;
+    const was = { ...held };
+    Object.assign(held, padVote([...fingers.values()].map((f) => ({ x: (f.x - cx) / h, y: (f.y - cy) / h }))));
+    for (const d of dirs) {
+      const k = d.dataset.d!;
+      d.classList.toggle('on', k === 'up' ? held.accel : k === 'down' ? held.brake : k === 'left' ? held.left : held.right);
+    }
+    if ((held.left && !was.left) || (held.right && !was.right) || (held.accel && !was.accel) || (held.brake && !was.brake)) buzz(6);
+  };
+  dpad.addEventListener('pointerdown', (e) => {
+    try { dpad.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    evalPad();
+    e.preventDefault();
+  });
+  dpad.addEventListener('pointermove', (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    evalPad();
+    e.preventDefault();
+  });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
+    dpad.addEventListener(t, (e) => { if (fingers.delete(e.pointerId)) evalPad(); });
 
   // ---- hold buttons (multi-touch: each tracks its own pointer)
   for (const b of el.querySelectorAll<HTMLElement>('.tc-btn')) {
@@ -136,7 +256,6 @@ export function mountTouch(parent: HTMLElement): void {
       b.classList.toggle('on', on);
       if (k === 'fire') touchState.fire = on;
       else if (k === 'drift') touchState.drift = on;
-      else if (k in held) held[k as keyof typeof held] = on;
     };
     b.addEventListener('pointerdown', (e) => { try { b.setPointerCapture(e.pointerId); } catch { /* synthetic / already released */ } set(true); buzz(k === 'fire' ? 14 : 8); e.preventDefault(); });
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(t, () => set(false));
@@ -153,11 +272,18 @@ export function mountTouch(parent: HTMLElement): void {
   });
   el.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // ---- RESET shows while the kart is stuck (match.ts raises its "stuck" hint after 1.5 s)
+  // ---- RESET shows while the kart is stuck (match.ts raises its "stuck" hint after 1.5 s), next to FIRE
   lastFire = '#';
   poll = window.setInterval(() => {
     const m = (window as unknown as { __game?: { match?: { stuckHinted?: boolean } } }).__game?.match;
-    resetBtn.hidden = !m?.stuckHinted;
+    const show = !!m?.stuckHinted;
+    if (show && resetBtn.hidden) {
+      const f = (el.querySelector('.tc-fire') as HTMLElement).getBoundingClientRect();
+      const pr = el.getBoundingClientRect();
+      resetBtn.style.left = `${f.left + f.width / 2 - pr.left}px`;
+      resetBtn.style.top = `${Math.max(8, f.top - pr.top - 52)}px`;
+    }
+    resetBtn.hidden = !show;
   }, 150);
 }
 
@@ -181,15 +307,28 @@ export function setTouchFireItem(item: string | null, icon?: string, color?: str
   if (item && item !== had) buzz(12);
 }
 
-/** Throttle from the touch pad: ARROWS uses GAS / BRAKE, JOYSTICK the stick (BRAKE button wins in both). */
+/** Throttle from the touch pad: ARROWS uses up / down, JOYSTICK the stick. */
 export function touchThrottle(): number {
   if (held.brake) return -1;
   if (held.accel) return 1;
   return touchState.throttle;
 }
-/** Steering from the touch pad: stick, or the ◀ ▶ buttons. */
+/** Steering from the touch pad: stick, or the left / right arrows. */
+let padSteer = 0;
+let padT = 0;
 export function touchSteer(): number {
-  if (held.left !== held.right) return held.left ? -1 : 1;
+  // arrows: ramp to full lock over ~0.13 s (a digital snap feels twitchy on glass), let go faster
+  const now = __touchTest.now();
+  // a long idle gap (first press, tab hidden) counts as one frame, never as a jump to full lock
+  const dt = Math.min(1 / 30, Math.max(0, (now - padT) / 1000));
+  padT = now;
+  const target = held.left !== held.right ? (held.left ? -1 : 1) : 0;
+  // fast when letting go or flicking to the other side, gentle when pressing from centre
+  const releasing = target === 0 || (padSteer !== 0 && Math.sign(target) !== Math.sign(padSteer));
+  const rate = releasing ? 14 : 7.5;
+  padSteer += Math.max(-rate * dt, Math.min(rate * dt, target - padSteer));
+  if (target !== 0 || Math.abs(padSteer) > 0.01) return padSteer;
+  padSteer = 0;
   return touchState.steer;
 }
 
@@ -200,6 +339,99 @@ export function unmountTouch(): void {
   root = null;
   reset();
 }
+
+// ---------------------------------------------------------------- layout editor
+/**
+ * Full-screen editor: drag any control to move it, tap one to select it and change its size; scheme, overall size
+ * and opacity on the bar. Save stores it here and on the account. Works from the menu and from the pause screen.
+ */
+export function openTouchEditor(onClose?: () => void): void {
+  document.querySelector('.tce')?.remove();
+  let p = touchPrefs();
+  const draft: TouchPrefs = { ...p, layout: { ...p.layout } };
+  let sel: TouchCtl = 'fire';
+  const ov = document.createElement('div');
+  ov.className = 'tce';
+  ov.innerHTML = `
+    <div class="tce-stage"><div class="bk-touch tce-pad">${padHtml()}</div></div>
+    <div class="tce-bar">
+      <div class="tce-seg" data-g="scheme"><button data-v="joystick">Joystick</button><button data-v="arrows">Arrows</button></div>
+      <label class="tce-sl"><span data-l="sel">Fire size</span><input type="range" data-r="sel" min="0.6" max="1.8" step="0.05"/></label>
+      <label class="tce-sl"><span>All</span><input type="range" data-r="size" min="0.7" max="1.6" step="0.05"/></label>
+      <label class="tce-sl"><span>Opacity</span><input type="range" data-r="op" min="0.3" max="1" step="0.05"/></label>
+      <button class="tce-b" data-a="reset">Reset</button>
+      <button class="tce-b" data-a="cancel">Cancel</button>
+      <button class="tce-b tce-save" data-a="save">Save</button>
+    </div>
+    <div class="tce-tip">Drag a control to move it · tap one to resize it</div>`;
+  document.body.appendChild(ov);
+  const pad = ov.querySelector('.tce-pad') as HTMLElement;
+  const stage = ov.querySelector('.tce-stage') as HTMLElement;
+  const names: Record<TouchCtl, string> = { steer: 'Steering', fire: 'Fire', drift: 'Drift', pause: 'Pause' };
+  const rSel = ov.querySelector('[data-r="sel"]') as HTMLInputElement;
+  const rSize = ov.querySelector('[data-r="size"]') as HTMLInputElement;
+  const rOp = ov.querySelector('[data-r="op"]') as HTMLInputElement;
+  const draw = () => {
+    applyPrefs(pad, draft);
+    for (const c of pad.querySelectorAll<HTMLElement>('.tc-ctl')) c.classList.toggle('sel', c.dataset.id === sel);
+    for (const b of ov.querySelectorAll<HTMLElement>('[data-g="scheme"] button')) b.classList.toggle('on', b.dataset.v === draft.scheme);
+    (ov.querySelector('[data-l="sel"]') as HTMLElement).textContent = `${names[sel]} size`;
+    rSel.value = String(draft.layout[sel]?.s ?? 1);
+    rSize.value = String(draft.size);
+    rOp.value = String(draft.opacity);
+  };
+  /** pin a control at its current on-screen centre (first edit of a default-placed control) */
+  const pin = (id: TouchCtl): CtlPos => {
+    if (draft.layout[id]) return draft.layout[id]!;
+    const c = pad.querySelector(`[data-id="${id}"]`) as HTMLElement;
+    const r = c.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    return (draft.layout[id] = { x: (r.left + r.width / 2 - s.left) / s.width, y: (r.top + r.height / 2 - s.top) / s.height, s: 1 });
+  };
+  for (const c of pad.querySelectorAll<HTMLElement>('.tc-ctl')) {
+    const id = c.dataset.id as TouchCtl;
+    let drag: { pid: number; x0: number; y0: number; px: number; py: number } | null = null;
+    c.addEventListener('pointerdown', (e) => {
+      sel = id;
+      const L = pin(id);
+      drag = { pid: e.pointerId, x0: e.clientX, y0: e.clientY, px: L.x, py: L.y };
+      try { c.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+      draw();
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.pid) return;
+      const s = stage.getBoundingClientRect();
+      const L = draft.layout[id]!;
+      L.x = Math.max(0.03, Math.min(0.97, drag.px + (e.clientX - drag.x0) / s.width));
+      L.y = Math.max(0.05, Math.min(0.95, drag.py + (e.clientY - drag.y0) / s.height));
+      applyPrefs(pad, draft);
+    });
+    for (const t of ['pointerup', 'pointercancel'] as const) c.addEventListener(t, () => (drag = null));
+  }
+  rSel.addEventListener('input', () => { pin(sel).s = Number(rSel.value); applyPrefs(pad, draft); });
+  rSize.addEventListener('input', () => { draft.size = Number(rSize.value); applyPrefs(pad, draft); });
+  rOp.addEventListener('input', () => { draft.opacity = Number(rOp.value); applyPrefs(pad, draft); });
+  for (const b of ov.querySelectorAll<HTMLElement>('[data-g="scheme"] button')) b.addEventListener('click', () => { draft.scheme = b.dataset.v as TouchScheme; draw(); });
+  const close = () => { ov.remove(); onClose?.(); };
+  ov.querySelector('[data-a="reset"]')!.addEventListener('click', () => { draft.layout = {}; draft.size = 1; draft.opacity = DEFAULT_PREFS.opacity; draw(); });
+  ov.querySelector('[data-a="cancel"]')!.addEventListener('click', close);
+  ov.querySelector('[data-a="save"]')!.addEventListener('click', () => { saveTouchPrefs(draft); p = touchPrefs(); buzz(10); close(); });
+  ov.addEventListener('contextmenu', (e) => e.preventDefault());
+  draw();
+}
+
+/** unit-test hooks (dev/touch.test.ts) */
+export const __touchTest = {
+  now: () => performance.now(),
+  vote: padVote,
+  stick: stickMap,
+  hold: (h: Partial<typeof held>) => { held.left = !!h.left; held.right = !!h.right; held.accel = !!h.accel; held.brake = !!h.brake; },
+};
+
+// test / QA hooks (dev/qa/mobile.mjs)
+if (typeof window !== 'undefined')
+  (window as unknown as { __touch: unknown }).__touch = { setPrefs: saveTouchPrefs, prefs: touchPrefs, openEditor: () => openTouchEditor() };
 
 // ---- portrait guard: this is a landscape game on phones
 function rotateGuard() {

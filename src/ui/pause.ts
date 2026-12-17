@@ -1,6 +1,7 @@
 import '../brand/fonts';
 import './ui.css';
 import './pause.css';
+import { isTouchDevice, openTouchEditor, touchForced } from './touch';
 import { el, esc, fmtTime } from './dom';
 
 /** What the pause screen shows about the running match (Match.pauseInfo()). */
@@ -24,7 +25,9 @@ export interface PauseOpts {
     music: number;
     sfx: number;
     preset: string;
-    apply: (patch: { music?: number; sfx?: number; preset?: 'low' | 'medium' | 'high' }) => void;
+    /** shadows on (low / high as set) or off */
+    shadows: boolean;
+    apply: (patch: { music?: number; sfx?: number; preset?: 'low' | 'medium' | 'high'; shadows?: boolean }) => void;
   };
 }
 
@@ -72,7 +75,8 @@ export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
         <div class="pz-h">Controls</div>
         <div class="pz-keys">${CONTROLS.map(([k, v]) => `<kbd>${esc(k)}</kbd><span>${esc(v)}</span>`).join('')}</div>
         <div class="pz-h sm">Touch</div>
-        <div class="pz-keys"><kbd>Left pad</kbd><span>Steer and throttle</span><kbd>Fire / Drift</kbd><span>Right-hand buttons</span></div>
+        <div class="pz-keys"><kbd>Left</kbd><span>Stick or arrows: steer, gas, brake</span><kbd>Right</kbd><span>Fire and drift</span></div>
+        ${isTouchDevice() || touchForced() ? '<button class="pz-b" data-a="tlayout"><span>Edit touch layout</span></button>' : ''}
       </section>
     </div>`;
   root.appendChild(layer);
@@ -143,6 +147,12 @@ export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
         q.apply({ preset: b.dataset.preset as 'low' | 'medium' | 'high' });
       }),
     );
+    layer.querySelectorAll<HTMLElement>('[data-shadows]').forEach((b) =>
+      b.addEventListener('click', () => {
+        layer.querySelectorAll('[data-shadows]').forEach((x) => x.classList.toggle('on', x === b));
+        q.apply({ shadows: b.dataset.shadows === 'on' });
+      }),
+    );
   }
   // online: the clock keeps moving underneath
   if (info?.online && o.info) {
@@ -152,6 +162,7 @@ export function showPause(o: PauseOpts, root = document.getElementById('ui')!) {
       if (i2 && t) t.textContent = fmtTime(i2.timeLeft);
     }, 500);
   }
+  layer.querySelector('[data-a=tlayout]')?.addEventListener('click', () => openTouchEditor());
   (layer.querySelector('[data-a=resume]') as HTMLElement).focus();
   return close;
 }
@@ -194,5 +205,7 @@ function settingsHtml(q: NonNullable<PauseOpts['quick']>) {
     ${rng('sfx', 'Effects', q.sfx)}
     <div class="pz-h sm">Graphics</div>
     <div class="pz-seg">${p.map((x) => `<button data-preset="${x}" class="${q.preset === x ? 'on' : ''}">${x}</button>`).join('')}</div>
+    <div class="pz-h sm">Shadows</div>
+    <div class="pz-seg">${(['on', 'off'] as const).map((x) => `<button data-shadows="${x}" class="${(x === 'on') === q.shadows ? 'on' : ''}">${x}</button>`).join('')}</div>
     <div class="pz-note">Full options live in Settings on the main menu.</div>`;
 }

@@ -1,0 +1,159 @@
+/* ================================================================ PHONE MENUS (html.bk-phone)
+   Phones in landscape only (touch + short screen, see src/ui/viewport.ts). Desktop / laptop never match.
+   The menu layers get a mild zoom (--ui-mscale ~0.85-1, laid out for ~800x400) instead of the desktop layout
+   shrunk to ~0.6, and the rules below give them a dedicated, app-like phone layout. */
+html.bk-phone #ui > .bk-menu,
+html.bk-phone:has(#ui > .bk-menu) #ui > :is(.pp, .cx-pop, .ss),
+html.bk-phone:has(#ui > .bk-menu) body > :is(.pp, .cx-pop, .ss, .nt-stack, .bk-a2hs) {
+  zoom: var(--ui-mscale) !important;
+  --lw: var(--mlw); --lh: var(--mlh); --vw: var(--mvw); --vh: var(--mvh);
+}
+
+/* ---------------------------------------------------------------- landing: one focal point, thumb-sized targets
+   top-left pilot chip · top-right icons + wallet · left nav tiles · kart centre · bottom: event + arena + room | START */
+html.bk-phone .ld { --pp: 12px; --bot-h: 96px; font-size: 13px; }
+html.bk-phone .ld .ld-foot,
+html.bk-phone .ld .ld-ping,
+html.bk-phone .ld .ld-tsep,
+html.bk-phone .ld [data-a="help"],
+html.bk-phone .ld .ld-lobby,
+html.bk-phone .ld .ld-vsrow,
+html.bk-phone .ld .ld-lenrow,
+html.bk-phone .ld .ld-sm .sm-t small,
+html.bk-phone .ld .ld-sm .sm-sel,
+html.bk-phone .ld .pc-stats,
+html.bk-phone .ld .pc-next,
+html.bk-phone .ld .pc-empty,
+html.bk-phone .ld .pc-sub,
+html.bk-phone .ld .pc-pen,
+html.bk-phone .ld .ld-xpline,
+html.bk-phone .ld .rc-hint,
+html.bk-phone .ld .pl-setup { display: none !important; }
+
+/* top bar: right cluster only (the pilot chip sits top-left in the side column) */
+html.bk-phone .ld .ld-top { top: 0 !important; height: 56px !important; left: 196px !important; right: 0 !important; padding: 0 var(--pp) !important; display: flex !important; justify-content: flex-end !important; align-items: center !important; background: none !important; border: 0 !important; }
+html.bk-phone .ld .ld-topr { gap: 2px !important; padding: 0 !important; background: none !important; border: 0 !important; box-shadow: none !important; }
+html.bk-phone .ld .ld-topr .ld-ib { width: 44px !important; height: 44px !important; min-width: 44px; padding: 0 !important; border-radius: 10px !important; background: transparent !important; border: 0 !important; }
+html.bk-phone .ld .ld-topr .ld-ib svg { width: 22px !important; height: 22px !important; }
+html.bk-phone .ld .ld-topr .ld-si .si-lbl { display: none !important; }
+html.bk-phone .ld .ld-topr .ld-cur { height: 40px !important; min-width: 0 !important; margin-left: 6px; padding: 0 10px 0 8px !important; gap: 6px !important; border-radius: 10px !important; background: rgb(11 13 17 / 0.82) !important; border: 1px solid rgb(242 239 232 / 0.08) !important; }
+html.bk-phone .ld .ld-topr .ld-cur .v { font-size: 17px !important; }
+html.bk-phone .ld .ld-topr .ld-cur .ic svg { width: 20px; height: 20px; }
+html.bk-phone .ld .ld-topr .ld-cur .plus { display: none !important; }
+
+/* left column: compact pilot chip + nav tiles (Garage full width, then 2 x 2) */
+html.bk-phone .ld .ld-side { left: var(--pp) !important; top: 8px !important; bottom: auto !important; width: 176px !important; max-width: none !important; display: flex !important; flex-direction: column !important; justify-content: flex-start !important; gap: 10px !important; }
+html.bk-phone .ld .ld-side .ld-pilot { height: 52px !important; min-height: 0 !important; padding: 6px 10px 6px 6px !important; gap: 0 !important; display: flex !important; flex-direction: column !important; justify-content: center !important; border-radius: 12px !important; overflow: hidden; }
+html.bk-phone .ld .ld-side .pc-top { gap: 10px !important; }
+html.bk-phone .ld .ld-side .pc-av { width: 40px !important; height: 40px !important; border-radius: 8px !important; }
+html.bk-phone .ld .ld-side .pc-av .lvb { right: -4px !important; bottom: -4px !important; min-width: 18px !important; height: 16px !important; font-size: 10px !important; border-width: 1.5px !important; }
+html.bk-phone .ld .ld-side .pc-id { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 7px; }
+html.bk-phone .ld .ld-side .pc-name { font-size: 18px !important; }
+html.bk-phone .ld .ld-side .pc-xp { position: absolute; left: 62px; right: 12px; bottom: 11px; gap: 0 !important; }
+html.bk-phone .ld .ld-side .pc-xprow { display: none !important; }
+html.bk-phone .ld .ld-side .pc-bar { height: 4px !important; border-radius: 2px; }
+
+html.bk-phone .ld .ld-sidenav { display: grid !important; grid-template-columns: 1fr 1fr; gap: 6px !important; }
+html.bk-phone .ld .ld-sm { --c: 10px; height: 54px !important; padding: 0 !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; gap: 5px !important; text-align: center !important; }
+html.bk-phone .ld .ld-sm:first-child { grid-column: 1 / -1; flex-direction: row !important; justify-content: flex-start !important; gap: 12px !important; padding: 0 14px !important; }
+html.bk-phone .ld .ld-sm .sm-ic { width: 22px !important; height: 22px !important; }
+html.bk-phone .ld .ld-sm .sm-t { flex: none !important; align-items: center; }
+html.bk-phone .ld .ld-sm:first-child .sm-t { align-items: flex-start; }
+html.bk-phone .ld .ld-sm .sm-t b { font-size: 14px !important; letter-spacing: 0.02em !important; }
+html.bk-phone .ld .ld-sm:first-child .sm-t b { font-size: 19px !important; }
+html.bk-phone .ld .ld-sm .sm-b { position: absolute !important; top: 5px !important; right: 6px !important; min-width: 18px !important; height: 18px !important; padding: 0 5px !important; font-size: 11px !important; }
+html.bk-phone .ld .ld-sm .sm-b.new { font-size: 9px !important; height: 16px !important; }
+html.bk-phone .ld .ld-sm:hover, html.bk-phone .ld .ld-sm:focus-visible, html.bk-phone .ld .ld-sm:active { transform: none !important; }
+
+/* bottom bar: [event][arena][room]  ·  [solo | online] over START */
+html.bk-phone .ld .ld-bot { left: var(--pp) !important; right: var(--pp) !important; bottom: 10px !important; top: auto !important; height: 92px !important; padding: 0 !important; display: grid !important; grid-template-columns: minmax(0, 1fr) 250px !important; gap: 10px !important; background: none !important; border: 0 !important; }
+html.bk-phone .ld .ld-setup { display: flex !important; gap: 8px !important; height: 92px !important; }
+html.bk-phone .ld .ld-ev-mode, html.bk-phone .ld .ld-ev-map { flex: 1 1 0 !important; min-width: 0 !important; height: 92px !important; border-radius: 12px !important; }
+html.bk-phone .ld .ld-ev .rplate { padding: 10px 12px !important; gap: 4px !important; }
+html.bk-phone .ld .ld-ev .rplate .ev-k { font-size: 11px !important; }
+html.bk-phone .ld .ld-ev .rplate .rv b { font-size: 21px !important; }
+html.bk-phone .ld .ld-ev .rplate .rmeta { font-size: 12px !important; }
+html.bk-phone .ld .ld-ev .chev { top: 8px !important; right: 8px !important; width: 24px !important; height: 24px !important; }
+html.bk-phone .ld .ld-evico { display: none !important; }
+html.bk-phone .ld .ld-roomcard { flex: 0 0 116px !important; width: 116px !important; height: 92px !important; padding: 8px !important; gap: 6px !important; border-radius: 12px !important; }
+html.bk-phone .ld .ld-roomcard .rc-h .ev-k { font-size: 10px !important; letter-spacing: 0.14em !important; }
+html.bk-phone .ld .ld-roombtns { display: grid !important; grid-template-columns: 1fr 1fr; gap: 6px !important; flex: 1 1 auto; max-height: none !important; }
+html.bk-phone .ld .ld-rbtn { height: 100% !important; min-height: 44px !important; padding: 0 !important; flex-direction: column !important; gap: 3px !important; justify-content: center !important; font-size: 11px !important; border-radius: 8px !important; }
+html.bk-phone .ld .ld-rbtn svg { width: 18px !important; height: 18px !important; }
+
+html.bk-phone .ld .ld-launchpad { display: flex !important; flex-direction: column !important; gap: 6px !important; height: 92px !important; }
+html.bk-phone .ld .ld-launchpad > :not(.ld-play):not(.ld-seg) { display: none !important; }
+html.bk-phone .ld .ld-seg { flex: 0 0 34px !important; width: auto !important; height: 34px !important; border-radius: 10px !important; }
+html.bk-phone .ld .ld-seg button { font-size: 12px !important; gap: 6px; }
+html.bk-phone .ld .ld-launchpad .ld-play { flex: 1 1 auto !important; min-height: 0 !important; height: auto !important; padding: 0 16px !important; border-radius: 12px !important; }
+html.bk-phone .ld .ld-play .pl-main b { font-size: 30px !important; }
+html.bk-phone .ld .ld-play:hover { transform: none !important; }
+
+/* sheets / panels open beside the 176px column */
+html.bk-phone .ld .ld-panel, html.bk-phone .ld .ld-inv { left: 200px !important; }
+html.bk-phone .ld .ld-scrim { left: 0 !important; }
+
+/* landing toasts (daily drop, friend online...): a slim card top-right under the wallet, never over START */
+html.bk-phone:has(.bk-menu.bk-subpage) .nt-stack { display: none !important; }
+html.bk-phone:has(.ld) .nt-stack { top: 60px !important; bottom: auto !important; right: 12px !important; width: 260px !important; flex-direction: column !important; }
+html.bk-phone:has(.ld) .nt { grid-template-columns: 44px minmax(0, 1fr) 36px !important; min-height: 0 !important; }
+html.bk-phone:has(.ld) .nt-ic svg { width: 20px; height: 20px; }
+html.bk-phone:has(.ld) .nt-txt { padding: 8px 0 9px 6px !important; gap: 2px !important; }
+html.bk-phone:has(.ld) .nt-eb { font-size: 10px !important; }
+html.bk-phone:has(.ld) .nt-t { font-size: 17px !important; }
+html.bk-phone:has(.ld) .nt-b { font-size: 12px !important; -webkit-line-clamp: 1 !important; line-clamp: 1 !important; }
+html.bk-phone:has(.ld) .nt.link .nt-acts, html.bk-phone:has(.ld) .nt.link .nt-b { display: none !important; }
+html.bk-phone:has(.ld) .nt-acts { margin-top: 6px !important; }
+html.bk-phone:has(.ld) .nt-act { min-height: 36px !important; height: 36px !important; }
+html.bk-phone .ld .ld-topr .ld-si { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+
+/* ---------------------------------------------------------------- event / arena select sheet */
+html.bk-phone .ss { --ch: min(236px, calc(var(--lh, 400px) - 150px)); --cut: 18px; }
+html.bk-phone .ss-head { padding: 10px 14px 0 18px !important; gap: 12px !important; }
+html.bk-phone .ss-x { width: 44px !important; height: 44px !important; }
+html.bk-phone .ss-steps button { font-size: 22px !important; padding: 6px 4px !important; }
+html.bk-phone .ss-lobby button { min-width: 6.5em !important; height: 40px; padding: 0 14px !important; }
+html.bk-phone .ss-hints { display: none !important; }
+html.bk-phone .ss-foot { padding: 0 14px 10px !important; gap: 10px !important; justify-content: flex-end; min-height: 10px; }
+html.bk-phone .ss-opt { height: 44px !important; }
+html.bk-phone .ss-opt button { height: 36px !important; min-width: 36px !important; }
+html.bk-phone .ss-start { height: 52px !important; padding: 0 18px !important; }
+html.bk-phone .ss-start b { font-size: 28px !important; }
+html.bk-phone .ss-start kbd { display: none !important; }
+html.bk-phone .ss-arena-t b { font-size: 15px !important; }
+html.bk-phone .ss-body, html.bk-phone .ss-mode .ss-body { padding: 14px !important; }
+html.bk-phone .ss-name, html.bk-phone .ss-mode .ss-name { font-size: 22px !important; }
+html.bk-phone .ss-card.focus .ss-name, html.bk-phone .ss-card.focus.ss-mode .ss-name { font-size: 26px !important; }
+html.bk-phone .ss-card.focus .ss-desc { font-size: 13px !important; margin-top: 6px !important; }
+html.bk-phone .ss-card.focus .ss-meta { font-size: 11px !important; }
+html.bk-phone .ss-mode { height: calc(var(--ch) * 0.7) !important; }
+html.bk-phone .ss-card.focus { transform: scale(1.02) !important; }
+
+/* ---------------------------------------------------------------- popups: one at a time, no toast on top */
+html.bk-phone:has(.pp) .nt-stack, html.bk-phone:has(.ss) .nt-stack, html.bk-phone:has(.cx-pop) .nt-stack { display: none !important; }
+html.bk-phone .pp-card { max-height: calc(var(--lh, 400px) - 20px) !important; }
+
+/* ---------------------------------------------------------------- full settings page: one wide scrolling column */
+html.bk-phone .bk-menu.bk-subpage .bk-settings-side { display: none !important; }
+html.bk-phone .bk-menu .bk-page { left: 16px !important; right: 16px !important; width: auto !important; padding: 10px 0 10px !important; }
+html.bk-phone .bk-menu .bk-page-head { margin-bottom: 8px !important; gap: 12px !important; }
+html.bk-phone .bk-menu .bk-page-head .bk-back { width: 44px !important; height: 44px !important; }
+html.bk-phone .bk-menu .bk-page-head .bk-label { display: none !important; }
+html.bk-phone .bk-menu .bk-page-title { font-size: 30px !important; line-height: 1 !important; }
+html.bk-phone .bk-menu .bk-page-body { padding-right: 4px !important; }
+html.bk-phone .bk-menu.bk-subpage .bk-page-foot { padding-top: 8px !important; margin-right: 0 !important; }
+html.bk-phone .bk-menu.bk-subpage .bk-page-foot .bk-btn { height: 48px !important; min-height: 48px !important; font-size: 16px !important; }
+html.bk-phone .bk-menu .bk-page-foot .bk-btn[data-f=back] { flex: 0 0 30% !important; }
+html.bk-phone .pp-head { padding: 10px 10px 10px 16px !important; margin-bottom: 10px !important; }
+html.bk-phone .pp-x { width: 44px !important; height: 44px !important; }
+html.bk-phone .pp-body { padding: 0 16px 12px !important; }
+html.bk-phone .pp-acts { padding: 10px 16px !important; }
+html.bk-phone .ld .ld-ev .rplate .ev-k { color: var(--text-mute) !important; }
+
+/* ---------------------------------------------------------------- garage: no page title (the bar names the kart), rail gets the full height */
+html.bk-phone .bk-gx { grid-template-rows: minmax(0, 1fr) var(--gx-bar) !important; grid-template-areas: 'rail stage panel' 'bar bar bar' !important; padding-top: 10px !important; }
+html.bk-phone .bk-gx .gx-head { display: none !important; }
+html.bk-phone .bk-gx .gx-bodies { gap: 4px !important; }
+html.bk-phone .bk-gx .gx-hint { display: none !important; }
+html.bk-phone .bk-gx .gx-tabs button { min-height: 48px !important; }
+html.bk-phone:has(.ld-panel:not([hidden])) .nt-stack { display: none !important; }

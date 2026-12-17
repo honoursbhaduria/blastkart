@@ -1,0 +1,115 @@
+/* phone-only (html.bk-phone) layout for phone-panels. See src/ui/phone.css for how the phone menu scale works. */
+
+/* ---------------------------------------------------------------- shared: Inventory + Challenges open as full-screen sheets
+   (above the side column, top bar and bottom bar; a 44px close top-right). */
+html.bk-phone .ld .ld-panel.ch-panel:not([hidden]),
+html.bk-phone .ld .ld-panel.iv-panel:not([hidden]) {
+  top: 8px !important; bottom: 10px !important; left: 12px !important; right: 12px !important;
+  width: auto !important; height: auto !important; max-height: none !important; margin: 0 !important;
+  z-index: 40 !important; padding: 10px 12px 12px !important; border-radius: 14px !important;
+  display: flex !important; flex-direction: column !important; overflow: hidden !important;
+  background: #10141a !important; box-shadow: 0 20px 50px -10px rgb(0 0 0 / 0.9) !important;
+}
+html.bk-phone .ld:has(.ch-panel:not([hidden]), .iv-panel:not([hidden])) .ld-scrim { inset: 0 !important; z-index: 39 !important; background: rgb(5 6 9 / 0.7) !important; }
+html.bk-phone .ld .ld-panel.ch-panel .ld-panel-h { flex: none; height: 44px; margin: 0 0 8px !important; }
+html.bk-phone .ld .ld-panel.ch-panel .ld-panel-h .ld-h { font-size: 24px !important; }
+html.bk-phone .ld .ld-panel.ch-panel .ld-panel-h .ld-ib,
+html.bk-phone .ld .ld-panel.iv-panel .iv-x { width: 44px !important; height: 44px !important; }
+html.bk-phone .ld .ld-panel.iv-panel .iv-x { top: 10px !important; right: 12px !important; }
+
+/* ---------------------------------------------------------------- Challenges: compact strip (reset clock · daily bonus) + 2x2 cards */
+html.bk-phone .ch-panel .ch-body { flex: 1 1 auto; min-height: 0; display: flex !important; flex-direction: column !important; gap: 8px !important; }
+html.bk-phone .ch-panel .ch-side { flex: none !important; flex-direction: row !important; gap: 8px !important; height: 56px; }
+html.bk-phone .ch-panel .ch-prog-all { display: none !important; }
+html.bk-phone .ch-panel .ch-today { flex: 0 0 auto; display: flex !important; align-items: center; gap: 12px; padding: 0 14px !important; border-width: 1px !important; border-radius: 8px !important; }
+html.bk-phone .ch-panel .ch-side small { font-size: 11px !important; letter-spacing: 0.14em !important; }
+html.bk-phone .ch-panel .ch-clock { font-size: 24px !important; line-height: 1 !important; }
+html.bk-phone .ch-panel .ch-bonus-host { flex: 1 1 auto !important; min-width: 0; }
+html.bk-phone .ch-panel .ch-bonus { flex-direction: row !important; justify-content: flex-start !important; gap: 12px !important; padding: 0 8px 0 10px !important; text-align: left !important; border-width: 1px !important; border-radius: 8px !important; }
+html.bk-phone .ch-panel .ch-chest { width: 44px !important; animation: none !important; }
+html.bk-phone .ch-panel .ch-bonus-m { flex-direction: row !important; align-items: center !important; gap: 12px !important; min-width: 0; flex: 1 1 auto; }
+html.bk-phone .ch-panel .ch-bonus-m > b { font-size: 18px !important; white-space: nowrap; }
+html.bk-phone .ch-panel .ch-bonus-m > small, html.bk-phone .ch-panel .ch-bonus-m > span:not(.ch-bonus-rw) { display: none !important; }
+html.bk-phone .ch-panel .ch-bonus-rw { margin: 0 !important; padding: 5px 14px 5px 12px !important; gap: 10px !important; }
+html.bk-phone .ch-panel .ch-bonus-rw .ch-coin svg, html.bk-phone .ch-panel .ch-bonus-rw .ch-core svg { width: 16px !important; height: 16px !important; }
+html.bk-phone .ch-panel .ch-bonus-rw b { font-size: 17px !important; }
+html.bk-phone .ch-panel .ch-bonus-a { min-height: 44px !important; flex: none; }
+html.bk-phone .ch-panel .ch-bonus-n { gap: 8px !important; }
+html.bk-phone .ch-panel .ch-bonus-n .ch-segs i { width: 18px !important; height: 10px !important; }
+html.bk-phone .ch-panel .ch-bonus-n b { font-size: 18px !important; }
+html.bk-phone .ch-panel .ch-bonus-a .ch-claim { height: 44px !important; min-width: 0 !important; padding: 0 16px !important; font-size: 17px !important; animation: none !important; }
+
+html.bk-phone .ch-panel .ch-list { flex: 1 1 auto; min-height: 0; height: auto !important; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; grid-template-rows: repeat(2, minmax(0, 1fr)) !important; gap: 8px !important; overflow: hidden auto !important; }
+html.bk-phone .ch-panel .ch-card {
+  display: grid !important; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto auto;
+  grid-template-areas: "ic title tag" "prog prog prog" "rw rw act"; column-gap: 10px; row-gap: 8px; align-content: center; align-items: center;
+  min-height: 0 !important; padding: 10px 12px !important; border-width: 1px !important; border-radius: 8px !important; overflow: hidden;
+}
+html.bk-phone .ch-panel .ch-card, html.bk-phone .ch-panel .ch-card:hover, html.bk-phone .ch-panel .ch-card.ready { transform: none !important; animation-duration: 1ms !important; animation-delay: 0ms !important; }
+html.bk-phone .ch-panel .ch-top, html.bk-phone .ch-panel .ch-foot { display: contents !important; }
+html.bk-phone .ch-panel .ch-ic { grid-area: ic; width: 38px !important; height: 34px !important; clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); }
+html.bk-phone .ch-panel .ch-ic svg { width: 20px !important; height: 20px !important; }
+html.bk-phone .ch-panel .ch-tag { grid-area: tag; flex: none; font-size: 11px !important; letter-spacing: 0.12em !important; white-space: nowrap; }
+html.bk-phone .ch-panel .ch-tag b { font-size: 14px !important; margin-left: 4px; }
+html.bk-phone .ch-panel .ch-swap { grid-area: tag; justify-self: end; width: 44px !important; height: 44px !important; margin: -6px -8px -6px 0 !important; }
+html.bk-phone .ch-panel .ch-card:has(.ch-swap) .ch-tag { display: none; }
+html.bk-phone .ch-panel .ch-title { grid-area: title; min-height: 0 !important; display: block !important; font-size: 18px !important; line-height: 1.05 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal !important; }
+html.bk-phone .ch-panel .ch-prog { grid-area: prog; gap: 10px !important; min-width: 0; }
+html.bk-phone .ch-panel .ch-bar { height: 10px !important; }
+html.bk-phone .ch-panel .ch-num { font-size: 18px !important; }
+html.bk-phone .ch-panel .ch-rw { grid-area: rw; justify-self: start; padding: 5px 14px 5px 10px !important; gap: 10px !important; }
+html.bk-phone .ch-panel .ch-coin svg { width: 16px !important; height: 16px !important; }
+html.bk-phone .ch-panel .ch-coin b { font-size: 17px !important; }
+html.bk-phone .ch-panel .ch-rw em { font-size: 11px !important; }
+html.bk-phone .ch-panel .ch-foot .ch-claim { grid-area: act; justify-self: end; height: 44px !important; min-width: 0 !important; padding: 0 18px !important; font-size: 17px !important; animation: none !important; }
+html.bk-phone .ch-panel .ch-ok { grid-area: act; justify-self: end; gap: 6px !important; font-size: 11px !important; }
+html.bk-phone .ch-panel .ch-ok svg { width: 10px !important; height: 10px !important; padding: 4px !important; }
+
+/* ---------------------------------------------------------------- Inventory: category chip row on top, grid + slim detail column */
+html.bk-phone .iv-panel .iv-host { flex: 1 1 auto; min-height: 0; gap: 8px !important; }
+html.bk-phone .iv-panel .iv-top { min-height: 44px !important; gap: 16px !important; padding-right: 56px !important; }
+html.bk-phone .iv-panel .iv-h { font-size: 24px !important; }
+html.bk-phone .iv-panel .iv-tally { padding-left: 14px !important; gap: 6px !important; }
+html.bk-phone .iv-panel .iv-tally b { font-size: 22px !important; }
+html.bk-phone .iv-panel .iv-tally span, html.bk-phone .iv-panel .iv-pct > span { font-size: 11px !important; }
+html.bk-phone .iv-panel .iv-pct { min-width: 130px !important; gap: 5px !important; }
+html.bk-phone .iv-panel .iv-body {
+  display: grid !important; grid-template-columns: minmax(0, 1fr) 210px !important; grid-template-rows: 44px minmax(0, 1fr) !important;
+  grid-template-areas: "rail rail" "main det"; gap: 8px 10px !important;
+}
+html.bk-phone .iv-panel .iv-rail { grid-area: rail; display: flex !important; flex-direction: row !important; align-items: stretch !important; gap: 4px !important; overflow: auto hidden !important; scrollbar-width: none; }
+html.bk-phone .iv-panel .iv-rail::-webkit-scrollbar { display: none; }
+html.bk-phone .iv-panel .iv-ri { flex: none !important; flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; height: 44px !important; min-height: 44px !important; max-height: 44px !important; gap: 8px !important; padding: 0 12px 0 10px !important; border-radius: 8px; clip-path: none !important; }
+html.bk-phone .iv-panel .iv-ri .ic { position: static !important; width: 18px !important; height: 18px !important; }
+html.bk-phone .iv-panel .iv-ri .lb { flex: none !important; width: auto !important; font-size: 12px !important; letter-spacing: 0.1em !important; overflow: visible !important; }
+html.bk-phone .iv-panel .iv-ri .ct { font-size: 15px !important; }
+html.bk-phone .iv-panel .iv-ri .dot { top: 6px !important; left: 24px !important; right: auto !important; }
+html.bk-phone .iv-panel .iv-main { grid-area: main; gap: 8px !important; }
+html.bk-phone .iv-panel .iv-tools { flex-wrap: nowrap !important; gap: 8px !important; min-height: 44px !important; overflow: hidden; }
+html.bk-phone .iv-panel .iv-sort { margin-left: 0 !important; }
+html.bk-phone .iv-panel .iv-pager { margin-left: auto; }
+html.bk-phone .iv-panel .iv-card .ft { padding: 6px 10px 7px !important; gap: 3px !important; }
+html.bk-phone .iv-panel .iv-card .ft b { font-size: 15px !important; }
+html.bk-phone .iv-panel .iv-card .ft small { font-size: 10px !important; }
+html.bk-phone .iv-panel .iv-det { grid-area: det; clip-path: polygon(12px 0, 100% 0, 100% 100%, 0 100%, 0 12px) !important; }
+html.bk-phone .iv-panel .iv-pv3 { min-height: 80px !important; }
+html.bk-phone .iv-panel .iv-info { gap: 6px !important; padding: 8px 10px 10px !important; }
+html.bk-phone .iv-panel .iv-blurb, html.bk-phone .iv-panel .iv-facts { display: none !important; }
+html.bk-phone .iv-panel .iv-rar { font-size: 10px !important; }
+html.bk-phone .iv-panel .iv-name { font-size: 19px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.bk-phone .iv-panel .iv-eq { height: 44px !important; min-height: 44px !important; font-size: 16px !important; }
+
+/* ---------------------------------------------------------------- Pilot + Friends: left sheet, full height, shorter hero so the pane gets the room */
+html.bk-phone .ld .ld-panel.ld-profsheet:not([hidden]) { width: min(620px, calc(100% - 24px)) !important; padding: 8px 16px 12px !important; }
+html.bk-phone .ld .ld-panel.ld-profsheet .ld-panel-h { height: 44px; margin: 0 0 6px !important; }
+html.bk-phone .ld .ld-panel.ld-profsheet .ld-panel-h .ld-ib { width: 44px !important; height: 44px !important; }
+html.bk-phone .ld .ld-panel.ld-profsheet .ps-hero { height: 72px !important; flex: none; }
+html.bk-phone .ld .ld-panel.ld-profsheet .ps-back b { font-size: 84px !important; }
+html.bk-phone .ld-profsheet .ps-id { top: 0 !important; bottom: 0 !important; left: 14px !important; flex-direction: row !important; align-items: center !important; gap: 14px !important; }
+html.bk-phone .ld-profsheet .ps-namebox .pf-name { font-size: 24px !important; }
+html.bk-phone .ld-profsheet .ps-gid b { font-size: 18px !important; }
+html.bk-phone .ld-profsheet .pf-body { gap: 8px !important; }
+html.bk-phone .ld-profsheet .ps-lv { font-size: 22px !important; }
+html.bk-phone .ld-profsheet .ps-tabs [data-pst] { min-height: 44px; font-size: 14px !important; }
+html.bk-phone .ld-profsheet .ps-pane { overflow: hidden auto !important; gap: 10px !important; }
+html.bk-phone .ld-profsheet .ps-cust { grid-auto-rows: 104px !important; }

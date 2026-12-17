@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Kart } from '../kart';
 import type { Arena } from '../arena';
 import type { ModeContext } from './types';
+import { isTouchDevice, touchForced } from '../../ui/touch';
 
 /** DESIGN.md accent tokens. */
 export const C = {
@@ -220,6 +221,8 @@ export class KartMarker {
     glow.position.y = 0.035;
     glow.renderOrder = 2;
     this.group.add(glow, ring);
+    // phones: the ring is a marker, not a target, keep it tight to the kart on the small screen
+    if (isTouchDevice() || touchForced()) this.group.scale.setScalar(0.8);
     scene.add(this.group);
   }
   setColor(color: string) {

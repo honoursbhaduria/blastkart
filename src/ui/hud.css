@@ -345,3 +345,65 @@
   100% { background: color-mix(in srgb, var(--ic, #2a3442) 22%, #0d1118); }
 }
 @media (prefers-reduced-motion: reduce) { .bk-item.ready .ic { animation-duration: 1ms; } }
+
+/* ================================================================ touch devices (phones in landscape)
+   .bk-hud-touch is set while the touch pad is mounted. Lighter HUD so the arena, not the plates, fills the screen:
+   - board + minimap top-left, timer top-centre, item/HP top-right left of the pause button (which owns the
+     top-right ~90x70 px), kill feed under them; the bottom-left / bottom-right thirds belong to the thumbs
+   - board shows the top 3 and your own row only; no speed gauge (the FIRE button carries the item + ammo)
+   Specificity: `html .bk-hud.bk-hud-touch ...` so it wins over the base rules whatever the stylesheet order. */
+html .bk-hud.bk-hud-touch { --tsafe-l: max(0.9em, env(safe-area-inset-left, 0px)); --tsafe-r: max(10px, env(safe-area-inset-right, 0px)); }
+
+/* timer: smaller, tighter to the top edge */
+html .bk-hud.bk-hud-touch .bk-timer { top: 0.6em; padding: 0.35em 0.9em 0.4em 0.8em; gap: 0.5em; }
+html .bk-hud.bk-hud-touch .bk-timer .t { font-size: 2.05em; }
+
+/* standings: compact, top 3 + you */
+html .bk-hud.bk-hud-touch .bk-board { top: 0.6em; left: var(--tsafe-l); width: 14.5em; padding: 0.25em; gap: 0.2em; }
+html .bk-hud.bk-hud-touch .bk-board .hd { height: 2.1em; padding: 0 0.65em 0 0.6em; }
+html .bk-hud.bk-hud-touch .bk-board .hd .pos .num { font-size: 1.75em; }
+html .bk-hud.bk-hud-touch .bk-board .hd .pts .num { font-size: 1.25em; }
+html .bk-hud.bk-hud-touch .bk-board .list { gap: 0; }
+html .bk-hud.bk-hud-touch .bk-board .r { height: 1.65em; margin-top: 0.15em; grid-template-columns: 1.7em 0.25em 1fr 2.2em; gap: 0.45em; padding-right: 0.6em; }
+html .bk-hud.bk-hud-touch .bk-board .r .k { display: none; }
+html .bk-hud.bk-hud-touch .bk-board .r.sep { margin-top: 0.15em; }
+/* collapsed instead of display:none so the FLIP rank animation keeps real positions */
+html .bk-hud.bk-hud-touch .bk-board .r:nth-child(n + 4):not(.me) { height: 0; margin-top: 0; opacity: 0; overflow: hidden; box-shadow: none; }
+
+/* minimap: under the board on the left (the steer pad starts below mid-height) */
+html .bk-hud.bk-hud-touch .bk-mini { left: var(--tsafe-l); right: auto; top: 11.6em; bottom: auto; width: 9.5em; height: 9.5em; padding: 0.2em; }
+html .bk-hud.bk-hud-touch .bk-mini .mk { display: none; }
+
+/* item + HP: top-right, left of the pause corner, compact */
+html .bk-hud.bk-hud-touch .bk-center { left: auto; right: calc(var(--tsafe-r) + 84px); top: 0.6em; bottom: auto; transform: none; width: 17em; gap: 0.25em; animation-name: bk-in-right; }
+html .bk-hud.bk-hud-touch .bk-item { height: 3.3em; padding: 0.25em; }
+html .bk-hud.bk-hud-touch .bk-item .ic, html .bk-hud.bk-hud-touch .bk-item .am { width: 2.8em; }
+html .bk-hud.bk-hud-touch .bk-item .ic svg { width: 1.8em; height: 1.8em; }
+html .bk-hud.bk-hud-touch .bk-item .tx { padding: 0 0.6em; }
+html .bk-hud.bk-hud-touch .bk-item .nm { font-size: 1.3em; }
+html .bk-hud.bk-hud-touch .bk-item.empty .nm { font-size: 1.1em; }
+html .bk-hud.bk-hud-touch .bk-item .hn { display: none; }
+html .bk-hud.bk-hud-touch .bk-item .am .num { font-size: 1.8em; }
+html .bk-hud.bk-hud-touch .bk-item .am .lbl { display: none; }
+html .bk-hud.bk-hud-touch .bk-hp { padding: 0.35em 0.7em; gap: 0.55em; grid-template-columns: auto 1fr 2.2em; }
+html .bk-hud.bk-hud-touch .bk-hp .bar { height: 0.75em; }
+html .bk-hud.bk-hud-touch .bk-hp .v { font-size: 1.2em; }
+
+/* speed gauge off (FIRE / DRIFT sit there); kill feed under the pause corner, 3 lines max */
+html .bk-hud.bk-hud-touch .bk-speed { display: none; }
+html .bk-hud.bk-hud-touch .bk-feed { top: 74px; right: var(--tsafe-r); font-size: 0.85em; gap: 0.2em; }
+html .bk-hud.bk-hud-touch .bk-feed .e:nth-child(n + 4) { display: none; }
+
+/* toasts and the eliminated band: smaller on a short screen */
+html .bk-hud.bk-hud-touch .bk-toasts { top: 24%; font-size: 0.8em; }
+html .bk-hud.bk-hud-touch .bk-respawn .band { font-size: 0.8em; }
+
+/* floating name tags over rivals: fixed px sizes, so shrink them for the small screen */
+html .bk-hud.bk-hud-touch .bk-tag { gap: 2px; }
+html .bk-hud.bk-hud-touch .bk-tag .n { font-size: 10px; letter-spacing: 0.04em; }
+html .bk-hud.bk-hud-touch .bk-tag .b { width: 38px; height: 4px; }
+
+/* mode banner (FFA / teams / ...): under the smaller timer, scaled down (fixed px sizes in modes.css) */
+html.bk-touchdev .bk-mode-layer :is(.md-ffa, .md-teams, .md-royale, .md-bomb, .md-coins, .md-spot, .md-turf, .md-haul) {
+  top: calc(max(5.5px, var(--app-h, 100vh) * 0.0148) * 5.8); transform: translateX(-50%) scale(0.8); transform-origin: 50% 0;
+}

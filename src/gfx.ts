@@ -175,6 +175,17 @@ export function initGfx(s: Settings) {
       saveSettings(s);
     }
   }
+  // phones / tablets (once): the stock Medium default becomes Auto, so the FPS probe can step a phone that
+  // can't hold ~45 fps down to Low (lower pixel ratio, no shadows / bloom / post) instead of stuttering
+  if (isMobileDevice() && !navigator.webdriver && !localStorage.getItem(MOBILE_AUTO_KEY)) {
+    localStorage.setItem(MOBILE_AUTO_KEY, '1');
+    if (s.gfxPreset === 'medium') {
+      s.gfxPreset = 'auto';
+      const tier = detectTier();
+      applyGfxTier(s, tier === 'low' ? 'low' : 'medium');
+      saveSettings(s);
+    }
+  }
   current = resolveGfx(s);
   fpsMeter.show(current.showFps);
 }
@@ -185,13 +196,18 @@ export function gfxSettings(): Settings | null {
 
 // ---------------------------------------------------------------- Auto: device detection
 const AUTO_KEY = 'bka.gfx.auto';
+const MOBILE_AUTO_KEY = 'bka.gfx.mobileAuto1';
 const TIERS: GfxTier[] = ['low', 'medium', 'high', 'ultra'];
+
+function isMobileDevice() {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+}
 
 export function detectTier(): GfxTier {
   const nav = navigator as Navigator & { deviceMemory?: number };
   const cores = nav.hardwareConcurrency || 4;
   const mem = nav.deviceMemory ?? 8;
-  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  const mobile = isMobileDevice();
   let gpu = '';
   let maxTex = 4096;
   try {

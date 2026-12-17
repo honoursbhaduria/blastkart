@@ -177,6 +177,15 @@ export class PgStore {
   async setPublicProfile(id, pub) {
     await this.q(`UPDATE ${this.s}.players SET profile = jsonb_set(profile, '{pub}', $2::jsonb) WHERE id = $1`, [id, JSON.stringify(pub)]);
   }
+  /** private touch-control settings (profile.controls), or null */
+  async getControls(id) {
+    const r = await this.q(`SELECT profile->'controls' AS c FROM ${this.s}.players WHERE id = $1`, [id]);
+    return r.rows[0]?.c ?? null;
+  }
+  /** replace the private touch-control settings only */
+  async setControls(id, controls) {
+    await this.q(`UPDATE ${this.s}.players SET profile = jsonb_set(COALESCE(profile, '{}'::jsonb), '{controls}', $2::jsonb) WHERE id = $1`, [id, JSON.stringify(controls)]);
+  }
   /** accepted-friendship date (ms) between a and b, or null */
   async friendsSince(a, b) {
     const r = await this.q(
@@ -361,6 +370,13 @@ export class MemStore {
   async setPublicProfile(id, pub) {
     const r = this.players.get(id);
     if (r) r.profile = { ...(r.profile ?? {}), pub };
+  }
+  async getControls(id) {
+    return this.players.get(id)?.profile?.controls ?? null;
+  }
+  async setControls(id, controls) {
+    const r = this.players.get(id);
+    if (r) r.profile = { ...(r.profile ?? {}), controls };
   }
   async friendsSince(a, b) {
     const f = this.friends[this.pairIdx(a, b)];

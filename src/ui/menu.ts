@@ -1,5 +1,5 @@
 import '../brand/fonts';
-import { isTouchDevice, saveTouchPrefs, touchForced, touchPrefs, type TouchScheme } from './touch';
+import { isTouchDevice, openTouchEditor, saveTouchPrefs, touchForced, touchPrefs, type TouchScheme } from './touch';
 import './ui.css';
 import './garage.css';
 import { BODY_DESC, BODY_NAMES, DIFFICULTY_NAMES, PAINTS, applyGfxTier, lookForBody, lookFromSettings, saveSettings, selectBody, type GfxPreset, type GfxTier, type Settings } from '../settings';
@@ -870,10 +870,13 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
       const tp = touchPrefs();
       seg<TouchScheme>('Scheme', [['joystick', 'Joystick'], ['arrows', 'Arrows']], () => touchPrefs().scheme, (v) => saveTouchPrefs({ scheme: v }), tc);
       tc.append(
-        slider('Size', () => tp.size, (v) => saveTouchPrefs({ size: v }), 0.8, 1.3, 0.05, (v) => `${Math.round(v * 100)}%`),
+        slider('Size', () => tp.size, (v) => saveTouchPrefs({ size: v }), 0.7, 1.6, 0.05, (v) => `${Math.round(v * 100)}%`),
         slider('Opacity', () => tp.opacity, (v) => saveTouchPrefs({ opacity: v }), 0.3, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
       );
       seg<boolean>('Vibration', [[true, 'On'], [false, 'Off']], () => touchPrefs().haptics, (v) => saveTouchPrefs({ haptics: v }), tc);
+      const lay = el('div', 'bk-slider bk-segrow', '<span>Layout</span><div class="bk-seg"><button type="button"><span>Edit layout</span></button></div>');
+      lay.querySelector('button')!.addEventListener('click', () => openTouchEditor());
+      tc.append(lay);
     }
 
     const side = el('div', 'bk-settings-side bk-section bk-glass');

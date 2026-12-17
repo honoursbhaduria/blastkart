@@ -1,105 +1,132 @@
-/* Touch controls (phones / tablets in landscape). Thumb targets >= 64px, safe-area aware, solid plates, no gradients.
-   --tc-op (opacity) and --tc-s (size) come from Settings > Touch controls. data-scheme = joystick | arrows. */
+/* Touch controls (phones / tablets in landscape). Big thumb targets, safe-area aware, solid plates, no gradients.
+   Every control (.tc-ctl[data-id]) is placed by its CENTRE: defaults below hug the corners; a custom layout from the
+   editor sets --cx/--cy (share of the screen) and --cs (size) and the .custom class.
+   --tc-op (opacity) and --tc-s (overall size) come from Settings > Touch controls. data-scheme = joystick | arrows. */
 .bk-touch {
   position: absolute; inset: 0; z-index: 40; pointer-events: none;
-  --tc-op: 0.85; --tc-s: 1;
-  --sa-l: env(safe-area-inset-left, 0px); --sa-r: env(safe-area-inset-right, 0px); --sa-b: env(safe-area-inset-bottom, 0px);
+  --tc-op: 0.9; --tc-s: 1;
+  --sa-l: env(safe-area-inset-left, 0px); --sa-r: env(safe-area-inset-right, 0px); --sa-b: env(safe-area-inset-bottom, 0px); --sa-t: env(safe-area-inset-top, 0px);
   --u: calc(1px * var(--tc-s));
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none;
   font-size: 12px;
 }
-.bk-touch > * { pointer-events: auto; touch-action: none; opacity: var(--tc-op); }
-.bk-touch[data-scheme='joystick'] .tc-left, .bk-touch[data-scheme='joystick'] .tc-right, .bk-touch[data-scheme='joystick'] .tc-accel { display: none; }
-.bk-touch[data-scheme='arrows'] .tc-stickzone { display: none; }
+/* phones up to ~380 px tall (most phones in landscape with the browser bar): a notch tighter so nothing collides */
+@media (max-height: 380px) { .bk-touch { --u: calc(0.86px * var(--tc-s)); } }
+@media (max-height: 330px) { .bk-touch { --u: calc(0.76px * var(--tc-s)); } }
 
-/* ---------------- JOYSTICK: floating stick zone (lower-left; leaves the board corner free) */
-.bk-touch .tc-stickzone { position: absolute; left: 0; bottom: 0; width: 44%; height: 66%; opacity: 1; }
+.bk-touch .tc-ctl {
+  position: absolute; pointer-events: auto; touch-action: none; opacity: var(--tc-op);
+  transform: translate(-50%, -50%) scale(var(--cs, 1));
+}
+.bk-touch .tc-ctl.custom { left: calc(var(--cx) * 100%) !important; top: calc(var(--cy) * 100%) !important; }
+
+/* default centres */
+.bk-touch .tc-steer { left: calc(var(--sa-l) + 118 * var(--u)); top: calc(100% - var(--sa-b) - 112 * var(--u)); width: calc(190 * var(--u)); height: calc(190 * var(--u)); }
+.bk-touch .tc-cfire { left: calc(100% - var(--sa-r) - 78 * var(--u)); top: calc(100% - var(--sa-b) - 82 * var(--u)); }
+.bk-touch .tc-cdrift { left: calc(100% - var(--sa-r) - 192 * var(--u)); top: calc(100% - var(--sa-b) - 58 * var(--u)); }
+.bk-touch .tc-cpause { left: calc(100% - var(--sa-r) - 34px); top: calc(var(--sa-t) + 32px); }
+
+/* ---------------- JOYSTICK: the whole lower-left becomes the stick zone; the stick jumps under the thumb */
+.bk-touch .tc-stickzone { position: absolute; left: 0; bottom: 0; width: 46%; height: 74%; pointer-events: auto; touch-action: none; }
+.bk-touch.steer-right .tc-stickzone { left: auto; right: 0; }
+.bk-touch[data-scheme='arrows'] .tc-stickzone, .bk-touch[data-scheme='arrows'] .tc-base, .bk-touch[data-scheme='joystick'] .tc-dpad { display: none; }
+.bk-touch[data-scheme='joystick'] .tc-steer { pointer-events: none; }
 .bk-touch .tc-base {
-  position: absolute; left: calc(var(--sa-l) + 128 * var(--u)); top: calc(100% - var(--sa-b) - 118 * var(--u));
-  width: calc(136 * var(--u)); height: calc(136 * var(--u)); transform: translate(-50%, -50%); border-radius: 50%;
-  background: rgba(11, 14, 19, 0.42); box-shadow: inset 0 0 0 2px rgba(242, 239, 232, 0.24);
-  opacity: calc(var(--tc-op) * 0.8); transition: opacity 160ms;
+  position: absolute; left: 50%; top: 50%; width: 70%; height: 70%; transform: translate(-50%, -50%); border-radius: 50%;
+  background: rgba(11, 14, 19, 0.3); box-shadow: inset 0 0 0 1.5px rgba(242, 239, 232, 0.22);
+  opacity: 0.75; transition: opacity 160ms;
 }
-.bk-touch .tc-stickzone.on .tc-base { opacity: var(--tc-op); transition: none; }
+.bk-touch.stick-on .tc-base { opacity: 1; transition: none; }
 .bk-touch .tc-knob {
-  position: absolute; left: 50%; top: 50%; width: 44%; height: 44%; margin: -22% 0 0 -22%; border-radius: 50%;
-  background: rgba(242, 239, 232, 0.9); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  position: absolute; left: 50%; top: 50%; width: 40%; height: 40%; margin: -20% 0 0 -20%; border-radius: 50%;
+  background: rgba(242, 239, 232, 0.75); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
 }
-.bk-touch .tc-stickzone.on .tc-knob { background: var(--blaze, #ff5a14); }
-.bk-touch .tc-hint {
-  position: absolute; left: calc(var(--sa-l) + 128 * var(--u)); bottom: calc(var(--sa-b) + 14px); transform: translateX(-50%);
-  font: 700 10px/1 var(--font-label, sans-serif); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(242, 239, 232, 0.6); white-space: nowrap;
-}
-.bk-touch .tc-stickzone.on .tc-hint { display: none; }
+.bk-touch.stick-on .tc-knob { background: var(--blaze, #ff5a14); }
 
-/* ---------------- shared round buttons */
+/* ---------------- ARROWS: 4-way pad (one touch surface; the arrows are just the visuals) */
+.bk-touch .tc-dpad { position: absolute; inset: 0; border-radius: 50%; touch-action: none; }
+.bk-touch .tc-d {
+  position: absolute; width: 33%; height: 33%; display: grid; place-items: center; border-radius: calc(16 * var(--u));
+  background: rgba(11, 14, 19, 0.38); color: rgba(242, 239, 232, 0.92); box-shadow: inset 0 0 0 1.5px rgba(242, 239, 232, 0.22);
+  transition: transform 80ms, background-color 80ms; pointer-events: none;
+}
+.bk-touch .tc-d svg { width: 52%; height: 52%; display: block; }
+.bk-touch .tc-up { left: 33.5%; top: 0; }
+.bk-touch .tc-down { left: 33.5%; bottom: 0; }
+.bk-touch .tc-left { left: 0; top: 33.5%; }
+.bk-touch .tc-right { right: 0; top: 33.5%; }
+.bk-touch .tc-d.on { background: rgba(242, 239, 232, 0.94); color: #0d1118; transform: scale(0.94); }
+.bk-touch .tc-up.on { background: #2bb673; color: #06120b; }
+.bk-touch .tc-down.on { background: #e5484d; color: #1a0506; }
+
+/* ---------------- round buttons */
 .bk-touch .tc-btn {
-  position: absolute; display: grid; place-items: center; align-content: center; gap: 2px; padding: 0; border: 0; border-radius: 50%;
-  background: rgba(11, 14, 19, 0.58); color: #f2efe8; box-shadow: inset 0 0 0 2px rgba(242, 239, 232, 0.24);
-  font: 800 italic 11px/1 var(--font-display, sans-serif); letter-spacing: 0.06em; text-transform: uppercase;
-  transition: transform 90ms, background-color 90ms;
+  position: relative; display: grid; place-items: center; align-content: center; gap: 2px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(11, 14, 19, 0.38); color: rgba(242, 239, 232, 0.92); box-shadow: inset 0 0 0 1.5px rgba(242, 239, 232, 0.22);
+  font: 800 italic 12px/1 var(--font-display, sans-serif); letter-spacing: 0.06em; text-transform: uppercase;
+  transition: transform 90ms, background-color 90ms; touch-action: none;
 }
-.bk-touch .tc-btn svg { width: 42%; height: 42%; display: block; }
-.bk-touch .tc-btn > span { font-size: 10px; }
-.bk-touch .tc-btn.on { transform: scale(0.92); background: rgba(242, 239, 232, 0.92); color: #0d1118; }
+.bk-touch .tc-btn svg { width: 40%; height: 40%; display: block; }
+.bk-touch .tc-btn.on { transform: scale(0.92); }
 
-/* FIRE: biggest, bottom-right, wears the held weapon's icon + colour */
+/* FIRE: biggest, wears the held weapon's icon + colour */
 .bk-touch .tc-fire {
-  right: calc(var(--sa-r) + 24 * var(--u)); bottom: calc(var(--sa-b) + 24 * var(--u)); width: calc(108 * var(--u)); height: calc(108 * var(--u));
-  background: color-mix(in srgb, var(--ic, #ff5a14) 80%, #0b0e13); color: #fff; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.35), 0 6px 18px rgba(0, 0, 0, 0.4);
+  width: calc(112 * var(--u)); height: calc(112 * var(--u));
+  background: color-mix(in srgb, var(--ic, #ff5a14) 80%, #0b0e13); color: #fff; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.3), 0 4px 12px rgba(0, 0, 0, 0.3);
 }
-.bk-touch .tc-fire .tc-wico { display: grid; place-items: center; width: 64%; height: 64%; }
+.bk-touch .tc-fire .tc-wico { display: grid; place-items: center; width: 60%; height: 60%; }
 .bk-touch .tc-fire .tc-wico svg { width: 100%; height: 100%; }
-.bk-touch .tc-fire.empty { background: rgba(11, 14, 19, 0.58); box-shadow: inset 0 0 0 2px rgba(242, 239, 232, 0.24); color: rgba(242, 239, 232, 0.6); }
+.bk-touch .tc-fire.empty { background: rgba(11, 14, 19, 0.38); box-shadow: inset 0 0 0 2px rgba(242, 239, 232, 0.24); color: rgba(242, 239, 232, 0.7); }
 .bk-touch .tc-fire.empty .tc-wico { width: 42%; height: 42%; }
-.bk-touch .tc-fire .tc-am { position: absolute; right: 4%; top: 4%; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; background: #0d1118; color: #f2efe8; font: 800 italic 14px/24px var(--font-display, sans-serif); text-align: center; }
+.bk-touch .tc-fire .tc-am { position: absolute; right: 4%; top: 4%; min-width: 26px; height: 26px; padding: 0 5px; border-radius: 13px; background: #0d1118; color: #f2efe8; font: 800 italic 15px/26px var(--font-display, sans-serif); text-align: center; }
 .bk-touch .tc-fire .tc-am:empty { display: none; }
-.bk-touch .tc-fire.on { transform: scale(0.92); background: var(--ic, #ff5a14); color: #fff; }
+.bk-touch .tc-fire.on { background: var(--ic, #ff5a14); }
 
-/* DRIFT: hold, right side above FIRE */
-.bk-touch .tc-drift { right: calc(var(--sa-r) + 42 * var(--u)); bottom: calc(var(--sa-b) + 146 * var(--u)); width: calc(72 * var(--u)); height: calc(72 * var(--u)); }
+/* DRIFT: hold, left of FIRE (the right thumb rolls between them) */
+.bk-touch .tc-drift { width: calc(80 * var(--u)); height: calc(80 * var(--u)); }
+.bk-touch .tc-drift > span { font-size: 11px; }
 .bk-touch .tc-drift.on { background: var(--blaze, #ff5a14); color: #160a03; }
-/* BRAKE: left of FIRE (joystick: backup for pull-back; arrows: the brake pedal) */
-.bk-touch .tc-brake { right: calc(var(--sa-r) + 146 * var(--u)); bottom: calc(var(--sa-b) + 22 * var(--u)); width: calc(68 * var(--u)); height: calc(68 * var(--u)); }
 
-/* ---------------- ARROWS scheme: steering buttons on the left, GAS + BRAKE on the right */
-.bk-touch .tc-left, .bk-touch .tc-right { bottom: calc(var(--sa-b) + 26 * var(--u)); width: calc(86 * var(--u)); height: calc(86 * var(--u)); border-radius: 20px; }
-.bk-touch .tc-left { left: calc(var(--sa-l) + 22 * var(--u)); }
-.bk-touch .tc-right { left: calc(var(--sa-l) + 124 * var(--u)); }
-.bk-touch .tc-accel { right: calc(var(--sa-r) + 146 * var(--u)); bottom: calc(var(--sa-b) + 104 * var(--u)); width: calc(72 * var(--u)); height: calc(72 * var(--u)); border-radius: 20px; }
-.bk-touch .tc-accel.on { background: #2bb673; color: #06120b; }
-.bk-touch[data-scheme='arrows'] .tc-brake { border-radius: 20px; width: calc(72 * var(--u)); height: calc(68 * var(--u)); bottom: calc(var(--sa-b) + 24 * var(--u)); }
-
-/* pause: under the match timer */
+/* PAUSE: small, top-right corner, out of the way of the action */
 .bk-touch .tc-pause {
-  position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 5.6em); transform: translateX(-50%);
-  width: 44px; height: 44px; border: 0; border-radius: 10px; display: grid; place-items: center;
-  background: rgba(11, 14, 19, 0.6); color: #f2efe8; box-shadow: inset 0 0 0 1.5px rgba(242, 239, 232, 0.2);
+  width: 42px; height: 42px; border: 0; border-radius: 10px; display: grid; place-items: center; padding: 0;
+  background: rgba(11, 14, 19, 0.55); color: #f2efe8; box-shadow: inset 0 0 0 1.5px rgba(242, 239, 232, 0.2);
 }
-.bk-touch .tc-pause svg { width: 20px; height: 20px; }
+.bk-touch .tc-pause svg { width: 18px; height: 18px; }
 
-/* RESET: only while stuck, above DRIFT */
+/* RESET: only while stuck, above FIRE (positioned by touch.ts) */
 .bk-touch .tc-reset {
-  position: absolute; right: calc(var(--sa-r) + 30 * var(--u)); bottom: calc(var(--sa-b) + 232 * var(--u));
+  position: absolute; transform: translateX(-50%); pointer-events: auto;
   height: 40px; padding: 0 14px; border: 0; border-radius: 20px; display: flex; align-items: center; gap: 7px;
-  background: #f2b705; color: #1a1200; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4); opacity: 1;
+  background: #f2b705; color: #1a1200; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
   font: 800 italic 13px/1 var(--font-display, sans-serif); letter-spacing: 0.06em; text-transform: uppercase;
   animation: tc-pop 260ms cubic-bezier(0.3, 1.4, 0.5, 1) both;
 }
 .bk-touch .tc-reset[hidden] { display: none; }
 .bk-touch .tc-reset svg { width: 18px; height: 18px; }
-.bk-touch .tc-reset:active { transform: scale(0.94); }
-@keyframes tc-pop { from { transform: scale(0.6); opacity: 0; } }
+@keyframes tc-pop { from { transform: translateX(-50%) scale(0.6); opacity: 0; } }
 
-/* very short phones (<= 380px tall): everything a notch smaller */
-@media (max-height: 380px) { .bk-touch { --u: calc(0.86px * var(--tc-s)); } }
-
-/* HUD re-layout while the touch pad is up: thumbs own the bottom corners */
-.bk-hud.bk-hud-touch .bk-mini { left: auto; right: max(1em, env(safe-area-inset-right, 0px)); top: 0.8em; bottom: auto; width: 10em; height: 10em; }
-.bk-hud.bk-hud-touch .bk-mini .mk { display: none; }
-.bk-hud.bk-hud-touch .bk-feed { top: 11.8em; }
-.bk-hud.bk-hud-touch .bk-speed { display: none; }
-.bk-hud.bk-hud-touch .bk-board { left: max(1.2em, env(safe-area-inset-left, 0px)); }
+/* ---------------- layout editor (full screen over the game or the menu) */
+.tce { position: fixed; inset: 0; z-index: 10001; background: rgba(8, 10, 14, 0.72); touch-action: none; -webkit-user-select: none; user-select: none; color: #f2efe8; font: 600 13px/1.2 var(--font-label, sans-serif); }
+.tce-stage { position: absolute; inset: 0; }
+.tce .bk-touch .tc-ctl { pointer-events: auto !important; cursor: grab; }
+.tce .bk-touch .tc-ctl > *, .tce .bk-touch .tc-stickzone { pointer-events: none; }
+.tce .bk-touch .tc-stickzone { background: rgba(242, 239, 232, 0.04); }
+.tce .bk-touch .tc-ctl.sel { outline: 2px dashed rgba(242, 239, 232, 0.7); outline-offset: 6px; border-radius: 18px; }
+.tce .bk-touch[data-scheme='joystick'] .tc-base { opacity: 1; }
+.tce-bar {
+  position: absolute; left: 50%; top: max(8px, env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 2;
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; background: #12161d; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: center;
+}
+.tce-seg { display: flex; border-radius: 10px; background: #0b0e13; padding: 3px; }
+.tce-seg button { border: 0; background: none; color: rgba(242, 239, 232, 0.65); padding: 0 12px; height: 34px; border-radius: 8px; font: 800 italic 13px/1 var(--font-display, sans-serif); letter-spacing: 0.05em; text-transform: uppercase; }
+.tce-seg button.on { background: var(--blaze, #ff5a14); color: #160a03; }
+.tce-sl { display: flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(242, 239, 232, 0.7); white-space: nowrap; }
+.tce-sl input { width: 92px; accent-color: var(--blaze, #ff5a14); }
+.tce-b { border: 0; height: 36px; padding: 0 14px; border-radius: 10px; background: #1d232d; color: #f2efe8; font: 800 italic 13px/1 var(--font-display, sans-serif); letter-spacing: 0.05em; text-transform: uppercase; }
+.tce-b.tce-save { background: var(--blaze, #ff5a14); color: #160a03; }
+.tce-tip { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(242, 239, 232, 0.55); pointer-events: none; white-space: nowrap; }
 
 /* rotate-your-device guard: phones/tablets held upright */
 #bk-rotate { display: none; }
@@ -114,3 +141,13 @@
   #bk-rotate .rt-ph i { position: absolute; left: 50%; bottom: 8px; width: 14px; height: 3px; margin-left: -7px; border-radius: 2px; background: #ff5a14; }
 }
 @keyframes bk-rot { 0%, 25% { transform: rotate(0); } 55%, 80% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+
+/* iPhone: one-time "add to home screen" hint (src/ui/appmode.ts) */
+.bk-a2hs {
+  position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 10002;
+  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 12px; background: #12161d; color: #f2efe8;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); font: 600 12px/1.2 var(--font-label, sans-serif); white-space: nowrap;
+}
+.bk-a2hs b { font: 800 italic 14px/1 var(--font-display, sans-serif); text-transform: uppercase; letter-spacing: 0.04em; }
+.bk-a2hs span { color: rgba(242, 239, 232, 0.7); }
+.bk-a2hs button { width: 32px; height: 32px; border: 0; border-radius: 8px; background: #1d232d; color: #f2efe8; font-size: 18px; }

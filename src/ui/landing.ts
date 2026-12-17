@@ -1,6 +1,9 @@
 import './hover.css';
-import { isTouchDevice, saveTouchPrefs, touchForced, touchPrefs, type TouchScheme } from './touch';
+import { isTouchDevice, openTouchEditor, saveTouchPrefs, touchForced, touchPrefs, type TouchScheme } from './touch';
 import './landing.css';
+import './phone.css';
+import './phone-shop.css';
+import './phone-panels.css';
 import './rooms.css';
 import { DIFFICULTY_NAMES, BODY_NAMES, applyGfxTier, saveSettings, type GfxPreset, type Settings } from '../settings';
 import { applyGfx, detectTier } from '../gfx';
@@ -1416,11 +1419,13 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     const skills: [number, string][] = DIFFICULTY_NAMES.map((n, i) => [i, n]);
     const lengths = LENGTHS;
     const tSchemes: [TouchScheme, string][] = [['joystick', 'Joystick'], ['arrows', 'Arrows']];
+    const shadowOpts: [boolean, string][] = [[true, 'On'], [false, 'Off']];
     const p = pop({
       title: 'Settings',
       kicker: 'Quick setup',
       icon: I.gear,
       body: `<span class="pp-label">Graphics</span>${seg('quality', qualities, () => s.gfxPreset)}
+        <div class="pp-row"><span>Shadows</span>${seg('shadows', shadowOpts, () => s.shadows !== 'off')}</div>
         <span class="pp-label">Audio</span>
         ${range('master', 'Master', s.master, 0, 1, 0.01, String(Math.round(s.master * 100)))}
         ${range('music', 'Music', s.music, 0, 1, 0.01, String(Math.round(s.music * 100)))}
@@ -1430,7 +1435,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
         <div class="pp-row"><span>Skill</span>${seg('difficulty', skills, () => s.difficulty)}</div>
         <div class="pp-row"><span>Length</span>${seg('duration', lengths, () => s.duration)}</div>
         <div class="pp-row"><span>Weapons</span><button type="button" class="ipool-open" data-ipool-open>${esc(itemPoolSummary(sanitizeItemPool(s.itemPool)))}</button></div>
-        ${isTouchDevice() || touchForced() ? `<span class="pp-label">Touch controls</span><div class="pp-row"><span>Scheme</span>${seg('tscheme', tSchemes, () => touchPrefs().scheme)}</div>` : ''}`,
+        ${isTouchDevice() || touchForced() ? `<span class="pp-label">Touch controls</span><div class="pp-row"><span>Scheme</span>${seg('tscheme', tSchemes, () => touchPrefs().scheme)}</div><div class="pp-row"><span>Layout</span><button type="button" class="ipool-open" data-tlayout>Edit layout</button></div>` : ''}`,
       actions: [{ label: 'All settings', run: () => leave(ctx.openSettings) }, { label: 'Done', primary: true }],
     });
     const setters: Record<string, [unknown[], (v: any) => void]> = {
@@ -1442,10 +1447,19 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
           applyGfx(s);
         },
       ],
+      shadows: [
+        shadowOpts.map((x) => x[0]),
+        (v: boolean) => {
+          s.shadows = v ? (s.gfxTier === 'high' || s.gfxTier === 'ultra' ? 'high' : 'low') : 'off';
+          s.gfxPreset = 'custom';
+          applyGfx(s);
+        },
+      ],
       difficulty: [skills.map((x) => x[0]), (v) => (s.difficulty = v)],
       duration: [lengths.map((x) => x[0]), (v) => (s.duration = v)],
       tscheme: [tSchemes.map((x) => x[0]), (v: TouchScheme) => saveTouchPrefs({ scheme: v })],
     };
+    p.el.querySelector('[data-tlayout]')?.addEventListener('click', () => openTouchEditor());
     p.el.querySelectorAll<HTMLElement>('[data-seg]').forEach((box) =>
       box.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
         b.addEventListener('click', () => {

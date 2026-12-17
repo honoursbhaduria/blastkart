@@ -287,6 +287,21 @@ export async function getPlayerCard(gameId: string) {
   return r.ok ? { ok: true as const, card: r.data.player } : { ok: false as const, error: r.data.error ?? 'offline' };
 }
 
+/** this player's saved touch-control settings; null when signed out, offline, never saved or on any error */
+export async function loadControls(): Promise<Record<string, unknown> | null> {
+  if (!acct) return null;
+  const r = await api<{ controls: Record<string, unknown> | null }>('GET', '/me/controls');
+  const c = r.ok ? r.data.controls : null;
+  return c && typeof c === 'object' ? c : null;
+}
+
+/** save touch-control settings on the account (server validates + clamps); false when signed out / offline / rejected */
+export async function saveControls(c: Record<string, unknown>): Promise<boolean> {
+  if (!acct) return false;
+  const r = await api<{ ok: boolean }>('POST', '/me/controls', { controls: c });
+  return r.ok && r.data.ok === true;
+}
+
 /** publish this player's snapshot for profile cards; skipped when unchanged since the last publish */
 let lastPub = '';
 export async function publishProfile(p: PublicProfile) {

@@ -11,6 +11,8 @@
 //   GET  /api/friends *                   -> {friends:[{gameId,name,status,room?,mode?,level?,rank?,since}], incoming[], outgoing[]}
 //   GET  /api/players/profile?id=BK-XXXXX *  -> {player:{gameId,name,relation,status,room?,since,mutual,profile|null}}
 //   POST /api/me/profile {profile} *      public snapshot shown on profile cards (validated, capped)
+//   GET  /api/me/controls *               -> {controls: {scheme,opacity,size,haptics,layout}|null}  (private: never on cards)
+//   POST /api/me/controls {controls} *    -> {ok} | 400 bad_controls  (touch-control settings, validated + clamped)
 //   POST /api/friends/request {gameId} *  (a pending request the other way is accepted instead)
 //   POST /api/friends/accept|decline|remove {gameId} *
 //   POST /api/friends/invite {gameId} *   (you must be in a private room; the friend gets a ws 'invite')
@@ -74,6 +76,37 @@ export function cleanPublicProfile(raw) {
     at: Date.now(),
   };
   return JSON.stringify(out).length <= 3000 ? out : null;
+}
+
+/**
+ * Private mobile touch-control settings saved on the account. Unknown keys dropped, numbers clamped; layout ids limited
+ * to the known on-screen controls (x, y are 0..1 screen fractions, s a per-control scale). null for non-objects.
+ */
+const CONTROL_IDS = ['steer', 'fire', 'drift', 'pause'];
+const CNUM = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : null);
+export function cleanControls(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  if (raw.scheme === 'joystick' || raw.scheme === 'arrows') out.scheme = raw.scheme;
+  const op = CNUM(raw.opacity, 0.3, 1);
+  if (op !== null) out.opacity = Math.round(op * 1000) / 1000;
+  const sz = CNUM(raw.size, 0.7, 1.6);
+  if (sz !== null) out.size = Math.round(sz * 1000) / 1000;
+  if (typeof raw.haptics === 'boolean') out.haptics = raw.haptics;
+  if (raw.layout && typeof raw.layout === 'object' && !Array.isArray(raw.layout)) {
+    const layout = {};
+    for (const id of CONTROL_IDS) {
+      const e = raw.layout[id];
+      if (!e || typeof e !== 'object') continue;
+      const x = CNUM(e.x, 0, 1);
+      const y = CNUM(e.y, 0, 1);
+      if (x === null || y === null) continue;
+      const s = CNUM(e.s, 0.6, 1.8) ?? 1;
+      layout[id] = { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000, s: Math.round(s * 1000) / 1000 };
+    }
+    out.layout = layout;
+  }
+  return JSON.stringify(out).length <= 2048 ? out : null;
 }
 
 // ------------------------------------------------------------------ passwords (scrypt, per-user salt)
@@ -191,6 +224,7 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
     emailAddr: 3, // codes per address per 10 min
     profileView: 60, // profile cards per player per minute
     profileSave: 30, // public snapshot saves per player per hour
+    controlsSave: 60, // touch-control settings saves per player per hour
     login: Number(env.LOGIN_RATE) || 10, // password logins per IP and per email per 15 min
     register: Number(env.REGISTER_RATE) || 10, // email accounts per IP per hour
   };
@@ -469,6 +503,23 @@ export function createAccounts({ store: storeP, email, clientIp, log = console.l
       const clean = cleanPublicProfile(body?.profile);
       if (!clean) throw new HttpError(400, 'bad_profile');
       await getStore().setPublicProfile(me.id, clean);
+      return { ok: true };
+    },
+
+    /** this player's private touch-control settings (null when never saved) */
+    'GET /api/me/controls': async (req) => {
+      const me = await authed(req);
+      const c = await getStore().getControls(me.id);
+      return { controls: c ? cleanControls(c) : null };
+    },
+
+    /** save this player's touch-control settings (scheme, opacity, size, haptics, custom layout) */
+    'POST /api/me/controls': async (req, url, body) => {
+      const me = await authed(req);
+      limit(`csave:${me.id}`, RATE.controlsSave, 3600000);
+      const clean = cleanControls(body?.controls);
+      if (!clean) throw new HttpError(400, 'bad_controls');
+      await getStore().setControls(me.id, clean);
       return { ok: true };
     },
 

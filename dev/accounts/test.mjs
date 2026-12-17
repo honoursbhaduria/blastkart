@@ -432,6 +432,43 @@ async function main() {
     assert.equal(self.profile, null);
   });
 
+  await test('touch controls: save/load per account, validated + clamped, private', async () => {
+    const P = await newAcct(`Tc${tag}`);
+    const Q = await newAcct(`Td${tag}`);
+    assert.equal((await api('GET', '/api/me/controls')).status, 401);
+    assert.equal((await api('POST', '/api/me/controls', { body: { controls: { scheme: 'arrows' } } })).status, 401);
+    assert.equal((await api('GET', '/api/me/controls', { token: P.token })).body.controls, null);
+    for (const bad of ['nope', 5, null, [1, 2]]) {
+      const r = await api('POST', '/api/me/controls', { token: P.token, body: { controls: bad } });
+      assert.equal(r.status, 400);
+      assert.equal(r.body.error, 'bad_controls');
+    }
+    const raw = {
+      scheme: 'arrows', opacity: 0.05, size: 9, haptics: true, evil: '<x>',
+      layout: { steer: { x: 0.1, y: 0.8, s: 1.2 }, fire: { x: 1.5, y: -2, s: 5 }, drift: { x: 0.7, y: 0.85 }, hack: { x: 0.5, y: 0.5, s: 1 }, pause: 'x' },
+    };
+    assert.equal((await api('POST', '/api/me/controls', { token: P.token, body: { controls: raw } })).body.ok, true);
+    const got = (await api('GET', '/api/me/controls', { token: P.token })).body.controls;
+    assert.deepEqual(got, {
+      scheme: 'arrows', opacity: 0.3, size: 1.6, haptics: true,
+      layout: { steer: { x: 0.1, y: 0.8, s: 1.2 }, fire: { x: 1, y: 0, s: 1.8 }, drift: { x: 0.7, y: 0.85, s: 1 } },
+    });
+    const bogus = await api('POST', '/api/me/controls', { token: P.token, body: { controls: { scheme: 'wheel', opacity: 'a' } } });
+    assert.equal(bogus.status, 200); // object accepted, bad fields dropped
+    assert.deepEqual((await api('GET', '/api/me/controls', { token: P.token })).body.controls, {});
+    await api('POST', '/api/me/controls', { token: P.token, body: { controls: raw } });
+    assert.equal((await api('GET', '/api/me/controls', { token: Q.token })).body.controls, null); // per account
+    // never shown on profile cards
+    const again = await api('GET', '/api/me/controls', { token: P.token });
+    assert.equal(again.body.controls.scheme, 'arrows');
+    await api('POST', '/api/me/profile', { token: P.token, body: { profile: { level: 3 } } });
+    await api('POST', '/api/friends/request', { token: P.token, body: { gameId: Q.gameId } });
+    await api('POST', '/api/friends/accept', { token: Q.token, body: { gameId: P.gameId } });
+    const card = (await api('GET', `/api/players/profile?id=${P.gameId}`, { token: Q.token })).body.player;
+    assert.equal(JSON.stringify(card).includes('controls'), false);
+    assert.equal(JSON.stringify(card).includes('arrows'), false);
+  });
+
   await test('password: register, duplicate email, wrong password, login, generic errors, lockout', async () => {
     const addr = `pw.${tag}@Example.com`;
     const low = addr.toLowerCase();

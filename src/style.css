@@ -265,7 +265,7 @@ html.bk-touchdev input, html.bk-touchdev textarea { -webkit-user-select: text; u
    the boot shutter, the rotate guard, or the in-match HUD (it projects 3D points to real screen px and holds
    the touch pad, so it shrinks through its own em size below instead). Client-positioned layers stay unzoomed. */
 html.bk-scaled #ui > :not(.bk-hud):not(.bk-wh-layer),
-html.bk-scaled body > :not(#ui):not(#game):not(#bk-boot):not(#bk-rotate):not(script):not(style):not(.bk-tooltip):not(.rf-fixed):not(.bk-fps):not([style^="position:fixed"]) {
+html.bk-scaled body > :not(#ui):not(#game):not(#bk-boot):not(#bk-rotate):not(script):not(style):not(.bk-tooltip):not(.tce):not(.rf-fixed):not(.bk-fps):not([style^="position:fixed"]) {
   zoom: var(--ui-scale);
 }
 /* HUD: em-sized off the real visible height; below 720 it keeps shrinking instead of stopping at 10.5px */

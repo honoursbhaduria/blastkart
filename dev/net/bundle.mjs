@@ -17,7 +17,7 @@ const bundle = await rolldown({
     {
       name: 'stub-assets',
       resolveId(id) {
-        if (/\.(css|png|jpe?g|svg|glb|gltf|ktx2|hdr|webp|mp3|ogg|wav|woff2?)(\?.*)?$/.test(id)) return '\0stub:' + id;
+        if (/\.(css|png|jpe?g|svg|glb|gltf|ktx2|hdr|webp|mp3|ogg|wav|woff2?)(\?.*)?$/.test(id)) return '\0stub:' + id + '.js'; // .js: rolldown refuses ids that still end in .css
       },
       load(id) {
         if (id.startsWith('\0stub:')) return 'export default ""';
@@ -26,6 +26,6 @@ const bundle = await rolldown({
   ],
   transform: { define: { 'import.meta.env': '{"DEV":false}' } },
 });
-await bundle.write({ file: out, format: 'esm', sourcemap: true });
+await bundle.write({ file: out, format: 'esm', sourcemap: true, codeSplitting: false }); // one file: inline dynamic imports
 const r = spawnSync(process.execPath, ['--enable-source-maps', out, ...process.argv.slice(3)], { stdio: 'inherit' });
 process.exit(r.status ?? 1);

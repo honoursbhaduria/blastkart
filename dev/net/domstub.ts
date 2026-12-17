@@ -48,7 +48,7 @@ class El {
   }
 }
 if (!g.document) {
-  g.document = { createElement: (t: string) => new El(t.toUpperCase()), createElementNS: (_n: string, t: string) => new El(t), body: new El('BODY'), head: new El('HEAD'), addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], fonts: { load: async () => [] } };
+  g.document = { createElement: (t: string) => new El(t.toUpperCase()), createElementNS: (_n: string, t: string) => new El(t), body: new El('BODY'), head: new El('HEAD'), addEventListener() {}, querySelector: () => null, getElementById: () => null, documentElement: new El('HTML'), querySelectorAll: () => [], fonts: { load: async () => [] } };
   g.window = g;
   g.addEventListener = () => {};
   g.removeEventListener = () => {};
