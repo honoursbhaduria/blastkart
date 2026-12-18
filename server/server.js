@@ -410,9 +410,21 @@ class Room {
     // name + paint is a lobby convenience for versus guests; open rooms are full of default-named guests, so there
     // only the token (or the account) proves whose seat it is
     if (!key && !acct && this.versus) for (const [k, h] of this.held) if (!h.accountId && h.name === c.name && h.paint === c.look.paint) key = k;
-    if (!key) return false;
-    const h = this.held.get(key);
-    this.held.delete(key);
+    let h;
+    if (key) {
+      h = this.held.get(key);
+      this.held.delete(key);
+    } else {
+      // The hold ran out (a page reload plus pressing Play can take longer than SEAT_GRACE_MS), but the round still
+      // keeps this pilot's departed row: the same account or seat token takes that row back instead of entering as a
+      // second pilot with the same name and zeroed stats (the old row would sit in the results as LEFT).
+      for (const g of this.gone.values()) {
+        if (this.players.has(g.id)) continue;
+        if (acct ? g.accountId === acct : !g.accountId && typeof token === 'string' && token && g.token === token) h = g;
+      }
+      if (!h) return false;
+      key = h.token;
+    }
     if (this.players.has(h.id)) return false;
     c.id = h.id;
     c.token = key;
@@ -1071,6 +1083,11 @@ function hello(c, m, look) {
       if (c.player) {
         for (const h of r.held.values()) if (h.accountId === c.player.id) return enterRoom(c, r, undefined);
       } else if (tok && r.held.has(tok) && !r.held.get(tok).accountId) return enterRoom(c, r, tok);
+      // the hold ran out but this round still has their departed row: back into it rather than a fresh match
+      for (const g of r.gone.values()) {
+        if (r.players.has(g.id)) continue;
+        if (c.player ? g.accountId === c.player.id : tok && !g.accountId && g.token === tok) return enterRoom(c, r, c.player ? undefined : tok);
+      }
     }
     c.queued = true;
     c.queuedAt = now();
@@ -1362,6 +1379,7 @@ function onClose(c, code = 0) {
     room.gone.set(c.id, {
       id: c.id, name: c.name, look: c.look, team: c.team, kills: c.kills, deaths: c.deaths,
       score: c.score, dmg: c.dmg || 0, aliveMs: c.aliveMs, captures: c.captures, left: true,
+      token: c.token, accountId: c.player?.id ?? null, wasHost: false,
     });
   }
   room.hold(c);

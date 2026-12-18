@@ -294,7 +294,14 @@ try {
   F2c.close();
   await sleep(3600);
   const F2d = await new C('Effo', '#19d3ff').connect({ room: F1.welcome.room, token: F2.welcome.token });
-  ok(F2d.id !== f2id && (F2d.welcome.scores.find((r) => r.id === F2d.id)?.kills ?? 0) === 0, `ffa: after the grace the seat is gone (new id ${F2d.id}, fresh score)`);
+  // ...but the round still has their departed row: a reload slower than the grace (assets, pressing Play) takes it
+  // back rather than showing the same pilot twice in the results (one LEFT row + one fresh 0-score row)
+  ok(F2d.id === f2id && F2d.welcome.scores.find((r) => r.id === f2id)?.kills === 1, `ffa: after the grace the same pilot gets the round's row back (id ${F2d.id}, ${JSON.stringify(F2d.welcome.scores.find((r) => r.id === F2d.id))})`);
+  ok(F2d.welcome.scores.filter((r) => r.name === 'Effo').length === 1 && !F2d.welcome.scores.some((r) => r.left), `ffa: no duplicate / LEFT row for a returning pilot (${F2d.welcome.scores.map((r) => r.name + (r.left ? ' LEFT' : ''))})`);
+  // a different guest (no token) with the same name does not get that row
+  const Imp = await new C('Effo', '#19d3ff').connect({ room: F1.welcome.room, join: true });
+  ok(Imp.id !== f2id && Imp.name !== undefined, 'ffa: a tokenless guest with the same name is a new pilot');
+  Imp.close();
   // pressing Play (matchmaking queue) with the token of a held seat goes back to that seat, not into a new room
   const Q = await new C('Quee', '#aabbcc').connect({ room: F1.welcome.room, join: true });
   Q.close();
