@@ -87,9 +87,9 @@ const KEY = 'bka.settings.v1';
   for (const mb of [0, 0.5, 1]) {
     for (const [sk, boost] of [[0, false], [0.7, true], [1, false]] as [number, boolean][]) {
       const f = chaseFraming(mb, sk, boost, 1, d);
-      const dist = 5.9 + mb * 0.95 + sk * (0.5 - mb * 0.15) + (boost ? 0.35 : 0);
-      const height = 2.55 + mb * 1.0 + sk * 0.2;
-      const fov = 62 + mb * 3 + sk * (5 - mb * 2) + (boost ? 4 - mb : 0);
+      const dist = 5.9 - mb * 0.9 + sk * (0.5 - mb * 0.1) + (boost ? 0.35 : 0);
+      const height = 2.55 + mb * 0.25 + sk * 0.2;
+      const fov = 62 + mb * 1 + sk * (5 - mb * 2) + (boost ? 4 - mb : 0);
       ok(`default framing mob=${mb} speed=${sk} boost=${boost}`, near(f.dist, dist) && near(f.height, height) && near(f.fov, fov));
     }
   }

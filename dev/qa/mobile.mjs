@@ -3,7 +3,7 @@
 //   - touch controls: every visible control >= MIN_TAP px, inside the safe viewport, no control overlapping another
 //     control or a HUD panel
 //   - HUD weight: share of the screen covered by HUD panels (board, timer, item, minimap, ...)
-//   - framing: share of the screen height the player's kart takes (too close = "world too big")
+//   - framing: share of the screen height the player's kart takes (phones sit close so the kart reads big)
 //   - frame time of a short drive (smoothness proxy; SwiftShader is slow, compare runs, not absolute numbers)
 //   - both control schemes (joystick, arrows) and the layout editor (opens, drag moves a control, saves)
 // Screenshots -> $QA_SHOTS/mobile-<device>-<scheme>.png ; results -> $QA_SHOTS/mobile-results.json
@@ -172,7 +172,7 @@ for (const id of pick) {
       check(tag, 'touch controls: size / on-screen / no overlap', g.issues.length === 0, g.issues.join('; '));
       const sizes = g.ctl.map((c) => `${c.id}:${Math.round(Math.min(c.r.w, c.r.h))}`).join(' ');
       check(tag, 'HUD covers <= 22% of the screen', g.hudCover <= 0.22, `${(g.hudCover * 100).toFixed(1)}% · controls ${sizes}`);
-      if (f) check(tag, 'kart framed at 16-30% of screen height', f.kartH >= 0.16 && f.kartH <= 0.3, `kartH ${(f.kartH * 100).toFixed(1)}% kartW ${(f.kartW * 100).toFixed(1)}% camDist ${f.camDist} fov ${f.fov}`);
+      if (f) check(tag, 'kart framed at 20-36% of screen height', f.kartH >= 0.2 && f.kartH <= 0.36, `kartH ${(f.kartH * 100).toFixed(1)}% kartW ${(f.kartW * 100).toFixed(1)}% camDist ${f.camDist} fov ${f.fov}`);
     }
     // small fixed buttons: thumb-sized
     const pz = await page.evaluate(() => { const r = document.querySelector('.bk-touch .tc-pause')?.getBoundingClientRect(); return r ? Math.min(r.width, r.height) : 0; });
@@ -183,7 +183,8 @@ for (const id of pick) {
       m.paused = true;
       m.stuckHinted = true;
       await new Promise(r => setTimeout(r, 600));
-      const h = document.querySelector('.bk-touch .tc-reset')?.getBoundingClientRect().height ?? 0;
+      // layout height: the pop-in scale never advances in headless Chrome while the paused match renders no frames
+      const h = (document.querySelector('.bk-touch .tc-reset'))?.offsetHeight ?? 0;
       m.stuckHinted = false;
       return h;
     });

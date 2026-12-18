@@ -286,18 +286,18 @@ export function openAssetPanel(onChange?: () => void): PopupHandle {
 
 /** Once per session on the home screen: a player without the pack (or with an outdated one) gets the offer. */
 let alerted = false;
-export async function maybeOfferPack(onChange?: () => void) {
+export async function maybeOfferPack(signal: AbortSignal, onChange?: () => void) {
   if (alerted) return;
-  alerted = true;
   const s = await packStatus();
-  if (!s.available || s.state === 'ready') return;
+  if (signal.aborted || alerted || !s.available || s.state === 'ready') return;
   try {
     const later = Number(localStorage.getItem(LATER_KEY) ?? 0);
     if (later && Date.now() - later < 3 * 864e5) return; // "Later": ask again in 3 days
   } catch {
     /* storage blocked */
   }
-  notify({
+  alerted = true;
+  const offer = notify({
     title: s.state === 'update' ? 'Game assets update' : 'Download game assets',
     eyebrow: 'Smooth matches',
     body: `${mb(s.missing)}, once. Load maps, karts, helmets and gear previews from this device.`,
@@ -317,4 +317,6 @@ export async function maybeOfferPack(onChange?: () => void) {
       },
     ],
   });
+  // This persistent home-screen offer must never cover the controls or Back to lobby.
+  signal.addEventListener('abort', () => offer.close(), { once: true });
 }

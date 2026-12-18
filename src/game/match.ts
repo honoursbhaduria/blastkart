@@ -34,6 +34,9 @@ import { FINISHES, HELMET_DESIGNS, LIVERIES, RIMS, SUITS, VISORS, activeItems } 
 import type { ModeContext } from './modes/types';
 import { PingHud } from '../ui/pingHud';
 
+/** how long a mid-match drop keeps trying to take its seat back: inside the server's 15 s seat hold (SEAT_GRACE_MS) */
+const REJOIN_WINDOW_MS = 14000;
+
 const BOT_NAMES = [
   'Vortex', 'Rook', 'Kestrel', 'Blitz', 'Nova', 'Havoc', 'Sable', 'Torque', 'Jinx', 'Ronin', 'Piston', 'Mako',
   'Cinder', 'Wraith', 'Gauge', 'Ember',
@@ -893,13 +896,23 @@ export class Match {
     const net = this.o.online!.net;
     this.rejoining = true;
     this.hud.toast('RECONNECTING…', { size: 'normal', tone: 'warn' });
-    for (let i = 0; i < 3; i++) {
-      await new Promise((r) => setTimeout(r, 500 + i * 1500));
+    // Keep trying for the whole time the server holds the seat (SEAT_GRACE_MS, 15 s), with room for a slow link:
+    // three short 5 s tries used to give up early on a laggy phone and the last one landed after the seat expired.
+    const deadline = performance.now() + REJOIN_WINDOW_MS;
+    for (let i = 0; performance.now() < deadline - 1000; i++) {
+      await new Promise((r) => setTimeout(r, i === 0 ? 500 : 1000));
       if (this.over) return;
+      const left = deadline - performance.now();
+      if (left < 1000) break;
       try {
-        await net.connect(this.player.name || 'Pilot', this.player.look, code, { join: true, timeoutMs: 5000 });
+        await net.connect(this.player.name || 'Pilot', this.player.look, code, { join: true, timeoutMs: Math.min(8000, left) });
         if (this.over) return;
-        if (net.id !== myId || net.match?.phase !== 'playing') break; // seat lost / the match ended meanwhile
+        if (net.id !== myId || net.match?.phase !== 'playing') {
+          // seat lost / the match ended meanwhile. A fresh seat would sit in the room as a kart nobody drives
+          // (and a second results row with this name): give it back.
+          net.disconnect();
+          break;
+        }
         this.rejoining = false;
         this.timeLeft = net.phaseTimeLeft();
         // quick play: someone else drives the bots since the drop (or they came back to this client)

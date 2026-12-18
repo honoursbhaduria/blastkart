@@ -14,6 +14,13 @@ const P = (s) => { problems.push(s); };
 
 for (const round of rounds) {
   const U = all.map((s) => s.filter((d) => d.round === round && d.me && d.phase === 'playing'));
+  // A browser deliberately closed in round one has neither an end-of-match sample nor a results screen.
+  const left = new Map();
+  if (round === 1) for (let i = 0; i < N; i++) {
+    const path = `${DIR}/u${i}-left.json`;
+    if (existsSync(path)) left.set(i, JSON.parse(readFileSync(path, 'utf8')));
+  }
+  const expected = N - left.size;
   const byId = new Map();
   U.forEach((s, i) => { for (const d of s) { if (!byId.has(d.me.id)) byId.set(d.me.id, { i, s: [] }); } });
   U.forEach((s, i) => { for (const d of s) byId.get(d.me.id).s.push(d); });
@@ -60,16 +67,17 @@ for (const round of rounds) {
   // score agreement at the end of the round: every viewer's last rows vs the owner's
   const scoreLines = [];
   for (const [id, o] of byId) {
+    if (left.has(o.i)) continue;
     const own = o.s[o.s.length - 1].me;
     const seen = [];
-    U.forEach((s, i) => { if (i === o.i || !s.length) return; const k = s[s.length - 1].k.find((x) => x.id === id); if (k) seen.push(`${k.kills}/${k.deaths}/${k.score}`); });
+    U.forEach((s, i) => { if (i === o.i || left.has(i) || !s.length) return; const k = s[s.length - 1].k.find((x) => x.id === id); if (k) seen.push(`${k.kills}/${k.deaths}/${k.score}`); });
     const mine = `${own.kills}/${own.deaths}/${own.score}`;
     const diff = seen.filter((x) => x !== mine).length;
     agg.scoreN += seen.length; agg.scoreBad += diff;
     scoreLines.push(`${own.name}:${mine}${diff ? ` (differs on ${diff} screens: ${[...new Set(seen)].join(',')})` : ''}`);
   }
-  const teams = U.filter((s) => s.length).map((s) => (s[s.length - 1].teams ?? []).join('-'));
-  console.log(`K/D/score at the end -> ${scoreLines.join('  ')}`);
+  const teams = U.filter((s, i) => !left.has(i) && s.length).map((s) => (s[s.length - 1].teams ?? []).join('-'));
+  console.log(`K/D/score in the last live samples -> ${scoreLines.join('  ')}`);
   console.log(`team score on each screen: ${teams.join('  ')}`);
   console.log(`hidden while owner alive ${agg.hidden}/${agg.hiddenN}   drawn alive while owner dead ${agg.zombie}/${agg.zombieN} (${((100 * agg.zombie) / Math.max(1, agg.zombieN)).toFixed(0)}%)`);
   console.log(`worst tilt of a live kart ${agg.tiltWorst.toFixed(0)}deg (${agg.tiltWho});  tilt at the end: ${Object.entries(tiltEnd).map(([n, a]) => `${n} ${Math.max(...a).toFixed(0)}`).join(', ')}`);
@@ -136,11 +144,20 @@ for (const round of rounds) {
   const norm = (rows) => rows.map((r) => `${r.name.replace(/ (You|Bot)$/, '')}|ko${r.ko}|dmg${r.dmg}|w${r.wrecked}|s${r.score}`).sort().join(' ; ');
   const groups = new Map();
   R.forEach((rows, i) => { if (!rows) return; const k = norm(rows); groups.set(k, [...(groups.get(k) ?? []), i]); });
-  console.log(`results screens captured: ${R.filter(Boolean).length}/${N}; distinct tables: ${groups.size}`);
+  for (let i = 0; i < N; i++) {
+    if (left.has(i)) continue;
+    if (!R[i]?.length) P(`round ${round}: u${i} has no result rows`);
+    for (const player of left.values()) {
+      const rows = R[i]?.filter(row => row.name === player.name + ' Left') ?? [];
+      if (rows.length !== 1 || Number(rows[0].ko) < player.kills || Number(rows[0].wrecked) < player.deaths)
+        P(`round ${round}: u${i} lost the departed row or stats for ${player.name}`);
+    }
+  }
+  console.log(`results screens captured: ${R.filter(Boolean).length}/${expected}; distinct tables: ${groups.size}`);
   for (const [k, who] of groups) console.log(`  users ${who.join(',')}: ${k}`);
   R.forEach((rows, i) => { if (!rows) return; const me = rows.find((r) => r.me); const own = U[i][0]?.me.name; if (me && own && me.name.replace(/ You$/, '') !== own) console.log(`  u${i}: own row "${me.name}" vs in-match name "${own}"`); });
   if (groups.size > 1) P(`round ${round}: results tables differ (${groups.size} versions)`);
-  if (R.filter(Boolean).length < N) P(`round ${round}: only ${R.filter(Boolean).length}/${N} users reached a results screen`);
+  if (R.filter(Boolean).length < expected) P(`round ${round}: only ${R.filter(Boolean).length}/${expected} users reached a results screen`);
 }
 // errors + harness log lines worth reading
 console.log('\n================ errors / events');
@@ -148,6 +165,9 @@ for (let i = 0; i < N; i++) {
   const f = `${DIR}/u${i}-errs.json`;
   if (existsSync(f)) { const e = JSON.parse(readFileSync(f, 'utf8')); if (e.page.length || e.console.length) { console.log(`u${i} page errors ${e.page.length}, console errors ${e.console.length}: ${[...e.page, ...e.console].slice(0, 3).join(' | ').slice(0, 400)}`); if (e.page.length) P(`u${i}: ${e.page.length} uncaught page errors`); } }
   const lf = `${DIR}/u${i}.log`;
-  if (existsSync(lf)) for (const l of readFileSync(lf, 'utf8').split('\n')) if (/REFRESH|DROP|after|rejoin|CRASH|timed out|timeout|no results|not all|server name/.test(l)) console.log(`u${i} ${l}`);
+  if (existsSync(lf)) for (const l of readFileSync(lf, 'utf8').split('\n')) if (/REFRESH|DROP|after|rejoin|CRASH|timed out|timeout|no results|not all|server name|back to lobby/.test(l)) {
+    console.log(`u${i} ${l}`);
+    if (/CRASH|back to lobby clicked: false/.test(l)) P(`u${i}: ${l}`);
+  }
 }
 console.log('\n================ PROBLEMS: ' + (problems.length ? '\n- ' + problems.join('\n- ') : 'none found by these checks'));

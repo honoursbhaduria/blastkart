@@ -33,16 +33,16 @@ export function cameraTuning(s: { camDist?: number; camFov?: number; shake?: num
 
 /**
  * Chase framing for a phone weight `mb` (0 desktop .. 1 phone), speed 0..1, boost, death-cam zoom and the
- * player's camera prefs. Phones (mb=1) sit further back and higher, looking further down the road, so the kart
- * is ~1/5 of the screen height in the lower third; they get a little wider base FOV but less speed widening
- * (the landscape aspect is already very wide). The prefs multiply distance + height and add to the FOV.
+ * player's camera prefs. Phones (mb=1) sit closer and a touch higher than desktop, so the kart reads large
+ * on a small screen (players found the old pulled-back phone framing too far away); less speed widening
+ * because the landscape aspect is already very wide. The prefs multiply distance + height and add to the FOV.
  */
 export function chaseFraming(mb: number, speedK: number, boosting: boolean, zoom: number, p: CameraTuning) {
   const z = zoom * p.dist;
   return {
-    dist: (5.9 + mb * 0.95 + speedK * (0.5 - mb * 0.15) + (boosting ? 0.35 : 0)) * z,
-    height: (2.55 + mb * 1.0 + speedK * 0.2) * z,
-    fov: 62 + mb * 3 + speedK * (5 - mb * 2) + (boosting ? 4 - mb : 0) + p.fov,
+    dist: (5.9 - mb * 0.9 + speedK * (0.5 - mb * 0.1) + (boosting ? 0.35 : 0)) * z,
+    height: (2.55 + mb * 0.25 + speedK * 0.2) * z,
+    fov: 62 + mb * 1 + speedK * (5 - mb * 2) + (boosting ? 4 - mb : 0) + p.fov,
   };
 }
 
@@ -176,17 +176,16 @@ export class ChaseCamera {
     // Springs act on the OFFSET from the kart, not on world position: a spring chasing a moving
     // target trails it by ~2v/omega (≈5 m at top speed), which made the kart shrink away when fast.
     // Here the camera rides with the kart and only the framing eases, so distance is stable at any speed.
-    // phones (mob=1): further back and higher, looking further down the road, so the kart is ~1/5 of the
-    // screen height and sits in the lower third instead of filling half a small screen
+    // phones (mob=1): closer than desktop so the kart stays big and readable on a small screen
     const mb = this.mob;
     const fr = chaseFraming(mb, speedK, boosting, this.zoom, this.prefs);
     const dist = fr.dist;
     const height = fr.height;
     this.tmpOff.set(-fx * dist, height, -fz * dist);
     // while orbiting (kill cam) frame the kart itself rather than the road ahead of it
-    const ahead = (3.5 + mb * 2.5 + speedK * (2 + mb)) * (this.orbitRate !== 0 || this.orbit !== 0 ? 0.15 : 1);
+    const ahead = (3.5 + mb * 1.2 + speedK * (2 + mb * 0.5)) * (this.orbitRate !== 0 || this.orbit !== 0 ? 0.15 : 1);
     const kf = k.forward();
-    this.tmpLook.set(kf.x * ahead, 0.9 + mb * 0.3, kf.y * ahead);
+    this.tmpLook.set(kf.x * ahead, 0.9 + mb * 0.1, kf.y * ahead);
 
     if (this.first) {
       this.off.copy(this.tmpOff);

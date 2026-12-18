@@ -355,6 +355,8 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
   };
 
   // ---------------------------------------------------------------- profile + wallet
+  const offerLifetime = new AbortController();
+  let offerTimer = 0;
   let firstDraw = true;
   let sideReady = false;
   const drawProfile = () => {
@@ -393,7 +395,9 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     if (sideReady) drawSide();
     if (sideReady && !panelOf('profile').hidden) drawProfSheet();
     // first time the home screen shows: offer the asset pack to a player who does not have it (once a session)
-    if (firstDraw) setTimeout(() => void maybeOfferPack(() => void refreshPackButton(q('.ld-pack'))), 2500);
+    if (firstDraw) offerTimer = window.setTimeout(() => {
+      void maybeOfferPack(offerLifetime.signal, () => void refreshPackButton(q('.ld-pack')));
+    }, 2500);
     firstDraw = false;
   };
 
@@ -1673,6 +1677,8 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
 
 
   return () => {
+    clearTimeout(offerTimer);
+    offerLifetime.abort();
     chalView?.destroy();
     sheet?.close();
     clearInterval(pingTimer);

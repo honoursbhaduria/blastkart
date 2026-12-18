@@ -174,6 +174,7 @@ try {
   }
   if (!QUICK) log('in room', code, 'id', await p.evaluate(() => window.__game.net.id), 'server name', await p.evaluate(() => window.__game.net.room.players.find((x) => x.id === window.__game.net.id)?.name));
 
+  let previousRound = -1;
   for (let round = 1; round <= MATCHES; round++) {
     if (!QUICK) {
       // ---- lobby: round 1 nobody readies (everyone-ready auto-starts the room before the rest arrive): the host
@@ -181,15 +182,20 @@ try {
       await p.waitForFunction(() => { const ph = window.__game.net?.match?.phase; return ph === 'lobby' || ph === 'countdown' || ph === 'playing'; }, null, { timeout: 120000 }).catch(() => log('lobby wait timed out'));
       await sleep(1200);
       if (round > 1) await p.evaluate(() => window.__game.net?.match?.phase === 'lobby' && window.__game.net.setReady(true));
-      if (idx === 0) {
+      if (idx === 0 && round === 1) {
         await p.waitForFunction((n) => { const r = window.__game.net.room; return r && r.players.filter((x) => !x.bot).length >= n && window.__game.net.match?.phase === 'lobby'; }, N, { timeout: 180000 }).catch(() => log('not all in the lobby'));
         await sleep(3000);
         log(`round ${round} roster`, JSON.stringify(await p.evaluate(() => window.__game.net.room.players.map((x) => `${x.id}:${x.name}:${x.team}:${x.ready ? 'R' : '-'}`))));
         await p.evaluate(() => window.__game.net.startRoom());
       }
     }
-    await p.waitForFunction(() => window.__game.match && window.__game.net?.match?.phase === 'playing', null, { timeout: 240000 });
-    log(`round ${round}: match started`);
+    await p.waitForFunction((previous) => {
+      const g = window.__game;
+      return g.match && g.match.phase !== 'ended' && g.net?.match?.phase === 'playing' &&
+        g.net.match.round > previous && !document.querySelector('.rs3-tr');
+    }, previousRound, { timeout: round === 1 ? 300000 : 120000 }); // round 1: the host waits up to 180 s for every joiner
+    previousRound = await p.evaluate(() => window.__game.net.match.round);
+    log(`round ${round}: match started (server round ${previousRound})`);
     await install(p);
     const t0 = Date.now();
     let shots = 0, reloaded = false, dropped = false, outSince = 0, rejoinTries = 0;
@@ -253,6 +259,8 @@ try {
       // rematch: "Back to lobby" on the results screen, like every player does
       const ok = await p.click('[data-a="again"]', { timeout: 15000 }).then(() => true).catch(() => false);
       log('back to lobby clicked:', ok);
+      if (!ok) throw new Error('Back to lobby was blocked');
+      await p.waitForSelector('.rs3-tr', { state: 'detached', timeout: 15000 });
     }
   }
   writeFileSync(`${DIR}/u${idx}-errs.json`, JSON.stringify({ page: p.errs.page, console: p.errs.console.slice(0, 40), failed: p.errs.failed.slice(0, 20) }, null, 1));
