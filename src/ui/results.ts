@@ -205,7 +205,7 @@ export function showResults(
     return `<div class="rs3-tr${k.id === playerId ? ' me' : ''}" data-pos="${pos}" data-score="${k.score}" data-ko="${k.kills}" data-dmg="${Math.round(s.damage)}" data-wrecked="${k.deaths}">
       <span class="pos">${pos}</span>
       <span class="c" style="background:${typeof tm === 'number' && tm >= 0 ? teamCol(tm) : kartColor(k)}"></span>
-      <span class="nm">${esc(k.name)}${k.id === playerId ? ' <em>You</em>' : k.isBot ? ' <em class="bot">Bot</em>' : ''}</span>
+      <span class="nm">${esc(k.name)}${k.id === playerId ? ' <em>You</em>' : k.isBot ? ' <em class="bot">Bot</em>' : k.leftMatch ? ' <em class="bot">Left</em>' : k.netAway ? ' <em class="bot">Offline</em>' : ''}</span>
       <span>${k.kills}</span><span>${fmtN(s.damage)}</span><span>${k.deaths}</span><span class="sc">${k.score}</span></div>`;
   };
 

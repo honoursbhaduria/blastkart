@@ -19,18 +19,20 @@ import { showMainMenu, type MainMenuHandle, type PlayMode } from './ui/menu';
 import { showResults, type ResultsReward } from './ui/results';
 import { showPause } from './ui/pause';
 import { rank } from './ui/hud';
+import { setTouchMatchProbe } from './ui/touch';
 import { addCoins, addXp, CHALLENGE_POOL, equippedVictory, getProfile, recordMatch, WEEKLY_POOL } from './ui/profile';
 import { toastChallenges } from './ui/challengeToast';
 import { notify, callout, NOTIFY_ICONS, type NotifyKind, type NotifyOpts } from './ui/notify';
-import { reloadIfStale } from './buildCheck';
+import { qaUnlocked, reloadIfStale } from './buildCheck';
+import { initAssetPack } from './ui/assetPack';
 import { applyGfxTier, loadSettings, lookFromSettings, saveSettings, type Settings } from './settings';
-import { NetClient, RemoteKartSync, type RoomConfig, type VersusModeId } from './net/client';
+import { NetClient, RemoteKartSync, serverAwake, type RoomConfig, type VersusModeId } from './net/client';
 import type { Controls } from './input';
 import { flushInvites, hasPendingInvites, initAccount } from './net/account';
 import { initAppMode } from './ui/appmode';
 import { showMatchmaking, type MatchmakingHandle } from './ui/matchmaking';
 import { attachLobbyInvite, toastInvitesSent } from './ui/friends';
-import { applyGfx, countFrame, fpsFloor, gfx, initGfx, onFpsFloor, onGfx, probeAutoFps } from './gfx';
+import { applyGfx, countFrame, fpsFloor, gfx, initGfx, onFpsFloor, onGfx } from './gfx';
 import { applyHudPrefs } from './ui/hudPrefs';
 import { FX } from './game/fx';
 import { prewarmMatch } from './game/prewarm';
@@ -79,6 +81,8 @@ window.addEventListener('bka:sfx', (e) => {
 window.addEventListener('bka:audio', (e) => audio.applySettings((e as CustomEvent<Settings | undefined>).detail ?? settings));
 
 let match: Match | null = null;
+// the touch pad's RESET button / dead state follow the running match (no test hook needed for that)
+setTouchMatchProbe(() => match);
 let menu: MainMenuHandle | null = null;
 let closeOverlay: (() => void) | null = null;
 let net: NetClient | null = null;
@@ -138,7 +142,6 @@ function openMenu() {
       }),
     onJoinRoom: (code, s) => start('online', s, code.trim().toUpperCase(), undefined, { join: true }),
   });
-  probeAutoFps(3000);
 }
 
 /** keepNet: back to a versus room lobby on the same connection (rematch) */
@@ -242,6 +245,15 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
     }
     try {
       const look = lookFromSettings(s); // equipped body merged with its own saved look
+      // A free-tier game server sleeps when nobody plays and needs 30-60 s to wake: longer than any connect timeout.
+      // The first player after a quiet spell got "No answer from server" on Create / Join, or was dropped into a
+      // solo match from Play. Wait for it (with a note) instead; offline devices skip straight to the normal error.
+      if (navigator.onLine !== false && !(await serverAwake(2500))) {
+        toastGlobal('Waking the server', 'info', { body: 'First match after a quiet spell. This can take up to a minute', icon: NOTIFY_ICONS.signal });
+        const t0 = performance.now();
+        while (performance.now() - t0 < 75000 && seq === startSeq && !cancelled && !(await serverAwake(4000))) await new Promise((r) => setTimeout(r, 2000));
+        if (cancelled) throw new Error('cancelled');
+      }
       // the queue wait (10 s) plus a sleeping free-tier server waking up
       const res = await n.connect(s.name || 'Pilot', look, room || undefined, { create, join: opts.join, queue: !explicit, timeoutMs: explicit ? 8000 : 45000 });
       if (mm && seq === startSeq) await mm.done();
@@ -427,7 +439,6 @@ async function start(mode: PlayMode, s: Settings, room?: string, create?: RoomCo
   }
   if (stale() || match !== m) return null;
   warming = null;
-  probeAutoFps(4000);
   // reveal once the first frame of the match has been drawn: the picture dissolves into the live flyover
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
@@ -463,7 +474,9 @@ function finish(m: Match) {
   if (finished.has(m)) return;
   finished.add(m);
   // versus room: stay connected; the server returns the room to its lobby and "Race again" goes back there
-  const ranked = m.runner ? m.runner.rank(m.karts) : rank(m.karts);
+  // players who left during the round are still ranked: their KOs and damage count
+  const board = m.departed.length ? [...m.karts, ...m.departed] : m.karts;
+  const ranked = m.runner ? m.runner.rank(board) : rank(board);
   const pos = ranked.indexOf(m.player);
   const p = m.player;
   let boost = 1;
@@ -577,7 +590,9 @@ function finish(m: Match) {
         // online: damage is the server's tally (victim-reported), the same on every player's results screen
         stats: (k) => {
           const s = st ? st.of(k) : undefined;
-          return s && k.netDmg !== undefined ? { ...s, damage: k.netDmg } : s;
+          return s && k.netDmg !== undefined
+            ? { ...s, damage: k.netDmg, alive: k.netAliveSeconds ?? s.alive, captures: k.netCaptures ?? s.captures }
+            : s;
         },
         reward,
         lobby: !!vsNet?.connected,
@@ -839,8 +854,11 @@ window.addEventListener('resize', () => {
   match?.chase.resize(window.innerWidth / window.innerHeight);
 });
 
-// test hooks for automated screenshots
-(window as any).__game = {
+// Test hooks for the automated browser tests (dev/qa). They hand out the live match and `give(item)`, so on the
+// public site they were a cheat console: anyone could type __game.give('rocket'). Now: always in dev; on a
+// production build only when the page is opened with ?qa=<key> and the key's SHA-256 matches the hash baked into
+// the build (VITE_QA_KEY_HASH, set in the host's env; no hash = no hooks at all).
+const testHooks = {
   look,
   get match() {
     return match;
@@ -863,6 +881,8 @@ window.addEventListener('resize', () => {
   /** plays victory animation `id` (default: equipped) on the current match; resolves when it ends */
   victory: (id?: string) => match?.playVictory(id ?? equippedVictory()),
 };
+if (import.meta.env.DEV) (window as any).__game = testHooks;
+else void qaUnlocked().then((ok) => ok && ((window as any).__game = testHooks));
 
 let last = performance.now();
 function frame(now: number) {
@@ -893,6 +913,7 @@ requestAnimationFrame(frame);
 
 openMenu();
 initAppMode(); // phones: fullscreen on first tap, landscape lock, home-screen hint
+initAssetPack(); // game asset pack: service worker + current fingerprints (src/ui/assetPack.ts)
 initAccount(); // stored account: verify it, open the friends / invites socket
 // boot splash: count the brand fonts, then lights out once the menu has had a frame to paint
 bootProgress(1, 3);

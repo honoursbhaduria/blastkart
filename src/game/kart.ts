@@ -200,12 +200,18 @@ export class Kart {
   id = 0;
   name = '';
   isBot = false;
+  /** online: this player left during the round (kept for the scoreboard / results, no longer on the track) */
+  leftMatch = false;
+  /** online: this player's game is not running (tab hidden); shown as AWAY, the attackers report hits on it */
+  netAway = false;
   hp = 100;
   alive = true;
   respawnTimer = 0;
   kills = 0;
   /** online: damage dealt per the server's tally (score rows); undefined offline / older server */
   netDmg?: number;
+  netAliveSeconds?: number;
+  netCaptures?: number;
   deaths = 0;
   score = 0;
   item: import('./items').ItemId | null = null;

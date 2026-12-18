@@ -4,7 +4,7 @@ import { DEFAULT_BLOOM, type Look } from './render';
 import { gfx, slimTexturesForLow } from '../gfx';
 import { ChaseCamera, cameraTuning } from './camera';
 import { Flyover } from './flyover';
-import { findBases } from './modes/common';
+import { findBases, setTeam } from './modes/common';
 import { Kart, type KartLook } from './kart';
 import { BODIES, RIM_COLORS } from './cosmetics';
 import { FX } from './fx';
@@ -25,6 +25,8 @@ import { readControls, type Controls } from '../input';
 import { HELMETS, PAINTS, type Settings, lookFromSettings } from '../settings';
 import type { NetClient, RemoteKartSync } from '../net/client';
 import { driveRemotes, remoteDown } from '../net/remoteLife';
+import { netSpawnSlot } from '../net/spawn';
+import type { CoreEvent, CoreState, ScoreRow } from '../net/protocol';
 import { getMode, ModeRunner, teamOf } from './modes';
 import { VictoryShow } from './victory';
 import { ChargeMeter, DamageNumbers, HitMarker, ItemRoulette, LockReticle, ThreatIndicator } from './weaponHud';
@@ -206,13 +208,45 @@ export class Match {
   readonly medals = new Map<string, number>();
   /** life streak per kart (kill feed tag); reset when that kart is knocked out */
   private lifeKOs = new Map<Kart, number>();
+  /** online: players who left during this round (off the track, still on the scoreboard and the results) */
+  departed: Kart[] = [];
   /** online: damage taken by karts this client is authoritative for, per attacker, not yet reported */
-  private dmgOut = new Map<string, { a: number; v: number; d: number }>();
+  /** `by`: sent by the attacker (hits on an away player), else by the victim */
+  private dmgOut = new Map<string, { a: number; v: number; d: number; by?: number }>();
   private dmgFlushT = 0;
   /** online: a dropped socket is being rejoined (close events of failed tries are ours) */
   private rejoining = false;
   /** dispose() ran: async work must not touch this match any more */
   private gone = false;
+  /** A hidden player stays hittable. The server owns HP until this tab resumes. */
+  private away = false;
+  /** applying a knock-out the server decided while I was away (not reported back) */
+  private awayKO = false;
+  /** closing / reloading the page: the last hits still go out */
+  private onPageHide = () => this.flushDamage();
+  private awayTimer = 0;
+  private onVisibility = () => {
+    const net = this.o.online?.net;
+    if (!net || this.over) return;
+    clearTimeout(this.awayTimer);
+    if (document.hidden) {
+      // a quick glance at another tab is not "away" (timers still run in a hidden tab, about once a second)
+      this.awayTimer = window.setTimeout(() => {
+        if (!document.hidden || this.over || this.phase !== 'playing') return;
+        this.away = true;
+        this.flushDamage();
+        net.sendState(this.player, true, undefined, true);
+      }, 1500);
+    } else if (this.away) {
+      this.away = false;
+      const P = this.player;
+      if (P.alive) {
+        P.invulnTime = Math.max(P.invulnTime, 2);
+        P.vel.set(0, 0);
+      }
+      net.sendState(P, true);
+    }
+  };
   private get over() {
     return this.phase === 'ended' || this.gone;
   }
@@ -335,7 +369,18 @@ export class Match {
       charge: new ChargeMeter(wl),
     };
     this.wireEvents();
-    if (o.online) this.wireNet();
+    if (o.online) {
+      this.wireNet();
+      window.addEventListener('pagehide', this.onPageHide);
+      // free-for-all: my own start spot from what every player shares (id, room, round), not a local shuffle
+      // (team modes place by side in the mode's setup)
+      if (!o.online.versus) {
+        const sp = this.netSpawn(o.online.net.id);
+        this.player.spawn(sp.x, sp.z, sp.yaw);
+        this.player.applyVisuals();
+      }
+      document.addEventListener('visibilitychange', this.onVisibility);
+    }
 
     // game mode (created after wireEvents: the runner wraps the weapon callbacks)
     this.hudLayer = document.createElement('div');
@@ -357,6 +402,20 @@ export class Match {
     this.runner = new ModeRunner(getMode(o.online && !o.online.versus ? 'ffa' : settings.mode), ctx);
     if (o.online) {
       this.pingHud = new PingHud(o.ui, o.online.net);
+      // crates: the server's (weapons.netCrates). My karts report what they break; everyone hides / restores on its word.
+      {
+        const net = o.online.net;
+        this.weapons.netCrates = {
+          mine: (k) => k === this.player || this.isLocalNetBot(k),
+          taken: (i, k) => net.sendEvent({ type: 'pickup', crateIndex: i }, k === this.player ? undefined : k.id),
+        };
+        this.weapons.restoreCrates(net.welcome?.taken ?? []);
+        this.unsub.push(
+          net.on('crate', (m) => {
+            this.weapons.netCrate(m.index, m.taken, m.denied ? undefined : m.by);
+          }),
+        );
+      }
       const tm = this.runner.mode as { netScored?: boolean; onNetCapture?: (k: Kart) => void; setNetScore?(s: readonly number[]): void };
       if (o.online.versus && tm.setNetScore) {
         const net = o.online.net;
@@ -366,9 +425,34 @@ export class Match {
           else if (this.isLocalNetBot(k)) net.sendEvent({ type: 'cap' }, k.id);
         };
         tm.setNetScore(net.room?.teams ?? net.welcome?.teams ?? [0, 0]);
+        // Capture the Core: the server owns the cores. This game only asks for what its own karts do (the player,
+        // and the bots it drives as room host) and shows the server's answer, like every other player's game.
+        const fm = this.runner.mode as { netCore?: unknown; applyNetCores?(c: readonly CoreState[]): void };
+        if (fm.applyNetCores) {
+          // only once the server shows it owns the cores (its match start / welcome carries them): an older server
+          // never sends any, and then the cores keep working the old way instead of nobody being able to grab one
+          const take = () => {
+            if (fm.netCore) return;
+            fm.netCore = {
+              mine: (k: Kart) => k === this.player || this.isLocalNetBot(k),
+              send: (k: Kart, e: CoreEvent) => net.sendEvent(e, k === this.player ? undefined : k.id),
+            };
+          };
+          if (net.cores) {
+            take();
+            fm.applyNetCores(net.cores);
+          }
+          this.unsub.push(
+            net.on('core', (m) => {
+              take();
+              fm.applyNetCores!(m.cores);
+            }),
+          );
+        }
       }
     }
     this.hud.setMap(this.arena, this.weapons.pickups, this.runner, o.map.id);
+    if (this.runner.mode.teams > 0) this.hud.boardRank = (ks) => this.runner.rank(ks);
     this.hud.teamColorOf = this.runner.mode.teams > 0 ? (k) => this.runner.kartColor(k) : null;
     this.hud.modeLine = () => this.deathModeLine();
     o.audio.musicMode('game');
@@ -396,6 +480,13 @@ export class Match {
     this.scene.add(k.mesh.root);
     this.karts.push(k);
     return k;
+  }
+
+  /** online free-for-all: the spawn point of room member `id` this round, the same on every player's game */
+  private netSpawn(id: number) {
+    const net = this.o.online!.net;
+    const sp = this.arena.spawns;
+    return sp[netSpawnSlot(id, net.roomCode, net.match?.round ?? 0, sp.length)] ?? sp[0];
   }
 
   private placeAtSpawns() {
@@ -482,6 +573,13 @@ export class Match {
     w.onHit = (attacker, victim, dmg, weapon) => {
       this.hud.recordDamage(attacker, victim, dmg, weapon);
       // online: the victim's client reports the damage it took (batched); the server credits the attacker
+      // an AWAY player's game is not running: my karts report the hits they land on it (the server keeps its HP)
+      if (this.o.online && attacker && attacker !== victim && dmg > 0 && victim.netAway && this.weapons.remote.has(victim) && (attacker === P || this.isLocalNetBot(attacker))) {
+        const key = `away:${victim.id}:${attacker.id}`;
+        const e = this.dmgOut.get(key);
+        if (e) e.d += dmg;
+        else this.dmgOut.set(key, { a: attacker.id, v: victim.id, d: dmg, by: attacker.id });
+      }
       if (this.o.online && attacker && attacker !== victim && dmg > 0 && (victim === P || this.isLocalNetBot(victim))) {
         const key = `${victim.id}:${attacker.id}`;
         const e = this.dmgOut.get(key);
@@ -544,11 +642,13 @@ export class Match {
       this.wreckKart(victim, killer);
       // the room host reports the deaths of the bots it drives (the server scores them like players)
       if (this.o.online && this.isLocalNetBot(victim)) {
+        this.flushDamage(); // the hits that led to it count before the KO
         this.o.online.net.sendEvent({ type: 'kill', killerId: killer && killer !== victim ? killer.id : -1, victimId: victim.id, weapon }, victim.id);
       }
       if (victim === P) {
         this.playerDown(killer && killer !== P ? killer : null, weapon);
-        if (this.o.online) {
+        if (this.o.online && !this.awayKO) {
+          this.flushDamage(); // the hits that led to it count before the KO
           this.o.online.net.sendEvent({ type: 'kill', killerId: killer && killer !== P ? killer.id : -1, victimId: P.id, weapon });
         }
       } else if (killer === P) {
@@ -589,10 +689,35 @@ export class Match {
     };
   }
 
+  private applyScores(rows: ScoreRow[]) {
+    for (const row of rows) {
+      let k = this.kartById(row.id);
+      // Refreshing after another player left misses their leave event.
+      if (!k && row.left && row.look) {
+        k = new Kart(row.look);
+        k.id = row.id;
+        k.name = row.name;
+        k.alive = false;
+        k.leftMatch = true;
+        setTeam(k, row.team);
+        this.departed.push(k);
+      }
+      if (!k) continue;
+      k.kills = row.kills;
+      k.deaths = row.deaths;
+      k.score = row.score;
+      k.netDmg = row.dmg;
+      k.netAliveSeconds = row.aliveSeconds;
+      k.netCaptures = row.captures;
+      if (k !== this.player) k.netAway = !!row.away;
+    }
+  }
+
   private wireNet() {
     const { net, sync } = this.o.online!;
     const add = (p: { id: number; name: string; look: KartLook; team?: number; bot?: boolean }) => {
       if (p.id === net.id || this.remotes.has(p.id) || this.netBots.has(p.id)) return;
+      this.departed = this.departed.filter((d) => d.id !== p.id); // back in the same seat
       const k = this.addKart(p.bot ? botLook(p.look, p.id) : p.look, p.name, p.id);
       if (p.team === 0 || p.team === 1) (k as Kart & { rosterTeam?: number }).rosterTeam = p.team;
       this.remotes.set(p.id, k);
@@ -603,7 +728,7 @@ export class Match {
         this.netBots.set(p.id, k);
         // a bot that is new to this match (not a host hand-over) starts on a spawn point
         if (net.isHost) {
-          const sp = this.arena.spawns[Math.floor(Math.random() * this.arena.spawns.length)];
+          const sp = this.netSpawn(p.id);
           k.spawn(sp.x, sp.z, sp.yaw);
           k.applyVisuals();
         }
@@ -625,10 +750,27 @@ export class Match {
       const i = this.karts.indexOf(k);
       if (i >= 0) this.karts.splice(i, 1);
       sync.remove(id);
+      // a player who leaves mid-round keeps their row: their KOs and damage still count on everyone's results
+      // (bots stepping aside for a joining player are not kept)
+      if (!k.isBot && this.phase !== 'ended') {
+        k.leftMatch = true;
+        k.alive = false;
+        if (!this.departed.includes(k)) this.departed.push(k);
+      }
     };
     // versus: the live room roster (the welcome list is stale after a lobby: people came and went)
     const roster = net.room?.players ?? net.welcome?.players ?? [];
     roster.forEach(add);
+    this.applyScores(net.welcome?.scores ?? []);
+    this.unsub.push(net.on('welcome', (m) => {
+      // Reconcile changes that happened while the socket was disconnected.
+      for (const id of [...this.remotes.keys(), ...this.netBots.keys()]) {
+        if (!m.players.some(p => p.id === id)) removeKart(id);
+      }
+      m.players.forEach(add);
+      this.weapons.restoreCrates(m.taken);
+      if (m.cores) (this.runner?.mode as { applyNetCores?(c: readonly CoreState[]): void })?.applyNetCores?.(m.cores);
+    }));
     // the server may rename a guest to keep names unique ("Pilot 2"): show the name everyone else sees
     const self = roster.find((p) => p.id === net.id);
     if (self?.name) this.player.name = self.name;
@@ -658,9 +800,26 @@ export class Match {
         else this.hud.toast('HOST MIGRATED', { size: 'minor', tone: 'neutral' });
       }),
       net.on('ev', ({ from, e }) => {
+        // knocked out while my game was not running (the server counted the attackers' hits): go down now, once,
+        // without reporting the death again
+        if (e.type === 'kill' && e.away && e.victimId === this.player.id) {
+          if (this.player.alive) {
+            this.awayKO = true;
+            this.weapons.knockOut(this.player, this.kartById(e.killerId), e.weapon);
+            this.awayKO = false;
+          }
+          return;
+        }
+        // Capture the Core: a capture the server accepted (mine included: this game never decides one itself)
+        if (e.type === 'cap') {
+          (this.runner?.mode as { netCaptured?(k: Kart | null, team: number): void } | undefined)?.netCaptured?.(this.kartById(from), e.team ?? -1);
+          return;
+        }
         const k = this.remotes.get(from);
         if (!k) return;
         // replay the remote shot locally: victim-side hit detection keeps it fair and cheap
+        // (not while this tab is away: nothing is simulated, the shots would all land at once on return)
+        if (e.type === 'fire' && this.away) return;
         if (e.type === 'fire') {
           k.item = e.weapon;
           k.ammo = 1;
@@ -686,23 +845,23 @@ export class Match {
           }
         }
       }),
+      net.on('health', ({ hp }) => {
+        if (this.player.alive && hp > 0) this.player.hp = Math.min(this.player.hp, hp);
+      }),
       net.on('score', (m) => {
         if (m.teams) (this.runner?.mode as { setNetScore?(s: readonly number[]): void } | undefined)?.setNetScore?.(m.teams);
-        for (const s of m.scores) {
-          const k = this.kartById(s.id);
-          if (!k) continue;
-          k.kills = s.kills;
-          k.deaths = s.deaths;
-          k.score = s.score;
-          if (typeof s.dmg === 'number') k.netDmg = s.dmg;
-        }
+        this.applyScores(m.scores);
       }),
       net.on('close', (m) => {
         if (this.phase === 'ended' || this.rejoining || this.gone) return;
         // the server keeps a dropped seat for 15 s (every room kind): a short network blip rejoins the same seat
         // instead of ending the match. Kicked / idle room / rate limit / seat taken by a newer tab / room gone:
         // there is no way back.
-        const final = [4002, 4004, 4005, 4007, 4008, 4011].includes(m.code);
+        const final = [4002, 4004, 4005, 4007, 4008, 4011, 4012].includes(m.code);
+        if (m.code === 4012) {
+          this.hud.toast('REMOVED: AWAY TOO LONG');
+          return void this.end();
+        }
         if (!final && net.roomCode) return void this.rejoin(net.roomCode, net.id);
         // server went away mid-match: say so and wrap up instead of driving alone forever
         this.hud.toast('CONNECTION LOST');
@@ -711,14 +870,7 @@ export class Match {
       net.on('match', (m) => {
         this.timeLeft = m.match.timeLeft;
         // final score rows (KO / score / damage) so every results screen agrees
-        for (const s of m.results ?? []) {
-          const k = this.kartById(s.id);
-          if (!k) continue;
-          k.kills = s.kills;
-          k.deaths = s.deaths;
-          k.score = s.score;
-          if (typeof s.dmg === 'number') k.netDmg = s.dmg;
-        }
+        this.applyScores(m.results ?? []);
         const tm = this.runner?.mode as { setNetScore?(s: readonly number[]): void; netWinner?: number } | undefined;
         if (m.teams) tm?.setNetScore?.(m.teams);
         if (tm?.setNetScore && m.winner !== undefined) tm.netWinner = m.winner;
@@ -743,14 +895,7 @@ export class Match {
         this.timeLeft = net.phaseTimeLeft();
         // quick play: someone else drives the bots since the drop (or they came back to this client)
         this.syncBotAuthority();
-        for (const s of net.welcome?.scores ?? []) {
-          const k = this.kartById(s.id);
-          if (!k) continue;
-          k.kills = s.kills;
-          k.deaths = s.deaths;
-          k.score = s.score;
-          if (typeof s.dmg === 'number') k.netDmg = s.dmg;
-        }
+        this.applyScores(net.welcome?.scores ?? []);
         this.hud.toast('RECONNECTED', { size: 'normal', tone: 'good' });
         return;
       } catch (e) {
@@ -765,7 +910,23 @@ export class Match {
 
   private kartById(id: number): Kart | null {
     if (id === this.player.id) return this.player;
-    return this.remotes.get(id) ?? this.netBots.get(id) ?? null;
+    return this.remotes.get(id) ?? this.netBots.get(id) ?? this.departed.find((d) => d.id === id) ?? null;
+  }
+
+  /**
+   * Online: send the damage my karts took (batched by attacker, 10x a second). Also right before a death report,
+   * when the match ends, when this tab goes away and when the page is closed: no hit is left unreported.
+   */
+  flushDamage() {
+    this.dmgFlushT = 0;
+    const net = this.o.online?.net;
+    if (!net || !this.dmgOut.size) return;
+    for (const e of this.dmgOut.values()) {
+      const d = Math.round(e.d);
+      const from = e.by ?? e.v;
+      if (d > 0) net.sendEvent({ type: 'hit', attackerId: e.a, victimId: e.v, dmg: d }, from === this.player.id ? undefined : from);
+    }
+    this.dmgOut.clear();
   }
 
   /** online: a bot seat this client drives (it is the room host) */
@@ -799,7 +960,7 @@ export class Match {
 
   // ---------------------------------------------------------------- loop
   update(rawDt: number) {
-    if (this.paused) return;
+    if (this.paused || (this.away && !this.over)) return;
     if (this.victory) {
       // every other kart, projectile and particle holds still; only the winner's show moves
       const fx = this.o.look.fx;
@@ -847,7 +1008,13 @@ export class Match {
       }
     } else if (this.phase === 'playing') {
       if (!this.o.online) this.timeLeft -= dt;
-      else this.timeLeft = Math.max(0, this.timeLeft - dt);
+      else {
+        // online the clock is the SERVER's, read every frame. It used to be counted down here with the game's own
+        // dt, which runs slow during hit-stop / KO slow motion and under 20 fps: after a few minutes the screens
+        // disagreed by 10-30 s and the match "ended early" on the ones that had fallen behind.
+        const net = this.o.online.net;
+        this.timeLeft = net.match?.phase === 'playing' ? net.phaseTimeLeft() : Math.max(0, this.timeLeft - dt);
+      }
       if (this.timeLeft <= 0 && !this.o.online) this.end();
     }
 
@@ -869,15 +1036,9 @@ export class Match {
       const now = performance.now();
       // remote respawn (snapshot alive false -> true) hands the mesh back from any wreck, then the drop-in
       driveRemotes(this.remotes.values(), this.o.online.sync, this.wreck, now);
-      this.o.online.net.sendState(P, false, this.brains.length ? this.brains.map((b) => b.kart) : undefined);
+      this.o.online.net.sendState(P, false, this.brains.length ? this.brains.map((b) => b.kart) : undefined, this.away);
       this.dmgFlushT += dt;
-      if (this.dmgFlushT >= 0.25 && this.dmgOut.size) {
-        this.dmgFlushT = 0;
-        for (const e of this.dmgOut.values()) {
-          this.o.online.net.sendEvent({ type: 'hit', attackerId: e.a, victimId: e.v, dmg: Math.round(e.d) }, e.v === P.id ? undefined : e.v);
-        }
-        this.dmgOut.clear();
-      }
+      if (this.dmgFlushT >= 0.1) this.flushDamage();
     }
     this.collideKarts();
     this.unstick(dt, myControls);
@@ -989,7 +1150,8 @@ export class Match {
   /** Last few "good" positions (moving freely) to reset a wedged kart to, instead of a far spawn. */
   private goodTrail: { x: number; z: number; yaw: number; t: number }[] = [];
   private goodTick = 0;
-  private stuckHinted = false;
+  /** read by the touch pad (shows its RESET button) */
+  stuckHinted = false;
   private resetCd = 0;
   private resetReq = false;
   private onResetKey = (e: KeyboardEvent) => {
@@ -1237,7 +1399,7 @@ export class Match {
         number: look.number ?? 0,
       },
       board: rk.slice(0, 6).concat(rk.indexOf(P) >= 6 ? [P] : []).map((k) => ({
-        name: k.name,
+        name: k.netAway ? (k.alive ? 'Away' : 'Offline') + ' · ' + k.name : k.name,
         kills: k.kills,
         deaths: k.deaths,
         score: k.score,
@@ -1379,6 +1541,7 @@ export class Match {
 
   end() {
     if (this.phase === 'ended') return;
+    this.flushDamage(); // the last hits of the match still count (the server takes them for 2 s after the whistle)
     this.phase = 'ended';
     // projectiles still in flight keep their visuals but can no longer score after the whistle
     this.weapons.ceasefire = true;
@@ -1439,6 +1602,9 @@ export class Match {
   dispose() {
     this.gone = true;
     window.removeEventListener('keydown', this.onResetKey);
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    window.removeEventListener('pagehide', this.onPageHide);
+    clearTimeout(this.awayTimer);
     this.victory?.skip();
     this.victory = null;
     if (this.whud) {

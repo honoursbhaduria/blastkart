@@ -29,6 +29,10 @@ import { CATEGORIES, itemKey, owns, type CategoryDef, type Profile } from './pro
 import { PALETTE } from './collection';
 import { lookFromSettings, lookForBody, selectBody } from '../settings';
 import { mountInventory } from './inventory';
+import { maybeOfferPack, openAssetPanel, refreshPackButton } from './assetPack';
+
+const PACK_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="skewX(-12) translate(2.5 0)"><path d="M10 2h4v9.2l3.3-3.3 2.8 2.8L12 18.8 3.9 10.7l2.8-2.8L10 11.2z M3 20h18v3H3z" fill="currentColor"/></g></svg>';
 import { accountsProbe, bindCopy, claimPendingName, joinRoom, mountAccountBlock, pendingName, mountFriends, openAccountPopup, openNamePicker, openSignIn, queueInvite } from './friends';
 import { apiBase, getAccount, getFriends, publishProfile, renameAccount, serverConfig } from '../net/account';
 
@@ -245,6 +249,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       <div class="ld-topr">
         <button class="ld-ping" type="button" data-q="" aria-expanded="false" aria-controls="ld-net" title="Connection quality"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="b1" d="M2 13h2.5v-3H2z"/><path class="b2" d="M6.75 13h2.5V7h-2.5z"/><path class="b3" d="M11.5 13H14V3h-2.5z"/></svg><b class="pg-ms">-- ms</b><span class="pg-q"></span></button>
         <i class="ld-tsep"></i>
+        <button class="ld-ib ld-pack" data-a="assets" title="Game assets" aria-label="Game assets" hidden>${PACK_ICON}<em class="ld-dot pack-dot"></em></button>
         <button class="ld-ib" data-a="daily" title="Daily drop" aria-label="Daily drop">${I.gift}<em class="ld-dot daily-dot"></em></button>
         <button class="ld-ib ld-bell" data-a="inbox" title="Inbox" aria-label="Inbox">${X.bell}<em class="ld-badge-n"></em></button>
         <button class="ld-ib ld-si" data-a="signin" title="Sign in" aria-label="Sign in">${I.user}<span class="si-lbl">Sign in</span></button>
@@ -380,12 +385,15 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
     countTo(q('[data-cur=coins]'), p.coins);
     countTo(q('[data-cur=cores]'), p.cores);
     q('.daily-dot').style.display = dailyAvailable() ? '' : 'none';
+    void refreshPackButton(q('.ld-pack'));
     const fresh = q('.ld-badge-n.fresh');
     fresh.textContent = String(p.fresh?.length ?? 0);
     fresh.style.display = p.fresh?.length ? '' : 'none';
     drawChallenges();
     if (sideReady) drawSide();
     if (sideReady && !panelOf('profile').hidden) drawProfSheet();
+    // first time the home screen shows: offer the asset pack to a player who does not have it (once a session)
+    if (firstDraw) setTimeout(() => void maybeOfferPack(() => void refreshPackButton(q('.ld-pack'))), 2500);
     firstDraw = false;
   };
 
@@ -1618,6 +1626,7 @@ export function renderLanding(host: HTMLElement, ctx: LandingCtx): () => void {
       case 'profile': return openProfile();
       case 'shop': return openShop();
       case 'daily': return openDaily();
+      case 'assets': return void openAssetPanel(() => void refreshPackButton(q('.ld-pack')));
       case 'inbox': return toggleInbox();
       case 'help': case 'info': return openHelp();
       case 'privacy': case 'terms': return openLegal(a);

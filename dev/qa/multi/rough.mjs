@@ -62,6 +62,18 @@ const install = (p) =>
         if (d < ed) { ed = d; enemy = k; }
       }
       const aim = (k) => (k ? wrap(Math.atan2(k.pos.x - P.pos.x, k.pos.z - P.pos.z) - P.yaw) : 0);
+      // Capture the Core: most players play the objective (enemy core, then home), like people do
+      const cores = m.runner?.mode?.cores;
+      let goal = null;
+      if (cores && style !== 'drifter' && style !== 'erratic') {
+        const mineCarried = cores.find((c) => c.carrier === P);
+        const theirs = cores.find((c) => c.team !== P.team);
+        const ours = cores.find((c) => c.team === P.team);
+        if (mineCarried && ours) goal = { pos: ours.base };
+        else if (ours && ours.state === 'dropped' && style === 'rammer') goal = { pos: ours.pos };
+        else if (theirs && theirs.carrier == null) goal = { pos: theirs.pos };
+        else if (theirs?.carrier && theirs.carrier.team === P.team) goal = { pos: theirs.carrier.pos }; // escort
+      }
       const sp = Math.hypot(P.vel.x, P.vel.y);
       let c = { throttle: 1, steer: 0, drift: false, fire: false };
       if (now > B.flipAt) { B.flip = Math.random() < 0.5 ? -1 : 1; B.flipAt = now + (style === 'erratic' ? 120 + Math.random() * 250 : 1200 + Math.random() * 1800); if (style === 'wall') B.heading = Math.random() * 6.28; }
@@ -93,6 +105,7 @@ const install = (p) =>
         B.stuckMax = Math.max(B.stuckMax, B.stuckMs);
         if (B.stuckMs > 900) { B.unstick = now + 700; B.stuckMs = 0; B.stuckEvents++; B.heading = Math.random() * 6.28; }
       } else if (sp >= 0.8) B.stuckMs = 0;
+      if (goal && now >= B.unstick) { const d = aim(goal); c.steer = Math.max(-1, Math.min(1, -d * 2.2)); c.drift = false; c.throttle = 1; c.fire = !!enemy && ed < 40; }
       if (now < B.unstick) { c.throttle = -1; c.steer = B.flip; c.drift = false; }
       m.override = c;
       if (P.alive && !P.item && now > B.giveAt) {
@@ -116,7 +129,9 @@ const sample = (p) =>
     return {
       t: Date.now(), phase: m.phase, np: n?.match?.phase ?? null, connected: !!n?.connected, ping: Math.round(n?.ping ?? -1), delay: Math.round(m.o.online?.sync?.delayMs ?? -1), fr,
       heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1, half: m.arena?.half ?? 0, timeLeft: Math.round(m.timeLeft),
-      teams: m.runner?.mode?.teamScore?.slice?.() ?? null, stuckMax: B.stuckMax ?? 0, stuckEvents: B.stuckEvents ?? 0, res: !!document.querySelector('.rs3-tr'),
+      teams: m.runner?.mode?.teamScore?.slice?.() ?? null,
+      crates: m.weapons?.pickups?.map((c) => (c.active ? '1' : '0')).join('') ?? null,
+      cores: m.runner?.mode?.cores?.map((c) => ({ team: c.team, state: c.state, carrier: c.carrier ? c.carrier.id : null, x: +c.pos.x.toFixed(1), z: +c.pos.z.toFixed(1) })) ?? null, stuckMax: B.stuckMax ?? 0, stuckEvents: B.stuckEvents ?? 0, res: !!document.querySelector('.rs3-tr'),
       me: { id: n?.id, name: P.name, team: P.team, alive: P.alive, x: +P.pos.x.toFixed(2), z: +P.pos.z.toFixed(2), y: +P.pos.y.toFixed(2), ok: fin(P.pos.x) && fin(P.pos.z) && fin(P.yaw) && fin(P.vel.x), inv: +P.invulnTime.toFixed(2), hp: Math.round(P.hp), sp: +Math.hypot(P.vel.x, P.vel.y).toFixed(1), drift: P.drifting, item: P.item, kills: P.kills, deaths: P.deaths, score: P.score, up: upB(P), body: P.look.body },
       k: m.karts.filter((k) => k !== P).map((k) => ({ id: k.id, name: k.name, bot: !!k.isBot, team: k.team, vis: k.mesh.root.visible, alive: k.alive, x: +k.pos.x.toFixed(2), z: +k.pos.z.toFixed(2), ok: fin(k.pos.x) && fin(k.pos.z) && fin(k.yaw), up: upB(k), hp: Math.round(k.hp), drift: k.drifting, kills: k.kills, deaths: k.deaths, score: k.score, body: k.look.body })),
     };
@@ -146,7 +161,7 @@ try {
     code = await p.evaluate(() => window.__game.net.roomCode);
     log('quick play: in room', code, 'id', await p.evaluate(() => window.__game.net.id), 'karts', await p.evaluate(() => window.__game.match.karts.map((k) => `${k.id}:${k.name}${k.isBot ? '(bot)' : ''}`).join(' ')));
   } else if (idx === 0) {
-    await p.evaluate((dur) => { window.__game.room('', { mode: 'team', map: 'proving', duration: dur }); }, Number(process.env.DUR || 720));
+    await p.evaluate(([dur, vsMode]) => { window.__game.room('', { mode: vsMode, map: 'proving', duration: dur }); }, [Number(process.env.DUR || 720), process.env.VS_MODE || 'team']);
     await p.waitForFunction(() => window.__game.net?.roomCode && window.__game.net.room, null, { timeout: 90000 });
     code = await p.evaluate(() => window.__game.net.roomCode);
     writeFileSync(`${DIR}/code`, code);
@@ -198,6 +213,14 @@ try {
           await install(p).catch(() => {});
         }
       } else outSince = 0;
+      // a player who logs off for good mid-match (closes the game): their row must stay on everyone's results
+      if (round === 1 && process.env.LEAVE_AT && idx === 3 && el > Number(process.env.LEAVE_AT)) {
+        const last = await sample(p);
+        writeFileSync(`${DIR}/u${idx}-left.json`, JSON.stringify({ id: last.me?.id, name: last.me?.name, kills: last.me?.kills, deaths: last.me?.deaths, score: last.me?.score }));
+        log('LEFT the match for good', JSON.stringify(last.me));
+        await p.close();
+        throw new Error('left on purpose');
+      }
       if (round === 1 && idx === 5 && !reloaded && el > 50000) {
         reloaded = true;
         log('REFRESH: reloading the page mid-match, id was', d.me?.id);
@@ -235,7 +258,8 @@ try {
   writeFileSync(`${DIR}/u${idx}-errs.json`, JSON.stringify({ page: p.errs.page, console: p.errs.console.slice(0, 40), failed: p.errs.failed.slice(0, 20) }, null, 1));
   log('done');
 } catch (e) {
-  log('CRASH', e.stack || e);
+  if (String(e).includes('left on purpose')) log('done (left on purpose)');
+  else log('CRASH', e.stack || e);
 } finally {
   await browser.close();
 }

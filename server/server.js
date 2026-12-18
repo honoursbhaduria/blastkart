@@ -13,6 +13,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
@@ -35,6 +36,14 @@ const VS_MIN_SECONDS = Number(process.env.VS_MIN_SECONDS) || 720;
 const VS_MAX_SECONDS = 1800;
 const LOBBY_PER_SEC = 8;
 const CAP_COOLDOWN_MS = 4000;
+/** hit reports still accepted this long after a match ended (they were on the wire at the whistle) */
+const HIT_GRACE_MS = 2000;
+/** NetState.f bit: the player's tab is hidden / their game stopped (src/net/protocol.ts F_AWAY) */
+const F_AWAY = 64;
+/** away this long (game not running) -> removed from the room; their row stays for the results */
+const AWAY_KICK_MS = (Number(process.env.AWAY_KICK_SECONDS) || 60) * 1000;
+/** Capture the Core: a dropped core that nobody touches returns to its pedestal after this long */
+const CORE_RETURN_MS = (Number(process.env.CORE_RETURN_SECONDS) || 10) * 1000;
 const SEAT_GRACE_MS = Number(process.env.SEAT_GRACE_MS) || 15000; // a dropped versus player keeps id/team/host/score this long
 const MAX_ROOMS_PER_IP = 8; // private rooms alive per creating address
 const MAX_CONN_PER_IP = Number(process.env.MAX_CONN_PER_IP) || 32; // open sockets per address (LAN parties / school NAT fit)
@@ -123,6 +132,10 @@ class Room {
     this.players = new Map();
     this.nextId = 1;
     this.crates = new Map(); // index -> {by, respawnAt}
+    /** players who left during the current round: id -> their final score row (kept for everyone's results) */
+    this.gone = new Map();
+    /** Capture the Core rooms, while a match runs: [{team, state, carrier, x, z, until}] (see resetCores) */
+    this.flagCores = null;
     this.round = 0;
     this.private = false;
     this.versus = !!cfg;
@@ -177,14 +190,70 @@ class Room {
   get joinable() {
     return !this.full || this.bots > 0;
   }
+  // ---------------- Capture the Core ----------------
+  // The server is the ONE authority for who holds each team's core. Before this every player's game worked it out
+  // for itself from the other karts' delayed positions: with real players in every seat the screens disagreed most
+  // of the match (one saw A carrying the core, another saw B). Now a player's own game only reports its own
+  // actions (handleEvent 'core' / 'cap'), the server accepts or refuses, and everybody gets the same answer.
+  resetCores() {
+    this.flagCores = this.versus && this.mode === 'flag' ? [0, 1].map((team) => ({ team, state: 'home', carrier: 0, x: 0, z: 0, until: 0 })) : null;
+  }
+  coreMsg() {
+    const t = now();
+    return {
+      t: 'core',
+      cores: this.flagCores.map((c) => ({ team: c.team, state: c.state, carrier: c.state === 'carried' ? c.carrier : 0, x: c.x, z: c.z, left: c.state === 'dropped' ? Math.max(0, Math.round((c.until - t) / 100) / 10) : 0 })),
+    };
+  }
+  dropCore(c, x, z) {
+    c.state = 'dropped';
+    c.carrier = 0;
+    c.x = r2(clamp(x, -1000, 1000));
+    c.z = r2(clamp(z, -1000, 1000));
+    c.until = now() + CORE_RETURN_MS;
+  }
+  homeCore(c) {
+    c.state = 'home';
+    c.carrier = 0;
+    c.x = c.z = 0;
+    c.until = 0;
+  }
+  /** every tick: a core follows its carrier; a carrier that is dead / away / gone drops it; a dropped core times out */
+  tickCores(t) {
+    let changed = false;
+    for (const c of this.flagCores) {
+      if (c.state === 'carried') {
+        const p = this.players.get(c.carrier);
+        const st = p?.state;
+        if (st && st.alive && !p.away) {
+          c.x = st.x;
+          c.z = st.z;
+        } else if (!p || p.away || (st && !st.alive)) {
+          this.dropCore(c, c.x, c.z);
+          changed = true;
+        }
+      } else if (c.state === 'dropped' && t >= c.until) {
+        this.homeCore(c);
+        changed = true;
+      }
+    }
+    if (changed) this.broadcast(this.coreMsg());
+  }
+
   startMatch() {
     this.round++;
+    this.lastStatsTick = now();
     this.phase = 'playing';
     this.phaseEnds = now() + (this.versus ? this.duration * 1000 + CLIENT_INTRO_MS : (this.duration ?? MATCH_SECONDS) * 1000);
     this.crates.clear();
     this.teamScore = [0, 0];
+    this.gone.clear();
+    this.resetCores();
     for (const p of this.players.values()) {
       p.kills = p.deaths = p.score = p.dmg = 0;
+      p.aliveMs = p.captures = 0;
+      p.awayDown = false;
+      p.awayHp = undefined;
       p.lastDeath = 0;
       p.lastCap = 0;
       p.state = null;
@@ -196,9 +265,11 @@ class Room {
     return { phase: this.phase, timeLeft: left, round: this.round, ...(!this.versus && this.map ? { map: this.map, duration: this.duration } : {}), ...(this.items ? { items: this.items } : {}) };
   }
   scores() {
-    return [...this.players.values()]
-      .map((p) => ({ id: p.id, name: p.name, kills: p.kills, deaths: p.deaths, score: p.score, dmg: Math.round(p.dmg || 0), ...(this.versus ? { team: p.team } : {}) }))
-      .sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
+    // players who left this round stay in the table (left: true): their KOs and damage still count on everyone's
+    // results. They used to vanish from it the moment they disconnected.
+    return [...this.players.values(), ...[...this.gone.values()].filter((g) => !this.players.has(g.id))]
+      .map((p) => ({ id: p.id, name: p.name, kills: p.kills, deaths: p.deaths, score: p.score, dmg: Math.round(p.dmg || 0), aliveSeconds: Math.round((p.aliveMs || 0) / 1000), captures: p.captures || 0, ...(p.left ? { look: p.look } : {}), ...(this.versus ? { team: p.team } : {}), ...(p.left ? { left: true } : {}), ...(p.away ? { away: true } : {}) }))
+      .sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths || a.id - b.id);
   }
   scoreMsg() {
     return this.versus ? { t: 'score', scores: this.scores(), teams: this.teamScore.slice() } : { t: 'score', scores: this.scores() };
@@ -293,6 +364,7 @@ class Room {
   endVs(reason = 'time') {
     if (this.phase !== 'playing') return;
     this.phase = 'ended';
+    this.endedAt = now();
     this.phaseEnds = now() + RESULTS_SECONDS * 1000;
     const [a, b] = this.teamScore;
     let winner = a > b ? 0 : b > a ? 1 : -1;
@@ -344,10 +416,14 @@ class Room {
     if (this.players.has(h.id)) return false;
     c.id = h.id;
     c.token = key;
-    c.kills = h.kills;
-    c.deaths = h.deaths;
-    c.score = h.score;
-    c.dmg = h.dmg ?? 0;
+    // The departed row also receives in-flight damage while the seat is held.
+    const row = this.gone.get(h.id) ?? h;
+    c.kills = row.kills;
+    c.deaths = row.deaths;
+    c.score = row.score;
+    c.dmg = row.dmg ?? 0;
+    c.aliveMs = row.aliveMs ?? 0;
+    c.captures = row.captures ?? 0;
     c.ready = false;
     if (this.versus) {
       c.team = this.teamCounts()[h.team] < MAX_TEAM ? h.team : 1 - h.team;
@@ -439,6 +515,13 @@ class Room {
 
   tick() {
     const t = now();
+    if (this.phase === 'playing') {
+      const dt = Math.max(0, Math.min(t, this.phaseEnds) - this.lastStatsTick);
+      for (const p of this.players.values()) {
+        if (p.state?.alive) p.aliveMs = (p.aliveMs || 0) + dt;
+      }
+      this.lastStatsTick = t;
+    }
     // match phases
     if (t >= this.phaseEnds) {
       if (this.versus) {
@@ -448,11 +531,13 @@ class Room {
             this.broadcast({ t: 'match', match: this.matchInfo() });
             this.broadcastRoom();
             this.broadcast(this.scoreMsg());
+            if (this.flagCores) this.broadcast(this.coreMsg());
           } else this.toLobby(false);
         } else if (this.phase === 'playing') this.endVs('time');
         else if (this.phase === 'ended') this.toLobby(true);
       } else if (this.phase === 'playing') {
         this.phase = 'results';
+        this.endedAt = t;
         this.held.clear(); // seats (and their scores) only carry inside a round
         this.phaseEnds = t + RESULTS_SECONDS * 1000;
         this.broadcast({ t: 'match', match: this.matchInfo(), results: this.scores() });
@@ -486,6 +571,15 @@ class Room {
         this.held.clear();
       }
     }
+    // away too long (their game stopped and never came back): removed; onClose keeps their row
+    for (const p of this.players.values()) {
+      if (p.bot || !p.away || t - p.awaySince < AWAY_KICK_MS) continue;
+      p.away = false;
+      p.kicked = true; // no reconnect hold after the full away timeout
+      p.send({ t: 'error', msg: 'removed: away too long' });
+      p.ws.close(4012, 'away');
+    }
+    if (this.flagCores && this.phase === 'playing') this.tickCores(t);
     // crate respawns
     for (const [i, c] of this.crates) {
       if (t >= c.respawnAt) {
@@ -544,7 +638,8 @@ class Client {
     if (this.ws.readyState === 1 && this.ws.bufferedAmount < 1 << 20) this.ws.send(typeof data === 'string' ? data : JSON.stringify(data));
   }
   info() {
-    return this.room?.versus ? { id: this.id, name: this.name, look: this.look, team: this.team, ready: this.ready } : { id: this.id, name: this.name, look: this.look };
+    const away = this.away ? { away: true } : this.room?.versus ? { away: false } : {};
+    return this.room?.versus ? { id: this.id, name: this.name, look: this.look, team: this.team, ready: this.ready, ...away } : { id: this.id, name: this.name, look: this.look, ...away };
   }
 }
 
@@ -660,6 +755,7 @@ const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(isNum);
 function handleEvent(c, e, sender = c) {
   const room = c.room;
   if (!e || typeof e !== 'object') return;
+  if (c.away && e.type !== 'hit') return;
   switch (e.type) {
     case 'fire': {
       if (!ITEMS.has(e.weapon) || !vec3(e.origin) || !vec3(e.dir)) return;
@@ -671,11 +767,49 @@ function handleEvent(c, e, sender = c) {
     case 'hit': {
       // the VICTIM reports damage it took (hit detection is victim-side): credit the attacker's damage tally, which
       // goes to every client in the score rows so all results screens show the same DMG column
-      if (room.phase !== 'playing' || e.victimId !== c.id) return;
+      // (the hits of the last instant still count: reports that were on the wire when the match ended are taken
+      // for HIT_GRACE_MS after the whistle, and everyone gets the corrected table before their results screen)
+      const late = room.phase !== 'playing';
+      // a player who is AWAY (tab hidden, their game stopped) cannot report the hits on them: the ATTACKER's game
+      // reports them, and this server keeps that kart's HP. The first knock-out counts; then they stay down
+      // (offline) until they are back.
+      const awayV = Number.isInteger(e.victimId) ? room.players.get(e.victimId) : null;
+      if (awayV?.away && e.victimId !== c.id) {
+        if (late || e.attackerId !== c.id || !isNum(e.dmg) || awayV.awayDown || !awayV.state?.alive) return;
+        if (room.versus && awayV.team === c.team) return;
+        const d = clamp(Math.round(e.dmg), 0, 200);
+        c.dmg = (c.dmg || 0) + d;
+        awayV.awayHp = Math.max(0, (awayV.awayHp ?? awayV.state.hp ?? 100) - d);
+        awayV.state.hp = awayV.awayHp;
+        awayV.stateT = now();
+        awayV.state.ts = undefined;
+        awayV.send({ t: 'health', hp: awayV.awayHp });
+        if (awayV.awayHp <= 0) {
+          awayV.awayDown = true;
+          awayV.state.alive = false;
+          awayV.lastDeath = now();
+          awayV.deaths++;
+          if (room.versus) room.broadcastRoom();
+          c.kills++;
+          c.score += 100;
+          if (room.versus && room.mode === 'team') room.teamScore[c.team]++;
+          room.broadcast({ t: 'ev', from: awayV.id, e: { type: 'kill', killerId: c.id, victimId: awayV.id, weapon: ITEMS.has(e.weapon) ? e.weapon : 'rocket', away: true } });
+          room.broadcast(room.scoreMsg());
+          if (room.flagCores) {
+            for (const k of room.flagCores) if (k.state === 'carried' && k.carrier === awayV.id) room.dropCore(k, awayV.state.x, awayV.state.z);
+            room.broadcast(room.coreMsg());
+          }
+          if (room.versus) room.checkTarget();
+        }
+        return;
+      }
+      if (c.away || (late && !(room.endedAt && now() - room.endedAt < HIT_GRACE_MS)) || e.victimId !== c.id) return;
       if (!Number.isInteger(e.attackerId) || e.attackerId === c.id || !isNum(e.dmg)) return;
-      const attacker = room.players.get(e.attackerId);
+      // the attacker may have left this round: their damage still counts on their kept row
+      const attacker = room.players.get(e.attackerId) ?? room.gone.get(e.attackerId);
       if (!attacker || (room.versus && attacker.team === c.team)) return; // no friendly fire
       attacker.dmg = (attacker.dmg || 0) + clamp(Math.round(e.dmg), 0, 1000);
+      if (late) room.broadcast(room.scoreMsg());
       return;
     }
     case 'kill': {
@@ -685,7 +819,7 @@ function handleEvent(c, e, sender = c) {
       if (t - c.lastDeath < 1000) return;
       c.lastDeath = t;
       c.deaths++;
-      let killer = Number.isInteger(e.killerId) && e.killerId !== c.id ? room.players.get(e.killerId) : null;
+      let killer = Number.isInteger(e.killerId) && e.killerId !== c.id ? (room.players.get(e.killerId) ?? room.gone.get(e.killerId)) : null;
       const friendly = !!killer && room.versus && killer.team === c.team;
       if (friendly) killer = null; // teammates can't score off each other (and no self-penalty either)
       if (killer) {
@@ -700,6 +834,16 @@ function handleEvent(c, e, sender = c) {
       const weapon = ITEMS.has(e.weapon) || e.weapon === 'wall' ? e.weapon : 'wall';
       room.broadcast({ t: 'ev', from: c.id, e: { type: 'kill', killerId: killer ? killer.id : -1, victimId: c.id, weapon } });
       room.broadcast(room.scoreMsg());
+      // Capture the Core: a carrier that is knocked out drops the core where it stood (at once, not at the next state)
+      if (room.flagCores) {
+        let dropped = false;
+        for (const k of room.flagCores) {
+          if (k.state !== 'carried' || k.carrier !== c.id) continue;
+          room.dropCore(k, c.state ? c.state.x : k.x, c.state ? c.state.z : k.z);
+          dropped = true;
+        }
+        if (dropped) room.broadcast(room.coreMsg());
+      }
       if (room.versus) room.checkTarget();
       return;
     }
@@ -708,12 +852,50 @@ function handleEvent(c, e, sender = c) {
       if (!room.versus || room.mode !== 'flag' || room.phase !== 'playing' || (c.team !== 0 && c.team !== 1)) return;
       const t = now();
       if (t - c.lastCap < CAP_COOLDOWN_MS) return;
+      // only the player really holding the enemy core, and only while their own core is on its pedestal
+      const taken = room.flagCores?.[1 - c.team];
+      if (room.flagCores && (taken.state !== 'carried' || taken.carrier !== c.id || room.flagCores[c.team].state !== 'home')) return;
       c.lastCap = t;
       room.teamScore[c.team]++;
+      c.captures = (c.captures || 0) + 1;
       c.score += 300;
-      room.broadcast({ t: 'ev', from: c.id, e: { type: 'cap', team: c.team } }, sender);
+      if (taken) room.homeCore(taken);
+      // (everyone, the scorer included: its game waits for this instead of deciding the capture itself)
+      room.broadcast({ t: 'ev', from: c.id, e: { type: 'cap', team: c.team } }, room.flagCores ? undefined : sender);
+      if (room.flagCores) room.broadcast(room.coreMsg());
       room.broadcast(room.scoreMsg());
       room.checkTarget();
+      return;
+    }
+    case 'core': {
+      // Capture the Core: `c` reports its OWN action on core `e.core` (0 | 1 = the team that owns the core)
+      const cs = room.flagCores;
+      if (!cs || room.phase !== 'playing' || (c.team !== 0 && c.team !== 1)) return;
+      const k = cs[e.core];
+      if (!k) return;
+      if (e.a === 'grab') {
+        // the enemy's core, from its pedestal or off the ground; a dead / away kart cannot take it
+        if (k.team === c.team || k.state === 'carried' || (c.state && !c.state.alive)) return;
+        k.state = 'carried';
+        k.carrier = c.id;
+        if (c.state) {
+          k.x = c.state.x;
+          k.z = c.state.z;
+        }
+      } else if (e.a === 'return') {
+        if (k.team !== c.team || k.state !== 'dropped') return;
+        room.homeCore(k);
+      } else if (e.a === 'drop') {
+        // knocked loose: only the carrier's own game reports it
+        if (k.state !== 'carried' || k.carrier !== c.id) return;
+        room.dropCore(k, isNum(e.x) ? e.x : k.x, isNum(e.z) ? e.z : k.z);
+      } else if (e.a === 'hand') {
+        if (k.state !== 'carried' || k.carrier !== c.id) return;
+        const to = Number.isInteger(e.to) ? room.players.get(e.to) : null;
+        if (!to || to.id === c.id || to.team !== c.team || (to.state && !to.state.alive)) return;
+        k.carrier = to.id;
+      } else return;
+      room.broadcast(room.coreMsg());
       return;
     }
     case 'pickup': {
@@ -721,7 +903,7 @@ function handleEvent(c, e, sender = c) {
       if (!Number.isInteger(i) || i < 0 || i >= MAX_CRATES) return;
       const taken = room.crates.get(i);
       if (taken || room.phase !== 'playing') {
-        c.send({ t: 'crate', index: i, taken: true, by: taken ? taken.by : -1, denied: true });
+        sender.send({ t: 'crate', index: i, taken: true, by: taken ? taken.by : -1, denied: true });
         return;
       }
       room.crates.set(i, { by: c.id, respawnAt: now() + CRATE_RESPAWN_MS });
@@ -802,6 +984,46 @@ function handleMessage(c, raw, isBinary) {
     case 'state': {
       const s = sanitizeState(m.s);
       if (s) {
+        const awayNow = (s.f & F_AWAY) !== 0;
+        if (awayNow && !c.away) {
+          // gone quiet: from now on this server keeps their kart on the track and takes the hits on it
+          c.away = true;
+          c.awaySince = now();
+          c.awayDown = false;
+          c.awayHp = s.hp;
+          if (c.room.hostId === c.id && c.room.bots) {
+            const next = [...c.room.players.values()].find(p => !p.bot && !p.away);
+            if (next) {
+              c.room.hostId = next.id;
+              if (!c.room.versus) c.room.broadcast({ t: 'host', id: next.id });
+            }
+          }
+          if (c.room.versus) c.room.broadcastRoom();
+          c.room.broadcast(c.room.scoreMsg());
+        } else if (!awayNow && c.away) {
+          if (!c.awayDown && s.alive && c.awayHp !== undefined) {
+            s.hp = Math.min(s.hp, c.awayHp);
+            c.send({ t: 'health', hp: s.hp });
+          }
+          c.away = false;
+          c.awayDown = false;
+          if (c.room.versus) c.room.broadcastRoom();
+          c.room.broadcast(c.room.scoreMsg());
+        }
+        // while away the SERVER's count wins: a hidden tab still sends now and then (timers run about once a second)
+        // and its "HP 100 / alive" must not undo the hits others landed, nor stand a knocked-out kart back up
+        if (awayNow) {
+          // A stopped game cannot tick down shields, move, or respawn.
+          s.f = F_AWAY;
+          s.vx = s.vz = 0;
+          if (c.state?.f & F_AWAY) {
+            s.x = c.state.x;
+            s.z = c.state.z;
+            s.alive = c.state.alive;
+          }
+          s.hp = c.awayHp ?? s.hp;
+          if (c.awayDown) s.alive = false;
+        }
         c.state = s;
         c.stateT = now();
       }
@@ -845,7 +1067,7 @@ function hello(c, m, look) {
     // (guests: by the seat token their tab kept from that room)
     const tok = typeof m.token === 'string' ? m.token : '';
     for (const r of rooms.values()) {
-      if (r.versus || r.phase !== 'playing' || !r.joinable) continue;
+      if (!r.mm || r.phase !== 'playing' || !r.joinable) continue;
       if (c.player) {
         for (const h of r.held.values()) if (h.accountId === c.player.id) return enterRoom(c, r, undefined);
       } else if (tok && r.held.has(tok) && !r.held.get(tok).accountId) return enterRoom(c, r, tok);
@@ -892,6 +1114,7 @@ function sendWelcome(c) {
     // token: reclaims this seat after a drop (every room kind)
     ...(room.versus ? { versus: room.roomInfo(), teams: room.teamScore.slice() } : room.hostId ? { host: room.hostId } : {}),
     token: c.token,
+    ...(room.flagCores && room.phase === 'playing' ? { cores: room.coreMsg().cores } : {}),
   });
 }
 
@@ -924,6 +1147,8 @@ function takeOver(c, room, token) {
     c.deaths = p.deaths;
     c.score = p.score;
     c.dmg = p.dmg;
+    c.aliveMs = p.aliveMs;
+    c.captures = p.captures;
     c.ready = p.ready;
     log(`takeover ${c.name}#${c.id} (stale socket replaced)`);
     return true;
@@ -942,6 +1167,7 @@ function enterRoom(c, room, token) {
     if (room.versus) room.vsJoin(c);
   }
   room.lastAction = now();
+  room.gone.delete(c.id); // back in the same seat
   room.players.set(c.id, c);
   if (room.mm && !room.players.get(room.hostId)) {
     room.hostId = c.id;
@@ -1131,6 +1357,13 @@ function onClose(c, code = 0) {
   if (!room) return;
   room.players.delete(c.id);
   log(`- ${c.name}#${c.id} <- ${room.code} (${room.players.size}) close ${code}`);
+  // mid-round: keep the row for the results (a reconnect into the same seat takes it back)
+  if (['playing', 'ended', 'results'].includes(room.phase) && !c.bot) {
+    room.gone.set(c.id, {
+      id: c.id, name: c.name, look: c.look, team: c.team, kills: c.kills, deaths: c.deaths,
+      score: c.score, dmg: c.dmg || 0, aliveMs: c.aliveMs, captures: c.captures, left: true,
+    });
+  }
   room.hold(c);
   if (room.versus) room.vsLeave(c);
   if (room.humans === 0 && room.held.size === 0) {
@@ -1172,7 +1405,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'timing-allow-origin': '*', 'cache-control': 'no-store' });
     // rooms = rooms with someone connected; held = empty rooms only kept for a dropped player's 15 s reconnect seat
     const live = [...rooms.values()].filter((r) => r.humans > 0).length;
-    return res.end(JSON.stringify({ ok: true, rooms: live, held: rooms.size - live, players: [...rooms.values()].reduce((a, r) => a + r.humans, 0), bots: [...rooms.values()].reduce((a, r) => a + r.bots, 0), queue: queue.length, accounts: accounts.store?.kind ?? 'starting' }));
+    return res.end(JSON.stringify({ ok: true, rooms: live, held: rooms.size - live, players: [...rooms.values()].reduce((a, r) => a + r.humans, 0), bots: [...rooms.values()].reduce((a, r) => a + r.bots, 0), queue: queue.length, accounts: accounts.store?.kind ?? 'starting', revision: process.env.RENDER_GIT_COMMIT?.slice(0, 12) }));
   }
   let rel;
   try {
@@ -1265,7 +1498,15 @@ const ticker = setInterval(() => {
   }
 }, SNAP_MS);
 
-server.listen(PORT, () => log(`Blastkart server listening on :${PORT} (ws path /ws)`));
+server.listen(PORT, () => {
+  log(`Blastkart server listening on :${PORT} (ws path /ws)`);
+  // npm run lan: this machine hosts the game for everyone on the same WiFi (no internet needed)
+  if (process.env.LAN) {
+    // real network cards only (not Docker / VM bridges)
+    const ips = Object.entries(networkInterfaces()).filter(([name]) => !/^(docker|br-|veth|virbr|vmnet|vboxnet|lo)/.test(name)).flatMap(([, l]) => l ?? []).filter((n) => n.family === 'IPv4' && !n.internal).map((n) => n.address);
+    console.log(`\n  Local WiFi game ready. On every phone / laptop on this WiFi open:\n${ips.map((ip) => `    http://${ip}:${PORT}`).join('\n') || '    (no network address found: is WiFi on?)'}\n  Create a room there and share its code. Keep this window open while you play.\n`);
+  }
+});
 
 const shutdown = () => {
   clearInterval(heartbeat);

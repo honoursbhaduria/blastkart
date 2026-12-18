@@ -269,7 +269,8 @@ html.bk-scaled body > :not(#ui):not(#game):not(#bk-boot):not(#bk-rotate):not(scr
   zoom: var(--ui-scale);
 }
 /* HUD: em-sized off the real visible height; below 720 it keeps shrinking instead of stopping at 10.5px */
-html.bk-scaled .bk-hud { font-size: max(5.5px, calc(var(--app-h, 100vh) * 0.0148)); }
+/* x --bk-hud-scale: Settings > HUD size. It was missing here, so the setting did nothing below 1280x720. */
+html.bk-scaled .bk-hud { font-size: calc(max(5.5px, calc(var(--app-h, 100vh) * 0.0148)) * var(--bk-hud-scale, 1)); }
 
 /* Landing bottom strip: the cards are pinned to the strip height. Root cause of the cut-off bar (Safari,
    MacBook Air 1440x814 and any window ~800-900px tall): the strip was an auto-height grid row with

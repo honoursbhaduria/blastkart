@@ -455,5 +455,40 @@ if (!only || 'tilt'.includes(only)) {
   ok(during > 0.9, `remote: sustained fire never tips the kart over (up ${during.toFixed(3)})`);
 }
 
+// ---------------------------------------------------------------- 9. real players never start on the same spot
+// Every player's game places its own kart. Whatever picks the spot must depend only on things all players share
+// (ids, room, round): "me first" / a local shuffle put whole teams of real players on one point (bots were fine,
+// the host places them).
+if (!only || 'spawn'.includes(only)) {
+  const { netSpawnSlot } = await import('../../src/net/spawn');
+  const arena: any = { boxes: [], half: 60, spawns: [] };
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8];
+  const teamOfId = (id: number) => (id % 2 ? 0 : 1);
+  // one "game" per player: same room, its own kart first in its own list (like match.ts builds it)
+  const world = (me: number) => {
+    const order = [me, ...ids.filter((i) => i !== me)];
+    const karts = order.map((id) => { const k = new Kart({ body: 0 } as any); k.id = id; (k as any).rosterTeam = teamOfId(id); return k; });
+    const mode: any = new TeamBattle();
+    const ctx: any = { karts, scene: new THREE.Scene(), player: karts[0], arena };
+    mode.setup = undefined; // not the full setup (HUD): teams + placement only
+    for (const k of karts) (k as any).team = teamOfId(k.id);
+    mode.teamHome = [new THREE.Vector3(0, 0, -50), new THREE.Vector3(0, 0, 50)];
+    mode.placeTeams(ctx);
+    return new Map(karts.map((k) => [k.id, `${k.pos.x.toFixed(1)},${k.pos.z.toFixed(1)}`]));
+  };
+  const views = ids.map((me) => ({ me, pos: world(me) }));
+  // where each player puts ITSELF (that is what the others receive)
+  const own = views.map((v) => v.pos.get(v.me)!);
+  ok(new Set(own).size === ids.length, `team: 8 real players start on 8 different spots (${new Set(own).size} distinct: ${own.join(' | ')})`);
+  ok(views.every((v) => ids.every((id) => v.pos.get(id) === views[0].pos.get(id))), 'team: every game agrees where each player starts');
+  // free-for-all: slot from id + room + round
+  const N = 16;
+  const slots = ids.map((id) => netSpawnSlot(id, 'AB12C', 3, N));
+  ok(new Set(slots).size === ids.length && slots.every((x) => Number.isInteger(x) && x >= 0 && x < N), `ffa: 8 players, 8 different spawn slots (${slots})`);
+  ok(ids.every((id) => netSpawnSlot(id, 'AB12C', 3, N) === slots[id - 1]), 'ffa: the same on every game (no local randomness)');
+  ok(slots.join() !== ids.map((id) => netSpawnSlot(id, 'AB12C', 4, N)).join(), 'ffa: a new round starts everyone somewhere else');
+  ok(new Set([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((id) => netSpawnSlot(id, 'ZZZZZ', 1, N))).size === 12, 'ffa: 12 players with later ids still get 12 slots');
+}
+
 console.log(`${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

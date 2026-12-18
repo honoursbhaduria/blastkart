@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Kart } from '../kart';
 import type { ItemId } from '../items';
 import type { ModeContext } from './types';
+import type { CoreEvent, CoreState } from '../../net/protocol';
 import { TEAMS, beamMaterial, findBases, hot, pointFree, softDisc, teamOf } from './common';
 import { TeamModeBase, teamWidget } from './team';
 
@@ -45,6 +46,16 @@ export class CaptureCore extends TeamModeBase {
   private noGrab = new Map<Kart, number>();
   private prevKnock: ModeContext['weapons']['onKnockLoose'];
 
+  /**
+   * Online: the SERVER owns the cores (who holds them, where they lie, when they go home). Every player's game used
+   * to decide all of that itself from the other karts' delayed positions; with real players in every seat the
+   * screens disagreed most of the match. With this set, the game only ASKS for what its own karts do (`mine`: the
+   * player, and the bots this client drives) and shows whatever the server says (applyNetCores / netCaptured).
+   */
+  netCore: { mine(k: Kart): boolean; send(k: Kart, e: CoreEvent): void } | null = null;
+  private ctxRef: ModeContext | null = null;
+  private asked = new Map<string, number>();
+
   private hud: ReturnType<typeof teamWidget> | null = null;
   private carryEl: HTMLElement | null = null;
   private time = 0;
@@ -53,6 +64,8 @@ export class CaptureCore extends TeamModeBase {
 
   setup(ctx: ModeContext) {
     super.setup(ctx);
+    this.ctxRef = ctx;
+    this.asked.clear();
     this.stats = { grabs: 0, captures: 0, drops: 0, returns: 0, handoffs: 0 };
     this.handT = 0;
     this.endT = -1;
@@ -67,7 +80,16 @@ export class CaptureCore extends TeamModeBase {
         const dz = a.pos.z - v.pos.z;
         const d = Math.hypot(dx, dz) || 1;
         const pull = Math.min(4, d * 0.5);
-        this.drop(c, new THREE.Vector3(v.pos.x + (dx / d) * pull, 0, v.pos.z + (dz / d) * pull), ctx);
+        const at = new THREE.Vector3(v.pos.x + (dx / d) * pull, 0, v.pos.z + (dz / d) * pull);
+        if (this.netCore) {
+          // online: the yanked kart's own game reports it; everyone (this game too) drops it on the server's word
+          if (this.netCore.mine(v)) {
+            this.netCore.send(v, { type: 'core', a: 'drop', core: c.team, x: at.x, z: at.z });
+            this.noGrab.set(v, this.time + 1.5);
+          }
+          continue;
+        }
+        this.drop(c, at, ctx);
         this.noGrab.set(v, this.time + 1.5);
         ctx.sound('reel_hit', v.pos);
         if (v === ctx.player) ctx.toast('CORE YANKED LOOSE!');
@@ -203,6 +225,13 @@ export class CaptureCore extends TeamModeBase {
         for (const k of ctx.karts) {
           if (!k.alive || (this.noGrab.get(k) ?? -1) > this.time) continue;
           if (Math.hypot(k.pos.x - c.pos.x, k.pos.z - c.pos.z) > GRAB_R) continue;
+          if (this.netCore) {
+            // online: only my own karts ask; the server decides and tells every screen the same thing
+            if (!this.netCore.mine(k)) continue;
+            if (teamOf(k) !== owner) this.ask(k, c, 'grab');
+            else if (c.state === 'dropped') this.ask(k, c, 'return');
+            continue;
+          }
           if (teamOf(k) !== owner) {
             this.grab(c, k, ctx);
             break;
@@ -215,23 +244,31 @@ export class CaptureCore extends TeamModeBase {
         }
         if (c.state === 'dropped') {
           c.dropT -= dt;
-          if (c.dropT <= 0) {
+          // (online the server times the return; this is only the countdown on screen)
+          if (c.dropT <= 0 && !this.netCore) {
             this.stats.returns++;
             this.goHome(c, ctx);
           }
         }
       }
       // carrier went down without a local kill callback (online remote kart): drop it where it died
-      if (c.state === 'carried' && c.carrier && !c.carrier.alive) {
+      if (c.state === 'carried' && c.carrier && !c.carrier.alive && !this.netCore) {
         this.drop(c, c.carrier.pos.clone(), ctx);
         continue;
       }
-      if (c.state === 'carried' && c.carrier && this.handT <= 0) {
+      if (c.state === 'carried' && c.carrier && this.handT <= 0 && (!this.netCore || this.netCore.mine(c.carrier))) {
         // handoff: bump a teammate to pass the core along
         const k = c.carrier;
         for (const o of ctx.karts) {
           if (o === k || !o.alive || teamOf(o) !== teamOf(k) || (o === this.handFrom && this.handT > -2)) continue;
           if (Math.hypot(o.pos.x - k.pos.x, o.pos.z - k.pos.z) < GRAB_R) {
+            if (this.netCore) {
+              // online: my carrier asks to pass it on; the hand-off happens when the server says so
+              this.ask(k, c, 'hand', o);
+              this.handT = 1.5;
+              this.handFrom = k;
+              break;
+            }
             c.carrier = o;
             this.handT = 1.5;
             this.handFrom = k;
@@ -249,7 +286,14 @@ export class CaptureCore extends TeamModeBase {
         const k = c.carrier;
         c.pos.copy(k.pos);
         const myCore = this.cores[teamOf(k)];
-        if (myCore.state === 'home' && Math.hypot(k.pos.x - myCore.base.x, k.pos.z - myCore.base.z) < CAPTURE_R) this.capture(c, k, ctx);
+        if (myCore.state === 'home' && Math.hypot(k.pos.x - myCore.base.x, k.pos.z - myCore.base.z) < CAPTURE_R) {
+          if (!this.netCore) this.capture(c, k, ctx);
+          else if (this.netCore.mine(k) && this.time - (this.asked.get(`cap:${k.id}`) ?? -9) > 0.5) {
+            // online: report it; the score, the effects and the core going home follow from the server
+            this.asked.set(`cap:${k.id}`, this.time);
+            this.onNetCapture?.(k);
+          }
+        }
       }
     }
 
@@ -301,6 +345,73 @@ export class CaptureCore extends TeamModeBase {
     }
   }
 
+  /** online: ask the server for an action of one of my karts on core `c` (a few times a second at most) */
+  private ask(k: Kart, c: Core, a: 'grab' | 'return' | 'hand', to?: Kart) {
+    const key = `${a}:${k.id}:${c.team}`;
+    if (this.time - (this.asked.get(key) ?? -9) < 0.3) return;
+    this.asked.set(key, this.time);
+    this.netCore?.send(k, a === 'hand' ? { type: 'core', a, core: c.team, to: to!.id } : { type: 'core', a, core: c.team });
+  }
+
+  /** Online: the server's word on the cores. Everything that changed plays its effect here, the same on every screen. */
+  applyNetCores(list: readonly CoreState[]) {
+    const ctx = this.ctxRef;
+    if (!ctx || !this.cores.length) return;
+    const mine = teamOf(ctx.player);
+    for (const s of list) {
+      const c = this.cores[s.team];
+      if (!c) continue;
+      const was = c.state;
+      if (s.state === 'carried') {
+        const k = ctx.karts.find((o) => o.id === s.carrier) ?? null;
+        if (!k) {
+          // a kart this game has not built yet (just joined): keep the core where the server has it
+          c.state = 'carried';
+          c.carrier = null;
+          c.pos.set(s.x, 0, s.z);
+        } else if (was !== 'carried' || !c.carrier) this.grab(c, k, ctx);
+        else if (c.carrier !== k) {
+          const from = c.carrier;
+          c.carrier = k;
+          this.stats.handoffs++;
+          const mid = new THREE.Vector3((k.pos.x + from.pos.x) / 2, 1.2, (k.pos.z + from.pos.z) / 2);
+          ctx.fx.pickupSparkle(mid, TEAMS[teamOf(k)].color);
+          ctx.sound('shield_up', k === ctx.player ? undefined : mid);
+          if (k === ctx.player) ctx.toast('HANDOFF — YOU HAVE THE CORE!');
+          else if (from === ctx.player) ctx.toast(`HANDED TO ${k.name.toUpperCase()}`);
+        }
+      } else if (s.state === 'dropped') {
+        if (was !== 'dropped' || Math.hypot(c.pos.x - s.x, c.pos.z - s.z) > 3) {
+          this.drop(c, new THREE.Vector3(s.x, 0, s.z), ctx);
+          if (c.team === mine) ctx.toast('CORE DROPPED — RETURN IT!');
+        }
+        c.dropT = s.left;
+      } else if (was !== 'home') {
+        if (was === 'dropped') {
+          this.stats.returns++;
+          if (c.team === mine) ctx.toast('YOUR CORE IS HOME');
+        }
+        this.goHome(c, ctx, was === 'dropped');
+      }
+    }
+  }
+
+  /** Online: the server accepted a capture by `k` (the core itself goes home with the next applyNetCores). */
+  netCaptured(k: Kart | null, team: number) {
+    const ctx = this.ctxRef;
+    if (!ctx || !this.cores[team]) return;
+    this.stats.captures++;
+    this.captureFx(team, k, ctx);
+  }
+
+  private captureFx(team: number, k: Kart | null, ctx: ModeContext) {
+    const p = new THREE.Vector3(this.cores[team].base.x, 1, this.cores[team].base.z);
+    ctx.fx.shockwave(p, 9, TEAMS[team].color);
+    ctx.fx.pickupSparkle(p, TEAMS[team].color);
+    ctx.sound(team === teamOf(ctx.player) ? 'kill_confirm' : 'explosion', p);
+    ctx.toast(k === ctx.player ? 'CORE CAPTURED!' : `${TEAMS[team].name} CAPTURED${k ? ` — ${k.name.toUpperCase()}` : ''}`, { color: TEAMS[team].color });
+  }
+
   private capture(c: Core, k: Kart, ctx: ModeContext) {
     const team = teamOf(k);
     this.stats.captures++;
@@ -311,11 +422,7 @@ export class CaptureCore extends TeamModeBase {
       this.teamScore[team]++;
       k.score += 3;
     }
-    const p = new THREE.Vector3(this.cores[team].base.x, 1, this.cores[team].base.z);
-    ctx.fx.shockwave(p, 9, TEAMS[team].color);
-    ctx.fx.pickupSparkle(p, TEAMS[team].color);
-    ctx.sound(team === teamOf(ctx.player) ? 'kill_confirm' : 'explosion', p);
-    ctx.toast(k === ctx.player ? 'CORE CAPTURED!' : `${TEAMS[team].name} CAPTURED — ${k.name.toUpperCase()}`, { color: TEAMS[team].color });
+    this.captureFx(team, k, ctx);
     this.goHome(c, ctx, false);
     if (!this.netScored && this.teamScore[team] >= this.target && this.endT < 0) {
       ctx.toast(`${TEAMS[team].name} WINS`, { color: TEAMS[team].color });
@@ -326,6 +433,7 @@ export class CaptureCore extends TeamModeBase {
   onKill(killer: Kart | null, victim: Kart, w: ItemId | 'wall', ctx: ModeContext) {
     void killer;
     void w;
+    if (this.netCore) return; // online: the server drops a knocked-out carrier's core and tells everyone
     for (const c of this.cores) {
       if (c.carrier === victim) {
         this.drop(c, victim.pos.clone(), ctx);

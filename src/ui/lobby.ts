@@ -73,6 +73,7 @@ const ICON = {
 };
 
 export interface LobbySlot {
+  away?: boolean;
   name: string;
   /** kart paint, #hex */
   color: string;
@@ -331,7 +332,9 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
                 : ''
           }</span>`
         : '';
-    const lamp = s.bot
+    const lamp = s.away
+      ? '<span class="ls-lamp"><i></i><b>OFFLINE</b></span>'
+      : s.bot
       ? '<span class="ls-lamp bot"><i></i><b>BOT</b></span>'
       : s.ready
         ? `<span class="ls-lamp on"><i></i><b>READY</b></span>`
@@ -692,6 +695,7 @@ export function openTeamLobby(root: HTMLElement, o: TeamLobbyOpts): TeamLobby {
         helmet: p.look?.helmet,
         number: p.look?.number,
         ready: p.ready,
+        away: p.away,
         you: p.id === id,
         host: p.id === r.hostId,
         bot: !!p.bot,

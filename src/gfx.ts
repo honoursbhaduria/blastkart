@@ -186,6 +186,18 @@ export function initGfx(s: Settings) {
       saveSettings(s);
     }
   }
+  // every device (once): the stock Medium default becomes Auto at the tier this device can carry, so a strong PC
+  // gets High / Ultra and a weak laptop Low instead of everyone getting Medium. The probe and the in-match floor then
+  // keep it at 30+ fps. Low / High / Ultra / Custom picked by the player stay as they are.
+  if (!navigator.webdriver && !localStorage.getItem(DEVICE_AUTO_KEY)) {
+    localStorage.setItem(DEVICE_AUTO_KEY, '1');
+    if (s.gfxPreset === 'medium') {
+      s.gfxPreset = 'auto';
+      applyGfxTier(s, detectTier());
+      localStorage.setItem(AUTO_KEY, s.gfxTier);
+      saveSettings(s);
+    }
+  }
   current = resolveGfx(s);
   fpsMeter.show(current.showFps);
 }
@@ -197,6 +209,7 @@ export function gfxSettings(): Settings | null {
 // ---------------------------------------------------------------- Auto: device detection
 const AUTO_KEY = 'bka.gfx.auto';
 const MOBILE_AUTO_KEY = 'bka.gfx.mobileAuto1';
+const DEVICE_AUTO_KEY = 'bka.gfx.deviceAuto1';
 const TIERS: GfxTier[] = ['low', 'medium', 'high', 'ultra'];
 
 function isMobileDevice() {
@@ -234,53 +247,13 @@ export function detectTier(): GfxTier {
   return 'high';
 }
 
-// ---------------------------------------------------------------- Auto: FPS probe
-let probeT = 0;
-/**
- * Measures the real frame rate for a few seconds (after a short warm-up) and, while the preset is Auto,
- * steps one tier down if it averages under ~45 fps. Called when a match starts and when the lobby opens.
- */
-export function probeAutoFps(warmupMs = 2500, windowMs = 4000) {
-  const s = settingsRef;
-  if (!s || s.gfxPreset !== 'auto' || s.gfxTier === 'low') return;
-  const id = ++probeT;
-  const t0 = performance.now();
-  let frames = 0;
-  let start = 0;
-  const tick = (now: number) => {
-    if (id !== probeT || document.hidden) return;
-    if (now - t0 < warmupMs) return void requestAnimationFrame(tick);
-    if (!start) start = now;
-    frames++;
-    if (now - start < windowMs) return void requestAnimationFrame(tick);
-    const fps = (frames / (now - start)) * 1000;
-    // a frame cap the player set is not "slow"
-    const want = s.maxFps ? Math.min(45, s.maxFps * 0.9) : 45;
-    if (fps < want && s.gfxPreset === 'auto') {
-      const i = TIERS.indexOf(s.gfxTier);
-      if (i > 0) {
-        applyGfxTier(s, TIERS[i - 1]);
-        localStorage.setItem(AUTO_KEY, s.gfxTier);
-        saveSettings(s);
-        applyGfx(s);
-        // keep going down while it is still slow
-        probeAutoFps(1500, windowMs);
-      }
-    }
-  };
-  requestAnimationFrame(tick);
-}
-
-// ---------------------------------------------------------------- frame-rate floor (every device, all match long)
-/**
- * The Auto probe above looks once, at match start, and only for the Auto preset. A phone that heats up, a laptop on
- * battery, or the stock Medium preset on a weak desktop could sit at 15-20 fps for a whole match. This watches every
- * drawn frame while a match is live: two 4 s windows in a row under 30 fps (not one hitch) lower the graphics one
- * step (settings.ts lowerGfxForFps), then it waits for the change to settle and keeps watching. It never steps back
- * up by itself (no flip-flopping); the player can raise it again in Settings.
- */
+/** frame rate every device should hold; under it graphics are lowered (probe at match start + the in-match floor) */
 const FLOOR_FPS = 30;
-const floor = { t0: 0, last: 0, n: 0, gap: false, slow: 0, cool: 0 };
+
+// Sample only visible gameplay. Menu and load frames are poor predictors of match performance.
+const floor = { t0: 0, last: 0, n: 0, gap: false, slow: 0, cool: 0, liveSince: 0 };
+/** a match's first seconds (sounds, first explosions, the camera settling) are not the device's real frame rate */
+const FLOOR_WARMUP_MS = 12000;
 let onFloor: ((what: 'tier' | 'res') => void) | null = null;
 /** main.ts: told once graphics were lowered for frame rate (shows a note) */
 export function onFpsFloor(cb: (what: 'tier' | 'res') => void) {
@@ -293,8 +266,12 @@ export function fpsFloor(now: number, live: boolean) {
   // automation (QA browsers render in software): only when asked for with ?fpsfloor=1
   if (!s || !live || document.hidden || now < floor.cool || (navigator.webdriver && !floorForced())) {
     floor.t0 = 0;
+    floor.liveSince = 0;
+    floor.slow = 0;
     return;
   }
+  if (!floor.liveSince) floor.liveSince = now;
+  if (now - floor.liveSince < FLOOR_WARMUP_MS) return;
   if (!floor.t0) {
     floor.t0 = floor.last = now;
     floor.n = 0;
@@ -310,14 +287,15 @@ export function fpsFloor(now: number, live: boolean) {
   const fps = (floor.n * 1000) / el;
   const gap = floor.gap;
   floor.t0 = 0;
-  if (gap) return;
+  if (gap) { floor.slow = 0; return; }
   // a frame cap the player set is not "slow"
   const want = s.maxFps ? Math.min(FLOOR_FPS, s.maxFps * 0.9) : FLOOR_FPS;
   if (fps >= want) {
     floor.slow = 0;
     return;
   }
-  if (++floor.slow < 2) return;
+  // three windows in a row (12 s of real play), not one rough patch
+  if (++floor.slow < 3) return;
   floor.slow = 0;
   const what = lowerGfxForFps(s);
   if (!what) return;

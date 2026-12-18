@@ -1611,3 +1611,17 @@ button.ld-ev-mode.open .chev, button.ld-ev-map.open .chev { color: var(--blaze);
 .ld-side .pc-helm > * { width: 100%; height: 100%; object-fit: contain; transform: scale(1.45); transform-origin: 50% 46%; }
 .ld-side .pc-helm .cx-3d img, .ld-side .pc-helm .cx-3d svg { width: 100%; height: 100%; }
 .ld-side .pc-lv { font-size: 18px; }
+
+/* ---------- game asset pack (src/ui/assetPack.ts) */
+.ld-pack:not(.need) .pack-dot { display: none; }
+.apk { display: grid; gap: 0.55em; }
+.apk-lead { margin: 0 0 0.35em; color: var(--text-dim); font: 400 0.95em/1.4 var(--font-text); }
+.apk-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1em; padding: 0.35em 0; border-bottom: var(--bd-w) solid var(--bd); }
+.apk-row .k { font: 700 0.76em/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-dim); }
+.apk-row b { font: 700 0.95em/1.2 var(--font-text); text-align: right; }
+.apk-row b.good { color: var(--ok, #2bb673); }
+.apk-row b.bad { color: var(--danger, #e5484d); }
+.apk-bar { position: relative; height: 6px; border-radius: 3px; background: var(--bg-3, rgba(255, 255, 255, 0.08)); overflow: hidden; }
+.apk-bar i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--blaze, #ff5a14); transition: width 160ms linear; }
+.apk-h { margin-top: 0.6em; font: 700 0.76em/1 var(--font-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text); }
+.apk-note { margin: 0.3em 0 0; color: var(--text-dim); font: 400 0.88em/1.4 var(--font-text); }

@@ -4,11 +4,13 @@ import * as THREE from 'three';
 import type { Kart, KartLook } from '../game/kart';
 import { SnapshotInterpolator, type InterpOut } from './interp';
 import {
+  type CoreState,
   PROTOCOL_VERSION,
   STATE_HZ,
   F_BOOST,
   F_DRIFT,
   F_INVULN,
+  F_AWAY,
   F_SHIELD,
   F_SPIN,
   type ClientMsg,
@@ -51,6 +53,23 @@ export function warmServer() {
   }
 }
 warmServer();
+
+/**
+ * Is the game server answering right now? False while a free-tier host is still asleep / booting (the request
+ * itself is what wakes it). Same-origin setups (dev, no VITE_WS_URL) count as awake.
+ */
+export async function serverAwake(timeoutMs = 2500): Promise<boolean> {
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL;
+    if (!env) return true;
+    const u = new URL(env.replace(/^ws/, 'http'));
+    u.pathname = '/health';
+    const r = await fetch(u.href, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -114,6 +133,8 @@ export class NetClient {
   private handlers = new Map<string, Set<(m: any) => void>>();
   private lastStateSent = 0;
   private pingTimer = 0;
+  /** Capture the Core: the server's latest word on the cores (null outside such a match) */
+  cores: CoreState[] | null = null;
   private offsetSamples = 0;
   private clock = new ClockSync();
 
@@ -181,6 +202,7 @@ export class NetClient {
           this.welcome = m;
           this.room = m.versus ?? null;
           this.hostId = m.host ?? 0;
+          this.cores = m.cores ?? null;
           if (m.token) saveSeatToken(m.room, m.token);
           this.match = m.match;
           this.matchAt = performance.now();
@@ -196,6 +218,15 @@ export class NetClient {
             clearTimeout(timer);
             resolve({ id: m.id, roomCode: m.room });
           }
+        } else if (m.t === 'score' && this.welcome) {
+          this.welcome.scores = m.scores;
+        } else if (m.t === 'crate' && this.welcome && !m.denied) {
+          const taken = new Set(this.welcome.taken);
+          if (m.taken) taken.add(m.index);
+          else taken.delete(m.index);
+          this.welcome.taken = [...taken];
+        } else if (m.t === 'core') {
+          this.cores = m.cores;
         } else if (m.t === 'room') {
           this.room = m.room;
         } else if (m.t === 'host') {
@@ -206,6 +237,10 @@ export class NetClient {
         } else if (m.t === 'leave' && this.welcome) {
           this.welcome.players = this.welcome.players.filter((p) => p.id !== m.id);
         } else if (m.t === 'match') {
+          if (m.match.phase === 'playing' && this.welcome) {
+            this.welcome.taken = [];
+            this.cores = null;
+          }
           this.match = m.match;
           this.matchAt = performance.now();
           if (m.match.phase === 'ended') this.result = { winner: m.winner ?? -1, reason: m.reason ?? 'time', teams: m.teams ?? [0, 0] };
@@ -232,14 +267,21 @@ export class NetClient {
   }
 
   /** Throttled to 20 Hz; call every frame. `bots` (room host): the bot karts it drives ride along in the same message. */
-  sendState(k: Kart, force = false, bots?: readonly Kart[]) {
+  sendState(k: Kart, force = false, bots?: readonly Kart[], away = false) {
     const t = performance.now();
     if (!force && t - this.lastStateSent < 1000 / STATE_HZ - 2) return;
     this.lastStateSent = t;
     // sample time on the server clock (once the clock is synced): receivers time interpolation with it
     const ts = this.offsetSamples >= 3 ? this.serverNow(t) : undefined;
-    if (bots?.length) this.raw({ t: 'state', s: kartToState(k, ts), b: bots.map((b) => ({ id: b.id, s: kartToState(b, ts) })) });
-    else this.raw({ t: 'state', s: kartToState(k, ts) });
+    const s = kartToState(k, ts);
+    // away (this player's tab is hidden): the kart stays where it is, still hittable; the attackers report the hits
+    // on it and the server keeps its HP until the player is back
+    if (away) {
+      s.f |= F_AWAY;
+      s.vx = s.vz = 0;
+    }
+    if (bots?.length) this.raw({ t: 'state', s, b: bots.map((b) => ({ id: b.id, s: kartToState(b, ts) })) });
+    else this.raw({ t: 'state', s });
   }
 
   /** `as`: room host speaking for one of its bots */
@@ -460,6 +502,7 @@ export class RemoteKartSync {
     kart.alive = alive;
     kart.item = s.item ?? null;
     const f = s.f | 0;
+    kart.netAway = (f & F_AWAY) !== 0;
     kart.drifting = (f & F_DRIFT) !== 0;
     kart.shieldTime = f & F_SHIELD ? Math.max(kart.shieldTime, 0.5) : 0;
     kart.boostTime = f & F_BOOST ? Math.max(kart.boostTime, 0.2) : 0;

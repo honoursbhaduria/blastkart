@@ -81,6 +81,55 @@ for (const round of rounds) {
   if (Object.values(tiltEnd).some((a) => Math.max(...a) > 12)) P(`round ${round}: karts still tilted at the end`);
   if (agg.scoreBad) P(`round ${round}: K/D/score differ between screens (${agg.scoreBad}/${agg.scoreN})`);
   if (new Set(teams).size > 1) P(`round ${round}: team score differs between screens (${teams.join(' ')})`);
+  // things each player's own game decides: where it starts, and what the match clock says
+  {
+    // the very first sample of the round (still on the grid), not the first one after GO
+    const first = all.map((s) => s.find((d) => d.round === round && d.me)).filter(Boolean);
+    let stacked = 0;
+    for (let a = 0; a < first.length; a++) for (let c = a + 1; c < first.length; c++) if (Math.hypot(first[a].me.x - first[c].me.x, first[a].me.z - first[c].me.z) < 2) stacked++;
+    const t0 = Math.max(...U.filter((s) => s.length).map((s) => s[0].t)) + 3000;
+    let spread = 0;
+    for (let k2 = 0; k2 < 10; k2++) {
+      const T = t0 + k2 * 15000;
+      const v = U.map((s) => { const d = s.find((x) => x.t >= T); return d && d.t - T < 1500 ? d.timeLeft + (d.t - T) / 1000 : null; }).filter((x) => x !== null);
+      if (v.length > 1) spread = Math.max(spread, Math.max(...v) - Math.min(...v));
+    }
+    console.log(`pairs of players starting on the same spot: ${stacked};  match clock spread between screens: ${spread.toFixed(1)} s`);
+    if (stacked) P(`round ${round}: ${stacked} pairs of players started on the same spot`);
+    if (spread > 2.5) P(`round ${round}: match clocks disagree by ${spread.toFixed(1)} s`);
+  }
+  // Capture the Core: every player's game tracks the cores on its own. Do the screens agree who holds them?
+  if (U.some((s) => s.some((d) => d.cores))) {
+    const t0 = Math.max(...U.filter((s) => s.length).map((s) => s[0].t)) + 2000;
+    const tEnd = Math.min(...U.filter((s) => s.length).map((s) => s[s.length - 1].t));
+    let n = 0, split = 0, run = 0, worstRun = 0; const examples = [];
+    const caps = U.map((s) => (s[s.length - 1]?.teams ?? []).join('-'));
+    for (let T = t0; T < tEnd; T += 500) {
+      const views = U.map((s) => { const d = s.find((x) => x.t >= T); return d && d.t - T < 900 && d.cores ? d.cores.map((c) => `${c.team}:${c.state}:${c.carrier ?? '-'}`).join(' ') : null; }).filter(Boolean);
+      if (views.length < 2) continue;
+      n++;
+      const kinds = new Set(views);
+      if (kinds.size > 1) { split++; run += 0.5; worstRun = Math.max(worstRun, run); if (examples.length < 3 && run >= 2 && run % 2 === 0) examples.push([...kinds].join('  |vs|  ')); } else run = 0;
+    }
+    console.log(`cores: the screens disagree about who holds a core ${((100 * split) / Math.max(1, n)).toFixed(0)}% of the time (${split}/${n} moments), longest disagreement ${worstRun.toFixed(1)} s; captures per screen: ${caps.join('  ')}`);
+    for (const e of examples) console.log('   e.g. ' + e);
+    if (worstRun > 3) P(`round ${round}: screens disagree about the cores for up to ${worstRun.toFixed(1)} s (${((100 * split) / Math.max(1, n)).toFixed(0)}% of the match)`);
+  }
+  // weapon crates: does every screen show the same crates?
+  if (U.some((s) => s.some((d) => d.crates))) {
+    const t0 = Math.max(...U.filter((s) => s.length).map((s) => s[0].t)) + 2000;
+    const tEnd = Math.min(...U.filter((s) => s.length).map((s) => s[s.length - 1].t));
+    let n = 0, diffCrates = 0, total = 0;
+    for (let T = t0; T < tEnd; T += 1000) {
+      const v = U.map((s) => { const d = s.find((x) => x.t >= T); return d && d.t - T < 900 ? d.crates : null; }).filter(Boolean);
+      if (v.length < 2) continue;
+      n++;
+      for (let i = 0; i < v[0].length; i++) { total++; if (new Set(v.map((x) => x[i])).size > 1) diffCrates++; }
+    }
+    const pct = (100 * diffCrates) / Math.max(1, total);
+    console.log(`weapon crates: a crate shows on some screens and not on others ${pct.toFixed(1)}% of the time (${diffCrates}/${total} crate-moments)`);
+    if (pct > 2) P(`round ${round}: crates differ between screens ${pct.toFixed(1)}% of the time`);
+  }
   // results screens
   const R = [];
   for (let i = 0; i < N; i++) { const f = `${DIR}/u${i}-r${round}-results.json`; if (existsSync(f)) R[i] = JSON.parse(readFileSync(f, 'utf8')).rows; }

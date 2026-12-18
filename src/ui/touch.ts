@@ -179,6 +179,11 @@ function stickMap(dx: number, dy: number) {
 }
 
 let root: HTMLElement | null = null;
+/** the running match, as far as the pad needs it (main.ts sets it; this used to read the window.__game test hook) */
+let matchProbe: (() => { stuckHinted?: boolean; player?: { alive?: boolean } } | null | undefined) | null = null;
+export function setTouchMatchProbe(f: typeof matchProbe) {
+  matchProbe = f;
+}
 let poll = 0;
 const held = { left: false, right: false, accel: false, brake: false };
 
@@ -305,7 +310,7 @@ export function mountTouch(parent: HTMLElement): void {
   // ---- RESET shows while the kart is stuck (match.ts raises its "stuck" hint after 1.5 s), next to FIRE
   lastFire = '#';
   poll = window.setInterval(() => {
-    const m = (window as unknown as { __game?: { match?: { stuckHinted?: boolean; player?: { alive?: boolean } } } }).__game?.match;
+    const m = matchProbe?.();
     // wrecked: the pad steps out of the way of the eliminated / kill-cam screen (pause stays)
     el.classList.toggle('dead', m?.player?.alive === false);
     const show = !!m?.stuckHinted && m?.player?.alive !== false;

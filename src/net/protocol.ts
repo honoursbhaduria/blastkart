@@ -30,6 +30,8 @@ export const F_SHIELD = 2;
 export const F_BOOST = 4;
 export const F_SPIN = 8;
 export const F_INVULN = 16;
+/** the player's tab is hidden / their game stopped: still on the track, the attackers report the hits on them */
+export const F_AWAY = 64;
 
 /** Compact per-kart state (client -> server, and inside snapshots). */
 export interface NetState {
@@ -63,6 +65,8 @@ export interface PlayerInfo {
   ready?: boolean;
   /** versus rooms only: a bot seat (always ready; the room host's client drives it) */
   bot?: boolean;
+  /** the player's game is not running (tab hidden / stopped) */
+  away?: boolean;
 }
 
 export interface ScoreRow {
@@ -73,6 +77,14 @@ export interface ScoreRow {
   score: number;
   /** damage dealt (server tally from victims' hit reports); absent from older servers */
   dmg?: number;
+  aliveSeconds?: number;
+  captures?: number;
+  /** Included on departed rows so a late joiner can render the same podium. */
+  look?: KartLook;
+  /** the player left during this round (kept for the results) */
+  left?: boolean;
+  /** the player's game is not running right now */
+  away?: boolean;
   /** versus rooms only */
   team?: number;
 }
@@ -137,13 +149,24 @@ export interface FireEvent { type: 'fire'; weapon: ItemId; origin: Vec3; dir: Ve
 /** sent by the VICTIM (or the host for a bot it drives): damage taken from attackerId since the last report */
 export interface HitEvent { type: 'hit'; attackerId: number; victimId: number; dmg: number; weapon?: ItemId }
 /** Sent by the VICTIM when it dies (server only accepts kill where sender == victimId). killerId -1 = self/environment. */
-export interface KillEvent { type: 'kill'; killerId: number; victimId: number; weapon: ItemId | 'wall' }
+/** `away` (server only): knocked out while their game was not running (the server counted the attacker's hits) */
+export interface KillEvent { type: 'kill'; killerId: number; victimId: number; weapon: ItemId | 'wall'; away?: boolean }
 /** Claim request; the server answers with a ServerCrate message (first claim wins). */
 export interface PickupEvent { type: 'pickup'; crateIndex: number }
 /** Capture the Core (versus): the carrier reports its own capture; the server scores it (rate limited) and relays {type:'cap', team}. */
 export interface CapEvent { type: 'cap'; team?: number }
 
-export type GameEvent = FireEvent | HitEvent | KillEvent | PickupEvent | CapEvent;
+/**
+ * Capture the Core (versus): a player's own game reports ITS OWN action on core `core` (0 | 1 = the owning team);
+ * the room host reports for the bots it drives. The server accepts or refuses and tells everyone (SCore).
+ * grab: take the enemy core (pedestal or ground). return: touch your own dropped core. drop: knocked loose at x,z.
+ * hand: pass it to teammate `to`. Deaths, leaving and tabbing away drop it server-side.
+ */
+export interface CoreEvent { type: 'core'; a: 'grab' | 'return' | 'drop' | 'hand'; core: number; x?: number; z?: number; to?: number }
+/** one core as the server holds it. carrier: room id (0 = nobody). left: seconds until a dropped core returns. */
+export interface CoreState { team: number; state: 'home' | 'carried' | 'dropped'; carrier: number; x: number; z: number; left: number }
+
+export type GameEvent = FireEvent | HitEvent | KillEvent | PickupEvent | CapEvent | CoreEvent;
 
 // ---------------- client -> server ----------------
 /**
@@ -206,8 +229,10 @@ export interface SWelcome {
   /** versus rooms only */
   versus?: RoomInfo;
   teams?: [number, number];
-  /** versus rooms only: seat token for a reconnect (CHello.token) */
+  /** seat token for a reconnect (CHello.token) */
   token?: string;
+  /** Capture the Core rooms with a match running: where the cores are */
+  cores?: CoreState[];
   /** quick-play rooms: the player whose client drives the bot seats (changes arrive as SHost) */
   host?: number;
 }
@@ -228,6 +253,8 @@ export interface SEvent { t: 'ev'; from: number; e: GameEvent }
  * Crate state change. taken=true + by=<id>: claimed by that player (if by === you, grant the item).
  * denied=true is sent only to a requester who lost the race. taken=false: crate respawned.
  */
+/** Capture the Core: the server's word on both cores, sent on every change (and at match start) */
+export interface SCore { t: 'core'; cores: CoreState[] }
 export interface SCrate { t: 'crate'; index: number; taken: boolean; by?: number; denied?: boolean }
 /** `teams` (versus rooms): authoritative team scores [BLAZE, ION]. */
 export interface SScore { t: 'score'; scores: ScoreRow[]; teams?: [number, number] }
@@ -252,5 +279,5 @@ export interface SFriend { t: 'friend'; kind: 'request' | 'accepted' | 'removed'
 export interface SInvite { t: 'invite'; from: { gameId: string; name: string }; room: string; mode: string; map?: string }
 /** Quick chat line relayed to the room (`from` = speaker id, may be a bot). */
 export interface SChat { t: 'chat'; from: number; q: QuickChatId }
-export type ServerMsg = SChat | SWelcome | SError | SJoin | SLeave | SSnap | SEvent | SCrate | SScore | SMatch | SPong | SRoom | SNotice | SQueue | SHost | SSocial | SPresence | SFriend | SInvite;
+export type ServerMsg = { t: 'health'; hp: number } | SChat | SWelcome | SError | SJoin | SLeave | SSnap | SEvent | SCrate | SCore | SScore | SMatch | SPong | SRoom | SNotice | SQueue | SHost | SSocial | SPresence | SFriend | SInvite;
 export type ServerMsgType = ServerMsg['t'];

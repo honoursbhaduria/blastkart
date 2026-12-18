@@ -149,6 +149,10 @@ html.bk-hide-mini .bk-hud { --tr-top: 1em; }
   transition: opacity 260ms var(--ease), visibility 0s linear 260ms;
 }
 .bk-mapbig.on { opacity: 1; visibility: visible; transition: opacity 260ms var(--ease), visibility 0s; }
+/* the mode banner lives in its own layer above the HUD and is laid out on its own: depending on the map it touched
+   or overlapped the top of the map card. It steps aside while the map is open. */
+.bk-mode-layer { transition: opacity 200ms var(--ease); }
+html.bk-map-open .bk-mode-layer { opacity: 0; }
 .bk-mapbig .card {
   width: min(72vh, 80vw); padding: 0.9em 0.9em 1em; border-radius: var(--hud-r);
   background: var(--bg-1); box-shadow: inset 0 0 0 2px var(--bd), inset 0 2px 0 0 var(--bd-top), var(--sh-modal);
@@ -360,7 +364,7 @@ html .bk-hud.bk-hud-touch { --tsafe-l: max(0.9em, env(safe-area-inset-left, 0px)
 /* readable floor: the height-scaled root (style.css) drops to 5-6px on a 340-390px tall phone, which put labels at
    ~4px. Phones get a fixed 9px root (labels 9px, names / numbers 12px+) and the plates are re-proportioned in em
    below so they stay compact; tablets keep the scaled size. */
-html.bk-scaled .bk-hud.bk-hud-touch { font-size: max(9px, calc(var(--app-h, 100vh) * 0.0148)); }
+html.bk-scaled .bk-hud.bk-hud-touch { font-size: calc(max(9px, calc(var(--app-h, 100vh) * 0.0148)) * var(--bk-hud-scale, 1)); }
 html .bk-hud.bk-hud-touch .lbl, html .bk-hud.bk-hud-touch .bk-hp .lb { font-size: max(9px, 0.72em); letter-spacing: 0.08em; }
 
 /* timer: compact, tight to the top edge */

@@ -18,7 +18,8 @@
     "models:lab": "node dev/model-import/lab.mjs",
     "thumbs:build": "node dev/thumbs/build.mjs",
     "thumbs:measure": "node dev/thumbs/measure.mjs",
-    "test:settings": "node dev/net/bundle.mjs dev/settings.test.ts"
+    "test:settings": "node dev/net/bundle.mjs dev/settings.test.ts",
+    "lan": "vite build && LAN=1 node server/server.js"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.1",

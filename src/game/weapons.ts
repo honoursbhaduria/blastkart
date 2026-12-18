@@ -333,6 +333,13 @@ export class WeaponSystem {
 
   onKill?: (killer: Kart | null, victim: Kart, weapon: ItemId | 'wall') => void;
   onPickup?: (kart: Kart, item: ItemId) => void;
+  /**
+   * Online: crates are the server's. Set, this is told which crate a kart this game drives (`mine`) broke; karts
+   * driven elsewhere never break crates here (their own game reports it), and a broken crate only comes back when
+   * the server says so (netCrate). Before, every player's game ran its own private crates: a crate could stand on
+   * one screen and be gone on another.
+   */
+  netCrates: { mine(k: Kart): boolean; taken(index: number, k: Kart): void } | null = null;
   onHit?: (attacker: Kart | null, victim: Kart, dmg: number, weapon: ItemId | 'wall') => void;
   /** every shot / launch / drop / activation (incl. each blaster round) */
   onFire?: (kart: Kart, item: ItemId, pos: THREE.Vector3) => void;
@@ -377,6 +384,7 @@ export class WeaponSystem {
   private shields = new Map<Kart, THREE.Mesh>();
   private lastAttacker = new Map<Kart, { k: Kart | null; w: ItemId; t: number }>();
   private emitAcc = new Map<Kart, number>();
+  private pendingCrates = new Map<Kart, { index: number; until: number }>();
   private roll = new Map<Kart, number>();
   private needRelease = new Set<Kart>();
   private charge = new Map<Kart, number>();
@@ -670,7 +678,7 @@ export class WeaponSystem {
       const p = this.pickups[i];
       if (!p.active) {
         p.timer -= dt;
-        if (p.timer <= 0) {
+        if (p.timer <= 0 && !this.netCrates) {
           p.active = true;
           p.mesh.visible = true;
           this.fx.pickupSparkle(p.pos, 0xffb02e);
@@ -684,9 +692,16 @@ export class WeaponSystem {
       halo.scale.setScalar(0.9 + Math.sin(t * 3 + i) * 0.08);
       for (const k of this.karts) {
         if (!k.alive || k.item) continue;
+        if (this.netCrates && (!this.netCrates.mine(k) || (this.pendingCrates.get(k)?.until ?? 0) > t)) continue;
         const dx = k.pos.x - p.pos.x;
         const dz = k.pos.z - p.pos.z;
         if (dx * dx + dz * dz < PICKUP_DIST * PICKUP_DIST) {
+          if (this.netCrates) {
+            // Only the winner gets a roll. Keep driving while waiting for the room's decision.
+            this.pendingCrates.set(k, { index: i, until: t + 2 });
+            this.netCrates.taken(i, k);
+            break;
+          }
           const item = randomItem(this.itemPool);
           this.giveItem(k, item);
           p.active = false;
@@ -2550,8 +2565,42 @@ export class WeaponSystem {
     this.onRespawn?.(k);
   }
 
+  /** Online: a knock-out decided elsewhere (the server, while this player's game was not running). */
+  knockOut(victim: Kart, killer: Kart | null, weapon: ItemId | 'wall') {
+    if (victim.alive) this.kill(killer, victim, weapon);
+  }
+
+  /** Online: the server's word on crate `index` (taken by someone, or back). */
+  netCrate(index: number, taken: boolean, by?: number) {
+    const p = this.pickups[index];
+    if (!p) return;
+    for (const [k, claim] of this.pendingCrates) {
+      if (claim.index !== index) continue;
+      this.pendingCrates.delete(k);
+      if (taken && by === k.id && k.alive && !k.item && this.netCrates?.mine(k) && !this.ceasefire) {
+        const item = randomItem(this.itemPool);
+        this.giveItem(k, item);
+        this.fx.pickupSparkle(p.pos, ITEMS[item].color);
+        this.onPickup?.(k, item);
+      }
+    }
+    if (p.active === !taken) return;
+    p.active = !taken;
+    p.timer = taken ? 1e9 : 0; // back only when the server says so
+    p.mesh.visible = !taken;
+    if (taken) this.fx.crateBreak(p.pos, 0xffb02e);
+    else this.fx.pickupSparkle(p.pos, 0xffb02e);
+  }
+
+  /** Apply a complete snapshot on join or reconnect, including respawns missed offline. */
+  restoreCrates(taken: readonly number[]) {
+    this.pendingCrates.clear();
+    for (let i = 0; i < this.pickups.length; i++) this.netCrate(i, taken.includes(i));
+  }
+
   /** Remove all projectiles / mines and reset crates (new round). */
   reset() {
+    this.pendingCrates.clear();
     for (const r of this.rockets) this.root.remove(r.mesh);
     this.rockets.length = 0;
     while (this.mines.length) this.removeMine(this.mines[0]);

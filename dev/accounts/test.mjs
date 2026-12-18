@@ -319,11 +319,13 @@ async function main() {
     p2.close();
   });
 
+  let loneRoom;
   await test('matchmaking: a lone player gets bots after 10 s', async () => {
     const t0 = Date.now();
     const p = await game({ auth: C.token, queue: true });
     const w = await p.wait((m) => m.t === 'welcome', 12000);
     const dt = Date.now() - t0;
+    loneRoom = w.room;
     assert.ok(dt >= 9500, `waited ${dt} ms`);
     assert.equal(w.players.filter((x) => x.bot).length, 7);
     assert.equal(new Set(w.players.map((x) => x.name.toLowerCase())).size, 8, 'no duplicate names in the room');
@@ -331,7 +333,11 @@ async function main() {
   });
 
   await test('matchmaking: leaving the queue removes you', async () => {
-    const p = await game({ auth: C.token, queue: true });
+    // C is still entitled to its previous match. Check that first, then queue a fresh guest.
+    const back = await game({ auth: C.token, queue: true });
+    assert.equal((await back.wait((m) => m.t === 'welcome')).room, loneRoom);
+    back.close();
+    const p = await game({ name: 'FreshGuest', queue: true });
     await p.wait((m) => m.t === 'queue');
     p.close();
     await sleep(200);

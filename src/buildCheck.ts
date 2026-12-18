@@ -37,3 +37,21 @@ export async function reloadIfStale(): Promise<boolean> {
   location.reload();
   return true;
 }
+
+/**
+ * True when this page was opened with the QA key (?qa=<key>) of this build. The build only carries the key's
+ * SHA-256 (VITE_QA_KEY_HASH), so reading the bundle does not reveal the key.
+ */
+export async function qaUnlocked(): Promise<boolean> {
+  const want = String((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_QA_KEY_HASH ?? '').trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(want)) return false;
+  try {
+    const key = new URLSearchParams(location.search).get('qa');
+    if (!key || !crypto?.subtle) return false;
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+    const hex = [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, '0')).join('');
+    return hex === want;
+  } catch {
+    return false;
+  }
+}

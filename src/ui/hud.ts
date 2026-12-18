@@ -107,6 +107,7 @@ export class Hud {
   private spawnShBar: HTMLElement | null = null;
   private spawnShMax = 0;
   /** team / role colour for a kart (team modes); the livery colour is used when this returns null */
+  boardRank?: (karts: Kart[]) => Kart[];
   teamColorOf: ((k: Kart) => string | null) | null = null;
   /** mode-aware line for the respawn panel (team score, core state, placement); read while dead */
   modeLine: (() => string) | null = null;
@@ -285,14 +286,14 @@ export class Hud {
     this.driftFill.style.width = `${Math.min(100, (player.driftCharge / 2.2) * 100)}%`;
 
     // leaderboard (rebuild only when it changes)
-    const sorted = rank(karts);
+    const sorted = this.boardRank?.(karts) ?? rank(karts);
     this.leaderCallout(sorted[0], player);
     for (const k of karts) this.colors.set(k.name, this.teamColorOf?.(k) ?? kartColor(k));
     const top = sorted.slice(0, 5);
     const myPos = sorted.indexOf(player);
     const rows = top.map((k) => [k, sorted.indexOf(k)] as const);
     if (myPos >= 5) rows.push([player, myPos] as const);
-    const sig = rows.map(([k, p]) => `${p}|${k.name}|${k.kills}|${k.score}|${k === player}`).join(',') + `|${karts.length}`;
+    const sig = rows.map(([k, p]) => `${p}|${k.name}|${k.kills}|${k.score}|${k.netAway}|${k.alive}|${k === player}`).join(',') + `|${karts.length}`;
     if (sig !== this.last.board) {
       this.last.board = sig;
       const posTxt = String(myPos + 1);
@@ -352,7 +353,8 @@ export class Hud {
       const [pe, ce, ne, ke, se] = r.children as unknown as HTMLElement[];
       (pe.firstElementChild as HTMLElement).textContent = String(p + 1);
       ce.style.background = kartColor(k);
-      if (ne.textContent !== k.name) ne.textContent = k.name;
+      const label = k.netAway ? (k.alive ? 'Away' : 'Offline') + ' · ' + k.name : k.name;
+      if (ne.textContent !== label) ne.textContent = label;
       ke.textContent = `${k.kills} KO`;
       const sc = String(k.score);
       if (se.textContent !== sc) {
@@ -416,6 +418,7 @@ export class Hud {
   toggleMap(open = !this.bigOpen) {
     this.bigOpen = open;
     this.bigEl.classList.toggle('on', open);
+    document.documentElement.classList.toggle('bk-map-open', open); // the mode banner steps aside (hud.css)
     this.miniAcc = 1; // draw on the next update
   }
 
@@ -682,7 +685,8 @@ export class Hud {
       t.el.classList.toggle('mid', hp <= 60 && hp > 30);
       t.el.classList.toggle('low', hp <= 30);
       t.el.classList.toggle('sh', k.shieldTime > 0);
-      if (t.name.textContent !== k.name) t.name.textContent = k.name;
+      const label = k.netAway ? `${k.name} · AWAY` : k.name;
+      if (t.name.textContent !== label) t.name.textContent = label;
     }
     for (const [k, t] of this.tags) {
       if (!t.seen) {
@@ -697,6 +701,7 @@ export class Hud {
     unmountTouch();
     this.death.destroy();
     this.ko.destroy();
+    document.documentElement.classList.remove('bk-map-open');
     this.el.remove();
     this.tags.clear();
   }
@@ -704,7 +709,7 @@ export class Hud {
 
 /** Standings order: score, then kills, then fewer deaths. */
 export function rank(karts: Kart[]) {
-  return [...karts].sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
+  return [...karts].sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths || a.id - b.id);
 }
 
 /** Restarts a short scale pulse on a number that just changed. */

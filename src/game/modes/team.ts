@@ -43,7 +43,9 @@ export abstract class TeamModeBase implements GameMode {
     for (let t = 0; t < 2; t++) {
       const home = this.teamHome[t];
       if (!home) continue;
-      const side = ctx.karts.filter((k) => teamOf(k) === t);
+      // by id, never by list order: online every player's game has ITSELF first in ctx.karts, so "the i-th kart
+      // gets the i-th spot" gave every real player spot 0 of their side (a whole team stacked on one point)
+      const side = ctx.karts.filter((k) => teamOf(k) === t).sort((a, b) => a.id - b.id);
       const spots = formationSpots(ctx.arena, home, side.length);
       side.forEach((k, i) => {
         const p = spots[i];

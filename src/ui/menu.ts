@@ -3,7 +3,7 @@ import { isTouchDevice, openTouchEditor, saveTouchPrefs, touchForced, touchPrefs
 import './ui.css';
 import './garage.css';
 import { BODY_DESC, BODY_NAMES, DIFFICULTY_NAMES, PAINTS, applyGfxTier, lookForBody, lookFromSettings, saveSettings, selectBody, type GfxPreset, type GfxTier, type Settings } from '../settings';
-import { applyGfx, detectTier, probeAutoFps } from '../gfx';
+import { applyGfx, detectTier } from '../gfx';
 import { applyHudPrefs } from './hudPrefs';
 import './gfxSettings.css';
 import { BODIES, DEFAULT_RIM_FOR_BODY, RIM_COLORS, bodyShopIds } from '../game/cosmetics';
@@ -756,7 +756,6 @@ export function showMainMenu(opts: MainMenuOptions): MainMenuHandle {
           s.gfxPreset = v;
           applyGfxTier(s, v === 'auto' || v === 'custom' ? detectTier() : v);
           commit();
-          if (v === 'auto') probeAutoFps();
         },
         sec,
       );

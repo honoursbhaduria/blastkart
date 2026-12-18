@@ -296,5 +296,5 @@ export function fmtSec(s: number) {
 
 /** Default ranking: score, then kills, then fewest deaths. */
 export function rankByScore(karts: Kart[]) {
-  return karts.slice().sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
+  return karts.slice().sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths || a.id - b.id);
 }
