@@ -11,3 +11,11 @@ server
 .claude
 .ux-go
 logo-explorations.svg
+
+# Keep local keys, personal documents and bug screenshots out of CLI uploads.
+.env*
+/*.pdf
+/*.xlsx
+/*.xlsx#
+/*.jpeg
+/*.jpg

@@ -365,7 +365,13 @@ function autoGas(): boolean {
   return !covered;
 }
 
-/** Throttle from the touch pad: ARROWS uses up / down, JOYSTICK the stick; nothing pressed = auto accelerate. */
+/** Hands-free acceleration alone is not activity. */
+export function touchInputHeld() {
+  return held.accel || held.brake || held.left || held.right || touchState.fire || touchState.drift ||
+    Math.abs(touchState.steer) > 0 || Math.abs(touchState.throttle) > 0;
+}
+
+/** Throttle from the touch pad. Without input the auto-accelerate setting applies. */
 export function touchThrottle(): number {
   if (held.brake) return -1;
   if (held.accel) return 1;

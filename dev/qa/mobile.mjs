@@ -72,9 +72,10 @@ function framing() {
   const V = cam.position.constructor;
   // kart-sized box around the kart origin (meshes may include long trails/FX; use a fixed 1.5 x 1.1 x 2.1 m box)
   const p = m.player.pos;
+  const sin = Math.sin(m.player.yaw), cos = Math.cos(m.player.yaw);
   let minY = 1, maxY = -1, minX = 1, maxX = -1;
   for (const dx of [-0.75, 0.75]) for (const dy of [0, 1.1]) for (const dz of [-1.05, 1.05]) {
-    const v = new V(p.x + dx, (p.y || 0) + dy, p.z + dz).project(cam);
+    const v = new V(p.x + dx * cos + dz * sin, (p.y || 0) + dy, p.z + dz * cos - dx * sin).project(cam);
     minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x);
   }
   return { kartH: (maxY - minY) / 2, kartW: (maxX - minX) / 2, camDist: +cam.position.distanceTo(new V(p.x, p.y || 0, p.z)).toFixed(2), fov: +cam.fov.toFixed(1) };
@@ -123,7 +124,7 @@ if (SYNC) {
     const j = await r.json();
     return j.token ? { token: j.token, gameId: j.player.gameId, name: j.player.name, email: null, emailVerified: false } : null;
   });
-  check('sync', 'test account created', !!acct, JSON.stringify(acct)?.slice(0, 80));
+  check('sync', 'test account created', !!acct, acct?.gameId ?? 'missing');
   if (acct) {
     await page.evaluate((a) => localStorage.setItem('bka.account.v1', JSON.stringify(a)), acct);
     await page.reload({ waitUntil: 'commit' });
@@ -165,6 +166,8 @@ for (const id of pick) {
       const f = await page.evaluate(framing);
       const tag = `${id}-${scheme}${TAG ? '-' + TAG : ''}`;
       await page.screenshot({ path: `${SHOTS}/mobile-${tag}.png` });
+      const mini = g.hud.find(h => h.id === '.bk-mini');
+      check(tag, 'minimap top right', !!mini && mini.r.l > d.w * 0.6 && mini.r.t < 16);
       check(tag, `scheme applied (${g.scheme})`, g.scheme === scheme, g.scheme);
       check(tag, 'touch controls: size / on-screen / no overlap', g.issues.length === 0, g.issues.join('; '));
       const sizes = g.ctl.map((c) => `${c.id}:${Math.round(Math.min(c.r.w, c.r.h))}`).join(' ');
@@ -174,7 +177,16 @@ for (const id of pick) {
     // small fixed buttons: thumb-sized
     const pz = await page.evaluate(() => { const r = document.querySelector('.bk-touch .tc-pause')?.getBoundingClientRect(); return r ? Math.min(r.width, r.height) : 0; });
     check(id, 'pause button >= 44 px', pz >= 44, String(pz));
-    const rs = await page.evaluate(async () => { const b = document.querySelector('.bk-touch .tc-reset'); if (!b) return 0; b.hidden = false; await new Promise((r) => setTimeout(r, 400)); /* after the pop-in */ const h = b.getBoundingClientRect().height; b.hidden = true; return h; });
+    // Freeze simulation during controlled states. The real HUD poll still runs every 150 ms.
+    const rs = await page.evaluate(async () => {
+      const m = window.__game.match;
+      m.paused = true;
+      m.stuckHinted = true;
+      await new Promise(r => setTimeout(r, 600));
+      const h = document.querySelector('.bk-touch .tc-reset')?.getBoundingClientRect().height ?? 0;
+      m.stuckHinted = false;
+      return h;
+    });
     check(id, 'RESET pill >= 44 px', rs >= 44, String(rs));
     // touch wording: no keyboard instructions on a phone (stuck toast, fly-over, victory skip)
     const words = await page.evaluate(() => {
@@ -194,6 +206,7 @@ for (const id of pick) {
       P.alive = was;
       await new Promise((r) => setTimeout(r, 400));
       const back = getComputedStyle(document.querySelector('.bk-touch .tc-cfire')).visibility === 'visible' ? 1 : 0;
+      m.paused = false;
       return { ...v, back };
     });
     check(id, 'touch pad hidden while dead, back when alive', (deadPad.vis === 'hidden' || deadPad.op < 0.4) && deadPad.back > 0.5, JSON.stringify(deadPad));

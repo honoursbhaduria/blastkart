@@ -40,7 +40,7 @@ export function cameraTuning(s: { camDist?: number; camFov?: number; shake?: num
 export function chaseFraming(mb: number, speedK: number, boosting: boolean, zoom: number, p: CameraTuning) {
   const z = zoom * p.dist;
   return {
-    dist: (5.9 + mb * 1.5 + speedK * (0.5 + mb * 0.3) + (boosting ? 0.35 : 0)) * z,
+    dist: (5.9 + mb * 0.95 + speedK * (0.5 - mb * 0.15) + (boosting ? 0.35 : 0)) * z,
     height: (2.55 + mb * 1.0 + speedK * 0.2) * z,
     fov: 62 + mb * 3 + speedK * (5 - mb * 2) + (boosting ? 4 - mb : 0) + p.fov,
   };

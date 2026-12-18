@@ -1,12 +1,12 @@
 /**
- * Game asset pack: download the heavy game files (textures, sky, map art: ~6.7 MB) once, ahead of play.
+ * Game asset pack: download the heavy game files (arena art, sky, textures and garage previews) once, ahead of play.
  *
  * Without it the first match fetches ~4.5 MB while it loads, and on a slow connection surfaces show up plain /
  * blurry until their textures arrive. With it every match starts sharp and loads from this device.
  *
  * - /asset-pack.json (written at build time, vite.config.ts) lists every file with its size and fingerprint.
  * - download() stores them in Cache Storage ('bk-pack'), each tagged with its fingerprint.
- * - public/sw.js answers requests for those files from storage, only while the fingerprint matches the current
+ * - src/assetWorker.js answers requests for those files from storage, only while the fingerprint matches the current
  *   build: after a deploy changed files are fetched fresh, and "Update" downloads only what changed.
  * Also: a device check (3D support, graphics level, frame rate) shown in the same panel.
  */
@@ -20,9 +20,11 @@ interface PackFile {
   u: string;
   n: number;
   h: string;
+  offset?: number;
 }
 interface Pack {
   build: string;
+  garage?: string;
   total: number;
   files: PackFile[];
 }
@@ -35,45 +37,34 @@ export interface PackStatus {
   state: 'none' | 'partial' | 'update' | 'ready';
 }
 
-let pack: Pack | null = null;
 let packP: Promise<Pack | null> | null = null;
-const canCache = () => typeof caches !== 'undefined' && typeof fetch === 'function';
+const canCache = () => typeof caches !== 'undefined' && 'serviceWorker' in navigator && !!globalThis.crypto?.subtle;
 const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
 
 function loadPack(): Promise<Pack | null> {
   packP ??= fetch('/asset-pack.json', { cache: 'no-store' })
     .then((r) => (r.ok && (r.headers.get('content-type') ?? '').includes('json') ? r.json() : null))
-    .then((j) => (j && Array.isArray(j.files) ? (pack = j as Pack) : null))
+    .then((j) => (j && Array.isArray(j.files) ? (j as Pack) : null))
     .catch(() => null);
   return packP;
 }
 
-/** Tell the service worker which fingerprints the current build has (it serves only matching stored copies). */
-function tellWorker() {
-  if (!pack || !('serviceWorker' in navigator)) return;
-  const files: Record<string, string> = {};
-  for (const f of pack.files) files[f.u] = f.h;
-  const msg = { type: 'pack', files };
-  navigator.serviceWorker.controller?.postMessage(msg);
-  void navigator.serviceWorker.ready.then((r) => r.active?.postMessage(msg)).catch(() => undefined);
-}
-
-/** Boot: register the worker and hand it the current fingerprints. Production builds only. */
+/** The build injects its asset fingerprints into the worker. */
 export function initAssetPack() {
-  if (import.meta.env.DEV || !('serviceWorker' in navigator) || !canCache()) return;
-  void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
-  navigator.serviceWorker.addEventListener('controllerchange', tellWorker);
-  void loadPack().then(tellWorker);
+  if (import.meta.env.DEV || !canCache()) return;
+  void navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => undefined);
 }
 
 /** Which pack files this device holds right now, by their stored fingerprint. */
 async function stored(): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const c = await caches.open(PACK);
-  for (const req of await c.keys()) {
-    const res = await c.match(req);
-    const h = res?.headers.get('x-bk-hash');
-    if (h) out.set(new URL(req.url).pathname, h);
+  // One cache read for the catalogue. Responses we store carry their own path.
+  const entries = await c.matchAll();
+  for (const res of entries) {
+    const h = res.headers.get('x-bk-hash');
+    const path = res.headers.get('x-bk-path');
+    if (path && h) out.set(path, h);
   }
   return out;
 }
@@ -94,8 +85,22 @@ export async function packStatus(): Promise<PackStatus> {
   return { available: true, total: p.total, missing, state };
 }
 
-/** Download every file this device does not have in its current version. Resolves true when all are stored. */
-export async function downloadPack(onProgress: (done: number, total: number) => void): Promise<boolean> {
+let downloading: Promise<boolean> | null = null;
+type Progress = (done: number, total: number) => void;
+const listeners = new Set<Progress>();
+// Closing and reopening the popup must not start a second download in this tab.
+export function downloadPack(onProgress: Progress): Promise<boolean> {
+  listeners.add(onProgress);
+  downloading ??= installPack((done, total) => {
+    for (const report of listeners) report(done, total);
+  }).finally(() => {
+    downloading = null;
+    listeners.clear();
+  });
+  return downloading;
+}
+
+async function installPack(onProgress: Progress): Promise<boolean> {
   const p = await loadPack();
   if (!p) return false;
   const c = await caches.open(PACK);
@@ -105,13 +110,36 @@ export async function downloadPack(onProgress: (done: number, total: number) => 
   let done = 0;
   let failed = 0;
   onProgress(0, total);
+  // When installing the full catalogue, avoid a separate round trip for every cosmetic.
+  // A partial update uses individual files. A failed bundle request falls back to the same path.
+  const previews = p.files.filter(f => f.offset !== undefined);
+  let archive: ArrayBuffer | undefined;
+  if (p.garage && previews.length && previews.every(f => !have.has(f.u))) {
+    try {
+      const res = await fetch(p.garage, { signal: AbortSignal.timeout(30000) });
+      if (res.ok) archive = await res.arrayBuffer();
+    } catch { /* retry individual files */ }
+  }
   const one = async (f: PackFile) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const r = await fetch(f.u, { cache: 'reload' });
-        if (!r.ok) throw new Error(String(r.status));
-        const buf = await r.arrayBuffer();
-        await c.put(f.u, new Response(buf, { headers: { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream', 'x-bk-hash': f.h } }));
+        let buf: ArrayBuffer;
+        let mime: string;
+        if (archive && f.offset !== undefined && attempt === 0) {
+          buf = archive.slice(f.offset, f.offset + f.n);
+          mime = f.u.endsWith('.json') ? 'application/json' : 'image/webp';
+        } else {
+          // Verify previously downloaded pack files on migration before fetching them again.
+          const old = attempt === 0 ? await c.match(f.u) : undefined;
+          const r = old ?? await fetch(f.u, { cache: 'reload', signal: AbortSignal.timeout(30000) });
+          if (!r.ok) throw new Error(String(r.status));
+          buf = await r.arrayBuffer();
+          mime = r.headers.get('content-type') ?? 'application/octet-stream';
+        }
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+        const hash = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+        if (buf.byteLength !== f.n || hash !== f.h) throw new Error('Asset version mismatch');
+        await c.put(f.u, new Response(buf, { headers: { 'content-type': mime, 'x-bk-hash': f.h, 'x-bk-path': f.u } }));
         done += f.n;
         onProgress(done, total);
         return;
@@ -127,7 +155,6 @@ export async function downloadPack(onProgress: (done: number, total: number) => 
   // files the current build no longer has
   const keep = new Set(p.files.map((f) => f.u));
   for (const req of await c.keys()) if (!keep.has(new URL(req.url).pathname)) await c.delete(req);
-  tellWorker();
   return failed === 0;
 }
 
@@ -187,7 +214,7 @@ export function openAssetPanel(onChange?: () => void): PopupHandle {
   const body = document.createElement('div');
   body.className = 'apk';
   body.innerHTML = `
-    <p class="apk-lead">Download the maps, textures and sky once. Every match then loads from this device and starts sharp, even on a slow connection.</p>
+    <p class="apk-lead">Save arena textures, skies and map art, plus kart, helmet, outfit and upgrade previews on this device. Online matches still need a connection.</p>
     <div class="apk-row"><span class="k">Size</span><b class="apk-size">…</b></div>
     <div class="apk-row"><span class="k">Status</span><b class="apk-state">Checking…</b></div>
     <div class="apk-bar" hidden><i></i></div>
@@ -220,12 +247,13 @@ export function openAssetPanel(onChange?: () => void): PopupHandle {
             const f = total ? done / total : 1;
             fill.style.width = `${Math.round(f * 100)}%`;
             st.textContent = `Downloading… ${mb(done)} of ${mb(total)}`;
-          }).then(async (ok) => {
+          }).catch(() => false).then(async (ok) => {
             busy = false;
             st.textContent = ok ? 'Downloaded · ready' : 'Some files failed. Try again';
             if (btn) btn.disabled = false;
             await show();
             onChange?.();
+            if (!ok) st.textContent = 'Download incomplete. Check storage and connection, then retry.';
             if (ok) notify({ title: 'Game assets ready', body: 'Matches now load from this device', kind: 'success' });
           });
           return false;
@@ -251,7 +279,7 @@ export function openAssetPanel(onChange?: () => void): PopupHandle {
       <div class="apk-row"><span class="k">3D graphics</span><b class="${d.webgl2 ? 'good' : 'bad'}">${d.webgl2 ? 'Supported' : 'Not available'}</b></div>
       <div class="apk-row"><span class="k">Graphics level</span><b>${d.tier.toUpperCase()} (set for this device)</b></div>
       <div class="apk-row"><span class="k">Home screen</span><b class="${d.fps >= 30 ? 'good' : d.fps >= 20 ? '' : 'bad'}">${d.fps} FPS</b></div>
-      <p class="apk-note">${!d.webgl2 ? 'Turn on hardware acceleration in your browser settings to play.' : d.fps < 20 ? 'This device is slow on the home screen. In a match the game lowers graphics automatically to stay smooth.' : 'This device runs the game fine.'}</p>`;
+      <p class="apk-note">${!d.webgl2 ? 'Turn on hardware acceleration in your browser settings to play.' : d.fps < 20 ? 'This device is slow on the home screen. In a match the game lowers graphics automatically to stay smooth.' : '3D is available. Match FPS depends on the arena and device load.'}</p>`;
   });
   return p;
 }
@@ -272,7 +300,7 @@ export async function maybeOfferPack(onChange?: () => void) {
   notify({
     title: s.state === 'update' ? 'Game assets update' : 'Download game assets',
     eyebrow: 'Smooth matches',
-    body: `${mb(s.missing)}, once. Matches then load from this device and stay sharp on a slow connection.`,
+    body: `${mb(s.missing)}, once. Load maps, karts, helmets and gear previews from this device.`,
     icon: ICON,
     duration: 0,
     actions: [

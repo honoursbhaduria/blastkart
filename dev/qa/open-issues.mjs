@@ -7,14 +7,25 @@
 import { chromium } from 'playwright';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:5198/';
-const KEY = process.argv[3] || '';
-const Q = KEY ? `?qa=${encodeURIComponent(KEY)}` : '';
+const KEY = process.env.QA_KEY || process.argv[3] || '';
+const Q = KEY ? '?qatest=1' : '';
 let fails = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); if (!c) fails++; };
 const b = await chromium.launch({
   executablePath: '/home/honours/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
   args: ['--use-gl=angle', '--use-angle=vulkan', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan'],
 });
+// Keep the QA credential out of HTTP request URLs and server access logs.
+async function context(opts) {
+  const ctx = await b.newContext(opts);
+  if (KEY) await ctx.addInitScript(key => {
+    const u = new URL(location.href);
+    if (!u.searchParams.has('qatest')) return;
+    u.searchParams.set('qa', key);
+    history.replaceState(null, '', u);
+  }, KEY);
+  return ctx;
+}
 const landing = (p) => p.waitForFunction(() => !document.getElementById('bk-boot') && !!document.querySelector('[data-a="play"]'), null, { timeout: 180000 });
 const hooks = (p) => p.waitForFunction(() => !!window.__game, null, { timeout: 15000 }).then(() => true).catch(() => false);
 const playing = (p) => p.waitForFunction(() => window.__game.match?.phase === 'playing', null, { timeout: 150000 });
@@ -22,7 +33,7 @@ const playing = (p) => p.waitForFunction(() => window.__game.match?.phase === 'p
 try {
   // ---------------------------------------------------------------- 1. hooks
   {
-    const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } });
+    const ctx = await context({ viewport: { width: 1280, height: 720 } });
     const p = await ctx.newPage();
     await p.goto(BASE);
     await landing(p);
@@ -43,7 +54,7 @@ try {
 
   // ---------------------------------------------------------------- 2. HUD size on a small window and on a phone
   for (const dev of [{ name: 'small window 1000x560', o: { viewport: { width: 1000, height: 560 } }, q: Q }, { name: 'phone 844x390', o: { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true }, q: Q ? Q + '&touch=1' : '?touch=1' }]) {
-    const ctx = await b.newContext(dev.o);
+    const ctx = await context(dev.o);
     const p = await ctx.newPage();
     await p.goto(BASE + dev.q);
     await landing(p);
@@ -63,7 +74,7 @@ try {
 
   // ---------------------------------------------------------------- 3. big map vs the mode banner
   {
-    const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } });
+    const ctx = await context({ viewport: { width: 1280, height: 720 } });
     const p = await ctx.newPage();
     await p.goto(BASE + Q);
     await landing(p);
@@ -99,7 +110,7 @@ try {
 
   // ---------------------------------------------------------------- 4. hidden tab = away, not a frozen kart
   {
-    const mk = async () => { const ctx = await b.newContext({ viewport: { width: 960, height: 540 } }); const p = await ctx.newPage(); await p.goto(BASE + Q); await landing(p); return (await hooks(p)) ? p : null; };
+    const mk = async () => { const ctx = await context({ viewport: { width: 960, height: 540 } }); const p = await ctx.newPage(); await p.goto(BASE + Q); await landing(p); return (await hooks(p)) ? p : null; };
     const A = await mk(), B = await mk();
     if (A && B) {
       await A.evaluate(() => { window.__game.room('', { mode: 'ffa', map: 'proving', duration: 720 }); });
@@ -134,6 +145,18 @@ try {
       ok(backB, "B comes back: B's own game knows it was knocked out while away");
       const live = await A.waitForFunction((id) => { const k = window.__game.match.karts.find((x) => x.id === id); return !!k && k.alive && !k.netAway; }, bid, { timeout: 12000 }).then(() => true).catch(() => false);
       ok(live, 'B respawns and A sees B racing again (no longer away)');
+      // Move the idle timestamp back so the test does not need to wait half a minute.
+      await B.evaluate(() => {
+        const m = window.__game.match;
+        m.override = null;
+        m.lastInput = performance.now() - 31000;
+      });
+      const awayFlag = (flag) => A.waitForFunction(([id, flag]) =>
+        window.__game.match.karts.find(k => k.id === id)?.netAway === flag,
+        [bid, flag], { timeout: 5000 }).then(() => true).catch(() => false);
+      ok(await awayFlag(true), 'idle visible player becomes away');
+      await B.keyboard.press('KeyW');
+      ok(await awayFlag(false), 'driving clears the idle flag');
     } else ok(false, 'away: hooks unavailable, cannot run');
   }
 } catch (e) {

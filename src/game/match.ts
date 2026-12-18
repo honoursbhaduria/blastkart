@@ -15,13 +15,13 @@ import { BotBrain, type BotWorld } from './bot';
 import type { MapDef } from './maps';
 import type { Arena } from './arena';
 import { ICONS, ITEMS, sanitizeItemPool, type ItemId } from './items';
-import { setTouchFireItem, uiWords } from '../ui/touch';
+import { setTouchFireItem, touchInputHeld, uiWords } from '../ui/touch';
 import type { GameAudio, SfxName } from '../audio/audio';
 import { Hud } from '../ui/hud';
 import { MEDALS, streakTier } from '../ui/deathcam';
 import type { PauseInfo } from '../ui/pause';
 import { kartColor } from '../ui/dom';
-import { readControls, type Controls } from '../input';
+import { drivingKeyHeld, readControls, type Controls } from '../input';
 import { HELMETS, PAINTS, type Settings, lookFromSettings } from '../settings';
 import type { NetClient, RemoteKartSync } from '../net/client';
 import { driveRemotes, remoteDown } from '../net/remoteLife';
@@ -225,27 +225,34 @@ export class Match {
   /** closing / reloading the page: the last hits still go out */
   private onPageHide = () => this.flushDamage();
   private awayTimer = 0;
-  private onVisibility = () => {
+  private lastInput = performance.now();
+  private markAway = () => {
     const net = this.o.online?.net;
-    if (!net || this.over) return;
+    if (!net || this.over || this.away || this.phase !== 'playing') return;
+    this.away = true;
+    this.flushDamage();
+    net.sendState(this.player, true, undefined, true);
+    if (!document.hidden) this.hud.toast('AWAY · PRESS A CONTROL TO RETURN', { duration: 3000 });
+  };
+  private resumeInput = () => {
+    if (document.hidden || this.over) return;
+    this.lastInput = performance.now();
+    if (!this.away) return;
+    this.away = false;
+    const p = this.player;
+    if (p.alive) {
+      p.invulnTime = Math.max(p.invulnTime, 2);
+      p.vel.set(0, 0);
+    }
+    this.o.online?.net.sendState(p, true);
+    this.hud.toast('BACK IN THE MATCH', { duration: 1100 });
+  };
+  private onVisibility = () => {
     clearTimeout(this.awayTimer);
     if (document.hidden) {
-      // a quick glance at another tab is not "away" (timers still run in a hidden tab, about once a second)
-      this.awayTimer = window.setTimeout(() => {
-        if (!document.hidden || this.over || this.phase !== 'playing') return;
-        this.away = true;
-        this.flushDamage();
-        net.sendState(this.player, true, undefined, true);
-      }, 1500);
-    } else if (this.away) {
-      this.away = false;
-      const P = this.player;
-      if (P.alive) {
-        P.invulnTime = Math.max(P.invulnTime, 2);
-        P.vel.set(0, 0);
-      }
-      net.sendState(P, true);
-    }
+      this.flushDamage();
+      this.awayTimer = window.setTimeout(() => { if (document.hidden) this.markAway(); }, 1500);
+    } else this.resumeInput();
   };
   private get over() {
     return this.phase === 'ended' || this.gone;
@@ -380,6 +387,8 @@ export class Match {
         this.player.applyVisuals();
       }
       document.addEventListener('visibilitychange', this.onVisibility);
+      window.addEventListener('pointerdown', this.resumeInput);
+      window.addEventListener('keydown', this.resumeInput);
     }
 
     // game mode (created after wireEvents: the runner wraps the weapon callbacks)
@@ -960,7 +969,12 @@ export class Match {
 
   // ---------------------------------------------------------------- loop
   update(rawDt: number) {
-    if (this.paused || (this.away && !this.over)) return;
+    if (this.paused) return;
+    if (this.o.online && this.phase === 'playing') {
+      if (this.override || drivingKeyHeld() || touchInputHeld()) this.lastInput = performance.now();
+      if (performance.now() - this.lastInput > 30000) this.markAway();
+      if (this.away) return;
+    }
     if (this.victory) {
       // every other kart, projectile and particle holds still; only the winner's show moves
       const fx = this.o.look.fx;
@@ -1004,6 +1018,8 @@ export class Match {
           audio.play('countdown_go');
           this.showOverlay('GO!', true);
           this.phase = 'playing';
+          this.lastInput = performance.now();
+          if (this.o.online && document.hidden) this.onVisibility();
         }
       }
     } else if (this.phase === 'playing') {
@@ -1558,7 +1574,8 @@ export class Match {
       const w = mode.netWinner ?? (ts[0] > ts[1] ? 0 : ts[1] > ts[0] ? 1 : -1);
       return w >= 0 && teamOf(this.player) === w;
     }
-    const ranked = this.runner ? this.runner.rank(this.karts) : this.karts;
+    const board = this.departed.length ? [...this.karts, ...this.departed] : this.karts;
+    const ranked = this.runner ? this.runner.rank(board) : board;
     return ranked[0] === this.player;
   }
 
@@ -1603,6 +1620,8 @@ export class Match {
     this.gone = true;
     window.removeEventListener('keydown', this.onResetKey);
     document.removeEventListener('visibilitychange', this.onVisibility);
+    window.removeEventListener('pointerdown', this.resumeInput);
+    window.removeEventListener('keydown', this.resumeInput);
     window.removeEventListener('pagehide', this.onPageHide);
     clearTimeout(this.awayTimer);
     this.victory?.skip();

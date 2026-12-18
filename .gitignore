@@ -23,3 +23,9 @@ dist
 
 # local review screenshots
 /showcase/
+
+# Personal files occasionally saved beside the game
+/*.pdf
+/*.xlsx
+/*.xlsx#
+/*.jpeg

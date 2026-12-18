@@ -24,6 +24,12 @@ export function isDown(code: string) {
   return down.has(code);
 }
 
+export function drivingKeyHeld() {
+  return down.has('KeyW') || down.has('KeyS') || down.has('KeyA') || down.has('KeyD') ||
+    down.has('ArrowUp') || down.has('ArrowDown') || down.has('ArrowLeft') || down.has('ArrowRight') ||
+    down.has('Space') || down.has('ShiftLeft') || down.has('ShiftRight');
+}
+
 export function readControls(): Controls {
   const f = isDown('KeyW') || isDown('ArrowUp') ? 1 : 0;
   const b = isDown('KeyS') || isDown('ArrowDown') ? 1 : 0;

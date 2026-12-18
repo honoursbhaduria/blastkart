@@ -164,39 +164,15 @@ export function applyGfx(s: Settings = settingsRef!) {
 /** Point the bus at the live settings object; Auto detects the device tier on the first run. */
 export function initGfx(s: Settings) {
   settingsRef = s;
-  if (!localStorage.getItem(AUTO_KEY)) {
-    const tier = detectTier();
-    localStorage.setItem(AUTO_KEY, tier);
-    // Auto takes the detected tier; the stock Medium default also drops to Low on a weak / <= 4 GB device
-    // (not under automation: QA browsers run on SwiftShader and must see the real Medium default)
-    if (s.gfxPreset === 'auto' || (s.gfxPreset === 'medium' && tier === 'low' && !navigator.webdriver)) {
-      if (s.gfxPreset === 'medium') s.gfxPreset = 'low';
-      applyGfxTier(s, tier);
-      saveSettings(s);
-    }
-  }
-  // phones / tablets (once): the stock Medium default becomes Auto, so the FPS probe can step a phone that
-  // can't hold ~45 fps down to Low (lower pixel ratio, no shadows / bloom / post) instead of stuttering
-  if (isMobileDevice() && !navigator.webdriver && !localStorage.getItem(MOBILE_AUTO_KEY)) {
-    localStorage.setItem(MOBILE_AUTO_KEY, '1');
-    if (s.gfxPreset === 'medium') {
-      s.gfxPreset = 'auto';
-      const tier = detectTier();
-      applyGfxTier(s, tier === 'low' ? 'low' : 'medium');
-      saveSettings(s);
-    }
-  }
-  // every device (once): the stock Medium default becomes Auto at the tier this device can carry, so a strong PC
-  // gets High / Ultra and a weak laptop Low instead of everyone getting Medium. The probe and the in-match floor then
-  // keep it at 30+ fps. Low / High / Ultra / Custom picked by the player stay as they are.
-  if (!navigator.webdriver && !localStorage.getItem(DEVICE_AUTO_KEY)) {
-    localStorage.setItem(DEVICE_AUTO_KEY, '1');
-    if (s.gfxPreset === 'medium') {
-      s.gfxPreset = 'auto';
-      applyGfxTier(s, detectTier());
-      localStorage.setItem(AUTO_KEY, s.gfxTier);
-      saveSettings(s);
-    }
+  // Migrate the stock desktop / phone setting once. Never rerun detection on every match.
+  const firstAuto = s.gfxPreset === 'auto' && !localStorage.getItem(AUTO_KEY);
+  const migrate = !navigator.webdriver && !localStorage.getItem(DEVICE_AUTO_KEY);
+  if (migrate) localStorage.setItem(DEVICE_AUTO_KEY, '1');
+  if (firstAuto || (migrate && s.gfxPreset === 'medium')) {
+    s.gfxPreset = 'auto';
+    applyGfxTier(s, detectTier());
+    localStorage.setItem(AUTO_KEY, s.gfxTier);
+    saveSettings(s);
   }
   current = resolveGfx(s);
   fpsMeter.show(current.showFps);
@@ -208,9 +184,7 @@ export function gfxSettings(): Settings | null {
 
 // ---------------------------------------------------------------- Auto: device detection
 const AUTO_KEY = 'bka.gfx.auto';
-const MOBILE_AUTO_KEY = 'bka.gfx.mobileAuto1';
 const DEVICE_AUTO_KEY = 'bka.gfx.deviceAuto1';
-const TIERS: GfxTier[] = ['low', 'medium', 'high', 'ultra'];
 
 function isMobileDevice() {
   return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
@@ -247,7 +221,7 @@ export function detectTier(): GfxTier {
   return 'high';
 }
 
-/** frame rate every device should hold; under it graphics are lowered (probe at match start + the in-match floor) */
+/** frame rate every device should hold; under it graphics are lowered */
 const FLOOR_FPS = 30;
 
 // Sample only visible gameplay. Menu and load frames are poor predictors of match performance.

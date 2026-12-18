@@ -133,7 +133,7 @@ html.bk-hide-mini .bk-hud { --tr-top: 1em; }
   100% { opacity: 1; transform: none; }
 }
 
-/* ---------- minimap: top-right corner (phones keep it under the board, see the touch block) ---------- */
+/* ---------- minimap: top-right corner ---------- */
 .bk-hud .bk-mini { right: 1.3em; top: 1em; width: 13.5em; height: 13.5em; padding: 0.3em; border-radius: 50%; }
 .bk-mini canvas { width: 100%; height: 100%; display: block; border-radius: 50%; }
 .bk-mini .mk {
@@ -356,7 +356,7 @@ html.bk-map-open .bk-mode-layer { opacity: 0; }
 
 /* ================================================================ touch devices (phones in landscape)
    .bk-hud-touch is set while the touch pad is mounted. Lighter HUD so the arena, not the plates, fills the screen:
-   - board + minimap top-left, timer top-centre, item/HP top-right left of the pause button (which owns the
+   - board top-left, timer top-centre, item/HP and minimap left of the pause button (which owns the
      top-right ~90x70 px), kill feed under them; the bottom-left / bottom-right thirds belong to the thumbs
    - board shows the top 3 and your own row only; no speed gauge (the FIRE button carries the item + ammo)
    Specificity: `html .bk-hud.bk-hud-touch ...` so it wins over the base rules whatever the stylesheet order. */
@@ -387,16 +387,16 @@ html .bk-hud.bk-hud-touch .bk-board .r.sep { margin-top: 0.15em; }
 /* collapsed instead of display:none so the FLIP rank animation keeps real positions */
 html .bk-hud.bk-hud-touch .bk-board .r:nth-child(n + 4):not(.me) { height: 0; margin-top: 0; opacity: 0; overflow: hidden; box-shadow: none; }
 
-/* minimap: under the board on the left, clear of the steer pad (which starts below mid-height) */
-html .bk-hud.bk-hud-touch .bk-mini { left: var(--tsafe-l); right: auto; top: 11.2em; bottom: auto; width: 7.4em; height: 7.4em; padding: 0.2em; animation-name: bk-in-left; }
+/* Keep the map beside the pause button and reserve the space to its left for HP and weapons. */
+html .bk-hud.bk-hud-touch .bk-mini { right: calc(var(--tsafe-r) + 58px); left: auto; top: 0.5em; bottom: auto; width: 7.4em; height: 7.4em; padding: 0.2em; }
 html .bk-hud.bk-hud-touch .bk-mini .mk { display: none; }
-html .bk-hud.bk-hud-touch .bk-mapbig .card { transform-origin: 0% 0%; transform: translate(-30vw, -30vh) scale(0.25); }
+html .bk-hud.bk-hud-touch .bk-mapbig .card { transform-origin: 100% 0%; transform: translate(30vw, -30vh) scale(0.25); }
 html .bk-hud.bk-hud-touch .bk-mapbig.on .card { transform: none; }
-/* very short screens (iPhone SE class, <= 350px): no room above the steer pad, so it sits beside the board instead */
-@media (max-height: 350px) { html .bk-hud.bk-hud-touch .bk-mini { top: 0.5em; left: calc(var(--tsafe-l) + 15em); } }
-
-/* item + HP: top-right, left of the pause corner, compact */
-html .bk-hud.bk-hud-touch .bk-center { left: auto; right: calc(var(--tsafe-r) + 84px); top: 0.5em; bottom: auto; transform: none; width: 15.5em; gap: 0.25em; animation-name: bk-in-right; }
+html .bk-hud.bk-hud-touch .bk-center { left: auto; right: calc(var(--tsafe-r) + 58px + 8em); top: 0.5em; bottom: auto; transform: none; width: 15.5em; gap: 0.25em; animation-name: bk-in-right; }
+@media (max-width: 740px) {
+  html .bk-hud.bk-hud-touch .bk-center { top: 8.4em; right: var(--tsafe-r); }
+  html body .bk-hud.bk-hud-touch .bk-feed { right: calc(var(--tsafe-r) + 14.5em); }
+}
 html .bk-hud.bk-hud-touch .bk-item { height: 3.1em; padding: 0.22em; }
 html .bk-hud.bk-hud-touch .bk-item .ic, html .bk-hud.bk-hud-touch .bk-item .am { width: 2.6em; }
 html .bk-hud.bk-hud-touch .bk-item .ic svg { width: 1.7em; height: 1.7em; }
@@ -412,10 +412,10 @@ html .bk-hud.bk-hud-touch .bk-hp .v { font-size: 1.4em; }
 
 /* speed gauge off (FIRE / DRIFT sit there); kill feed under the pause corner, 3 lines max */
 html .bk-hud.bk-hud-touch .bk-speed { display: none; }
-html .bk-hud.bk-hud-touch .bk-feed { top: 74px; right: var(--tsafe-r); font-size: 1.15em; gap: 0.2em; }
+html .bk-hud.bk-hud-touch .bk-feed { top: max(74px, 7.4em); right: var(--tsafe-r); font-size: 1.15em; gap: 0.2em; }
 /* online: the ping plate takes the line under the pause corner, the feed starts below it */
-html .bk-hud.bk-hud-touch .bk-ping { top: 60px; right: var(--tsafe-r); }
-html body.bk-has-ping .bk-hud.bk-hud-touch .bk-feed { top: calc(60px + 2em); }
+html .bk-hud.bk-hud-touch .bk-ping { top: 60px; right: var(--tsafe-r); font-size: min(1em, 8px); }
+html body.bk-has-ping .bk-hud.bk-hud-touch .bk-feed { top: max(80px, 7.4em); }
 html .bk-hud.bk-hud-touch .bk-feed .e :is(.ko em, .why) { font-size: max(9px, 0.95em); }
 html .bk-hud.bk-hud-touch .bk-feed .e { height: 1.9em; padding: 0 0.7em 0 0.55em; gap: 0.45em; }
 html .bk-hud.bk-hud-touch .bk-feed .e:nth-child(n + 4) { display: none; }
